@@ -6,19 +6,17 @@ import { AuthGuard } from "./components/guards/AuthGuard";
 import { GuestGuard } from "./components/guards/GuestGuard";
 import { TosGuard } from "./components/guards/TosGuard";
 import { WorkspaceGuard } from "./components/guards/WorkspaceGuard";
-import { HomeRedirect } from "./components/HomeRedirect";
 import { Center } from "./components/layout";
-import { ProjectLayout } from "./components/layout/ProjectLayout";
-import { WorkspaceLayout } from "./components/layout/WorkspaceLayout";
 import { UpdatePrompt } from "./components/pwa";
+import { ProjectLayout } from "./components/shell/ProjectLayout";
+import { WorkspaceLayout } from "./components/shell/WorkspaceLayout";
 import { SyncNotices } from "./components/sync/SyncNotices";
 import { ErrorBoundary } from "./components/ui/ErrorBoundary";
 import { Spinner } from "./components/ui/Spinner";
 import { ToastProvider, useToast } from "./components/ui/ToastContext";
 import { setOnUnauthorized } from "./lib/api/client";
 import { queryClient } from "./lib/query-client";
-
-/* ─── Lazy page imports ─── */
+import { HomeRedirect } from "./pages/HomeRedirect/HomeRedirect";
 
 const AcceptTerms = lazy(() => import("./pages/AcceptTerms/AcceptTerms"));
 const Dashboard = lazy(() => import("./pages/Dashboard/Dashboard"));
@@ -65,13 +63,11 @@ function UnauthorizedRedirect() {
   return null;
 }
 
-/** Error boundary that auto-resets when the workspace slug changes */
 function WorkspaceBoundary({ children }: { children: React.ReactNode }) {
   const { workspaceSlug } = useParams();
   return <ErrorBoundary resetKeys={[workspaceSlug]}>{children}</ErrorBoundary>;
 }
 
-/** Error boundary that auto-resets when the project ID changes */
 function ProjectBoundary({ children }: { children: React.ReactNode }) {
   const { projectId } = useParams();
   return <ErrorBoundary resetKeys={[projectId]}>{children}</ErrorBoundary>;
@@ -101,7 +97,6 @@ export function App() {
             >
               <main id="main-content">
                 <Routes>
-                  {/* Guest routes */}
                   <Route
                     path="/login"
                     element={
@@ -135,11 +130,9 @@ export function App() {
                     }
                   />
 
-                  {/* Public legal pages */}
                   <Route path="/terms" element={<Terms />} />
                   <Route path="/privacy" element={<Privacy />} />
 
-                  {/* Workspace-scoped routes */}
                   <Route
                     path="/w/:workspaceSlug"
                     element={
@@ -183,7 +176,6 @@ export function App() {
                     <Route path="account" element={<Settings />} />
                   </Route>
 
-                  {/* Other authenticated routes */}
                   <Route
                     path="/workspaces"
                     element={
@@ -224,13 +216,10 @@ export function App() {
                     }
                   />
 
-                  {/* Theme editor route */}
                   <Route path="/theme-editor" element={<ThemeEditor />} />
 
-                  {/* Home redirect */}
                   <Route path="/" element={<HomeRedirect />} />
 
-                  {/* Catch-all */}
                   <Route path="*" element={<NotFound />} />
                 </Routes>
               </main>

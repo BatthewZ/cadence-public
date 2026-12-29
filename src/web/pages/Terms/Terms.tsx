@@ -31,7 +31,6 @@ export function Terms() {
             </Text>
           </header>
 
-          {/* 1. Acceptance of Terms */}
           <section>
             <Text variant="h5" as="h2" className="mb-r5">
               1. Acceptance of Terms
@@ -43,7 +42,6 @@ export function Terms() {
             </Text>
           </section>
 
-          {/* 2. Nature of Service */}
           <section>
             <Text variant="h5" as="h2" className="mb-r5">
               2. Nature of Service
@@ -56,7 +54,6 @@ export function Terms() {
             </Text>
           </section>
 
-          {/* 3. Data & Privacy */}
           <section>
             <Text variant="h5" as="h2" className="mb-r5">
               3. Data &amp; Privacy
@@ -94,7 +91,6 @@ export function Terms() {
             </Stack>
           </section>
 
-          {/* 4. No Warranty ("As-Is") */}
           <section>
             <Text variant="h5" as="h2" className="mb-r5">
               4. No Warranty (&ldquo;As-Is&rdquo;)
@@ -112,7 +108,6 @@ export function Terms() {
             </Text>
           </section>
 
-          {/* 5. Limitation of Liability */}
           <section>
             <Text variant="h5" as="h2" className="mb-r5">
               5. Limitation of Liability
@@ -125,7 +120,6 @@ export function Terms() {
             </Text>
           </section>
 
-          {/* 6. Acceptable Use */}
           <section>
             <Text variant="h5" as="h2" className="mb-r5">
               6. Acceptable Use
@@ -141,7 +135,6 @@ export function Terms() {
             </Text>
           </section>
 
-          {/* 7. Indemnification */}
           <section>
             <Text variant="h5" as="h2" className="mb-r5">
               7. Indemnification
@@ -156,7 +149,6 @@ export function Terms() {
             </Text>
           </section>
 
-          {/* 8. Self-Hosting */}
           <section>
             <Text variant="h5" as="h2" className="mb-r5">
               8. Self-Hosting

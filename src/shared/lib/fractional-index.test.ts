@@ -52,7 +52,6 @@ describe("generateKeyBetween", () => {
       last = key;
     }
 
-    // Verify all keys are strictly ascending.
     for (let i = 1; i < keys.length; i++) {
       expect(keys[i] > keys[i - 1]).toBe(true);
     }
@@ -71,21 +70,19 @@ describe("generateKeyBetween", () => {
       first = key;
     }
 
-    // Verify all keys are strictly descending (since we prepend each time).
     for (let i = 1; i < keys.length; i++) {
       expect(keys[i] < keys[i - 1]).toBe(true);
     }
   });
 
   it("inserts between adjacent items correctly", () => {
-    const a = generateKeyBetween(null, null); // "a0"
-    const b = generateKeyBetween(a, null); // something > "a0"
+    const a = generateKeyBetween(null, null);
+    const b = generateKeyBetween(a, null);
 
     const between = generateKeyBetween(a, b);
     expect(between > a).toBe(true);
     expect(between < b).toBe(true);
 
-    // Now insert between a and between.
     const between2 = generateKeyBetween(a, between);
     expect(between2 > a).toBe(true);
     expect(between2 < between).toBe(true);
@@ -195,11 +192,9 @@ describe("stress tests", () => {
       last = key;
     }
 
-    // All keys are unique.
     const unique = new Set(keys);
     expect(unique.size).toBe(100);
 
-    // All keys are in strictly ascending order.
     for (let i = 1; i < keys.length; i++) {
       expect(keys[i] > keys[i - 1]).toBe(true);
     }
@@ -215,16 +210,13 @@ describe("stress tests", () => {
       first = key;
     }
 
-    // All keys are unique.
     const unique = new Set(keys);
     expect(unique.size).toBe(100);
 
-    // Keys were generated in descending order (each new key is before the previous).
     for (let i = 1; i < keys.length; i++) {
       expect(keys[i] < keys[i - 1]).toBe(true);
     }
 
-    // Reversed, they should be in ascending order.
     const sorted = [...keys].reverse();
     for (let i = 1; i < sorted.length; i++) {
       expect(sorted[i] > sorted[i - 1]).toBe(true);
@@ -232,11 +224,9 @@ describe("stress tests", () => {
   });
 
   it("50 insertions between the same two adjacent keys maintain order", () => {
-    // Start with two initial keys.
     const a = generateKeyBetween(null, null);
     const b = generateKeyBetween(a, null);
 
-    // Repeatedly insert between a and the last-inserted key.
     const keys: string[] = [a];
     let upper = b;
 
@@ -250,13 +240,11 @@ describe("stress tests", () => {
 
     keys.push(b);
 
-    // All keys must be unique.
     const unique = new Set(keys);
     expect(unique.size).toBe(keys.length);
   });
 
   it("keys are sortable with standard string comparison", () => {
-    // Generate a shuffled set of keys by inserting in various positions.
     const keys: string[] = [];
     let last: string | null = null;
 
@@ -266,11 +254,9 @@ describe("stress tests", () => {
       last = key;
     }
 
-    // Shuffle and re-sort.
     const shuffled = [...keys].sort(() => Math.random() - 0.5);
     const sorted = [...shuffled].sort();
 
-    // The sorted result should match the original insertion order.
     expect(sorted).toEqual(keys);
   });
 });

@@ -117,8 +117,6 @@ describe("noStoreCacheControl middleware", () => {
   });
 
   it("sets Cache-Control: no-store even on error responses", async () => {
-    // Token-management surface should never cache, including errors that
-    // might disclose whether a token id exists.
     const res = await createApp().request("/error");
     expect(res.headers.get("Cache-Control")).toBe("no-store");
   });

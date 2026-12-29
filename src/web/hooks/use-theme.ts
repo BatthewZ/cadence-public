@@ -37,14 +37,14 @@ export function useTheme() {
       try {
         localStorage.removeItem(STORAGE_KEY);
       } catch {
-        /* private browsing */
+        // localStorage throws in private browsing and when it is full.
       }
     } else {
       document.documentElement.setAttribute("data-theme", next);
       try {
         localStorage.setItem(STORAGE_KEY, next);
       } catch {
-        /* private browsing */
+        // localStorage throws in private browsing and when it is full.
       }
     }
   }, []);
@@ -52,16 +52,6 @@ export function useTheme() {
   return { theme, setTheme, themes: THEMES };
 }
 
-/**
- * Resolves and applies the effective theme based on the hierarchical resolution:
- * project theme > workspace theme > "default" (Minimal).
- *
- * Sets `data-theme` on `<html>` and caches to localStorage for FOUC prevention.
- * Returns the resolved effective theme.
- *
- * The validation against THEMES ensures that stale or invalid theme strings from
- * the database never propagate to the DOM — they fall back safely to "default".
- */
 export function useThemeApplication(
   workspaceTheme: string | null | undefined,
   projectTheme: string | null | undefined
@@ -75,9 +65,6 @@ export function useThemeApplication(
     } else {
       document.documentElement.setAttribute("data-theme", effective);
     }
-    // Cache to localStorage so the FOUC prevention script in index.html
-    // can restore it on next page load before CSS paints.
-    // Use removeItem for "default" to match useTheme.setTheme("default") behavior.
     try {
       if (effective === "default") {
         localStorage.removeItem(STORAGE_KEY);
@@ -85,22 +72,13 @@ export function useThemeApplication(
         localStorage.setItem(STORAGE_KEY, effective);
       }
     } catch {
-      /* private browsing */
+      // localStorage throws in private browsing and when it is full.
     }
   }, [effective]);
 
   return effective;
 }
 
-/**
- * Temporarily previews a theme on the document while active, without touching
- * localStorage. Restores the previous theme when the preview theme changes,
- * deactivates, or the component unmounts.
- *
- * This exists so that selecting a theme in the Create Project dialog gives
- * immediate visual feedback without persisting anything until the project is
- * actually created.
- */
 export function useThemePreview(previewTheme: Theme | null, active: boolean) {
   useEffect(() => {
     if (!active || previewTheme === null) return;

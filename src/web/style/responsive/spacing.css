@@ -6,8 +6,6 @@
   --R-SIZE-5: 0.5rem;
   --R-SIZE-6: 0.25rem;
 }
-
-/* 640px */
 @media (width >= 40rem) {
   :root {
     --R-SIZE-1: 6rem;
@@ -18,12 +16,6 @@
     --R-SIZE-6: 0.25rem;
   }
 }
-
-/*
-* ------------
-*   Tailwind
-* ------------
-*/
 
 @theme inline {
   --spacing-r1: var(--R-SIZE-1);

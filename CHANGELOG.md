@@ -4,6 +4,58 @@ All notable changes to Cadence are documented in this file.
 
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.38.0] - 2026-12-29
+
+> **Self-hosting?** After deploying this version, run the statements of migrations `0040` and `0041` once more. The old version can put back what they remove while the new one is rolling out. The two commands are in [Redeploying](docs/deployment/redeploying.md#after-deploying-1380-run-0040-and-0041-again).
+
+### Added
+
+- **Text you type in a task is no longer lost.** The title, cost and dates save however you leave them, and a value that can't be saved stays with the reason beside it. Text that is too long is refused at once and stays where you typed it, instead of being dropped at the next sync. A description, comment or subtask you haven't finished is still there when you close the task and open it again. **Escape** cancels only the edit you're making, and **Restore** brings it back.
+- **You can carry on when the browser's storage breaks.** Changes are then sent straight to Cadence, and the sync badge says that offline saving is off in that tab. Nothing saved earlier is deleted: once it can be read again it is sent, or you're asked first if you've made changes since.
+- **You can invite someone again after their invitation expires.** The new invitation replaces the old one.
+- **The API documentation covers every endpoint,** in the interactive reference at `/api/docs` and in [Endpoints](docs/api/endpoints.md). It is generated from the API itself and says who may call each endpoint, which token scope it needs and every answer it can give.
+- **API: `Cadence-Account: <user id>`** makes a request run only as that person. If someone else is signed in, the answer is `409` `account_mismatch` and nothing happens.
+
+### Changed
+
+- **Ticking a task and dragging it to a done column now do exactly the same.** Both record activity, notify the assignee and create the next occurrence of a repeating task. Reordering a task within its column never completes or reopens it.
+- **My Tasks, dashboards, search and the calendar feed show only projects you can open.** A task still assigned to you in a project you were removed from no longer appears.
+- **Removing someone from a workspace ends their API tokens and calendar feed there.** If they are invited back, both have to be created again. This also applies to people already removed.
+- **Every screen agrees on dates.** A task is overdue from the day after it is due, weeks end on Sunday, and My Tasks counts the whole last day. The timeline has an **Earlier** group for finished tasks whose date has passed, and the list sorts priority by urgency.
+- **Search shows the most recently changed matches first.**
+- **Deleting a comment asks first,** and the **Completed** button offers **Mark incomplete**.
+
+What API and webhook clients will notice:
+
+- **Columns you can't open answer `403`, not `404`.** This applies to `/api/task-groups/:taskGroupId`. On subtasks, comments and columns, access is now checked before the body, so a caller without access gets `403` or `404` instead of `400`.
+- **`recurrenceRule` is always an object or `null` in replies,** as documented. Some replies returned it as a JSON string. Webhook payloads still carry the string.
+- **Completing or reopening a task sends `task.moved` as well** when it changes column, and moving one into or out of a done column sends `task.completed` or `task.uncompleted`. Reordering within a column sends nothing.
+- **A rotated token stops working exactly at `revokeAt`.** It could last up to five minutes longer.
+- **An expired token can't be rotated (`409`).** Create a new one.
+- **A retry can't fetch a secret twice.** Repeating a request that created a token, webhook secret or calendar address with the same `Idempotency-Key` answers `409` `idempotency_not_replayable`.
+- **`DELETE /api/uploads/:id` respects a token's workspace and projects,** and answers `403` outside them.
+- **Malformed JSON and malformed uploads answer `400`,** not `500`. Taking a workspace address, label name or view name already in use answers `409`.
+
+### Fixed
+
+- **Your unsent changes can't be sent as someone else.** Two tabs share one sign-in, so a tab still showing the first account could send its waiting changes as whoever signed in last. They now wait for their own account.
+- **Teammates' changes no longer go missing** when they are made within seconds of your own edit, while you're opening a project, or when a reload fails.
+- **A refused change undoes only itself.** It used to be able to undo other edits made meanwhile. When two edits to the same field are refused in a row, it goes back to the saved value, not to the first refused one.
+- **Due dates in the activity feed show the day that was set,** not the day before it in time zones west of UTC.
+- **A list that can't be loaded says so and offers Retry.** The sidebar, dashboard, Projects, Members and My Tasks used to look empty.
+- **The settings buttons in API token and webhook emails open the right page.** They used to lead to Not Found.
+- **A slip in a task's cost no longer deletes it.** Text that isn't an amount stays, with a message.
+- **Accepting the Terms lets you in at once,** without reloading.
+- **Large workspaces work.** Listing 100 or more projects, duplicating a large project and completing a task with 100 subtasks no longer fail.
+- **A webhook that is turned off stops at once,** and a retry is never sent twice. A failed delivery still waiting for its retry is no longer deleted to make room.
+- **Notifications stay above open dialogs,** where they can be read and clicked. Selecting text past the edge of a dialog no longer closes it.
+- **An import with repeating tasks no longer fails** when the file lists a later occurrence first.
+
+### Security
+
+- **Tokens, webhook secrets and calendar addresses are no longer kept in the database for retries.** Migration `0040` deletes the copies already stored.
+- **Logs no longer contain credentials or email addresses.** Request logs recorded calendar feed and invitation links as they were, and a failed query could write its values, password hashes included.
+
 ## [1.37.0] - 2026-11-28
 
 ### Added

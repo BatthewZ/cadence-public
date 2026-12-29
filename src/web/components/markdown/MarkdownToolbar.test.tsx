@@ -4,13 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { type MarkdownCommand, MarkdownToolbar } from "./MarkdownToolbar";
 
-/**
- * The toolbar is the presentational half of the markdown editor: it must emit
- * the exact tagged-union command for each button (the editor maps those onto
- * pure transforms), keep every button a non-submitting `type="button"`, and go
- * inert when `disabled`. These tests pin that contract so a later editor wiring
- * change can't silently break which transform a button triggers.
- */
 function renderToolbar(props: { disabled?: boolean } = {}) {
   const onCommand = vi.fn<(command: MarkdownCommand) => void>();
   render(<MarkdownToolbar onCommand={onCommand} disabled={props.disabled} />);

@@ -14,12 +14,13 @@ vi.mock("@/web/lib/api/client", () => ({
 }));
 
 vi.mock("@/web/hooks/use-workspace-projects", () => ({
-  useWorkspaceProjects: () => ({ data: { projects: [] }, isLoading: false }),
+  useWorkspaceProjects: () => projectsQuery,
 }));
 
-/** Flipped per-test to exercise the member (non-issuer) state. */
+const NO_PROJECTS = { data: { projects: [] }, isPaused: false, isError: false };
+let projectsQuery: object = NO_PROJECTS;
+
 let mockCanManage = true;
-/** False reproduces the pre-roster render, where the role is not yet known. */
 let mockResolved = true;
 
 vi.mock("@/web/hooks/use-permissions", () => ({
@@ -51,8 +52,19 @@ const TOKEN: ApiTokenRow = {
   revokedAt: null,
   revokeAt: null,
   rotatedToId: null,
+  status: "active",
   createdAt: new Date().toISOString(),
 };
+
+beforeEach(() => {
+  projectsQuery = NO_PROJECTS;
+  HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
+    this.setAttribute("open", "");
+  };
+  HTMLDialogElement.prototype.close = function (this: HTMLDialogElement) {
+    this.removeAttribute("open");
+  };
+});
 
 function renderTab() {
   const queryClient = new QueryClient({
@@ -75,6 +87,41 @@ function renderTab() {
 }
 
 const NOTICE = /Only workspace owners and admins can create or rotate API tokens/;
+
+describe("ApiTokensTab — a token's status", () => {
+  it("is the API's, so a rotated token past its grace period shows as revoked before the sweep", async () => {
+    mockCanManage = true;
+    mockResolved = true;
+    mockGet.mockResolvedValue({
+      tokens: [
+        {
+          ...TOKEN,
+          status: "revoked",
+          rotatedToId: "tok_2",
+          revokeAt: new Date(Date.now() - 60_000).toISOString(),
+        },
+      ],
+    });
+    renderTab();
+
+    expect((await screen.findAllByText("Revoked")).length).toBeGreaterThan(0);
+    expect(screen.queryByText("Active")).not.toBeInTheDocument();
+  });
+});
+
+it("says the projects didn't load, and offers a retry, when choosing a token's projects", async () => {
+  const refetch = vi.fn();
+  projectsQuery = { data: undefined, isPaused: false, isError: true, refetch };
+  mockGet.mockResolvedValue({ tokens: [TOKEN] });
+  const { user } = renderTab();
+  await user.click(screen.getByRole("button", { name: "New Token" }));
+  await user.click(screen.getByRole("radio", { name: /Selected projects/ }));
+
+  expect(screen.getByText("Projects didn’t load.")).toBeInTheDocument();
+  expect(screen.queryByText("No projects in this workspace.")).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(refetch).toHaveBeenCalledOnce();
+});
 
 describe("ApiTokensTab — issuance is owner/admin-only", () => {
   beforeEach(() => {
@@ -105,8 +152,6 @@ describe("ApiTokensTab — issuance is owner/admin-only", () => {
 
     await user.click(await screen.findByRole("button", { name: `Actions for ${TOKEN.name}` }));
 
-    // Rotate mints a fresh secret, so it is gated; revoking a token you
-    // already hold is a security-positive action and stays open.
     expect(screen.getByRole("menuitem", { name: /Rotate/ })).toHaveAttribute(
       "aria-disabled",
       "true"
@@ -129,10 +174,6 @@ describe("ApiTokensTab — issuance is owner/admin-only", () => {
   });
 
   it("withholds the accusation until the role is known, but still fails closed", async () => {
-    // The pre-roster render looks exactly like `member`. Claiming a real
-    // admin lacks permission and then retracting it is the failure mode the
-    // `isResolved` contract exists to prevent — so the notice waits, while
-    // the mint control stays hidden.
     mockCanManage = false;
     mockResolved = false;
     renderTab();

@@ -1,8 +1,11 @@
 import { type QueryClient, useQuery } from "@tanstack/react-query";
 
 import { api } from "@/web/lib/api/client";
-import { freshnessTracker } from "@/web/lib/freshness-tracker";
 import { queryKeys } from "@/web/lib/query-keys";
+import { remoteRefreshFor } from "@/web/lib/remote-refresh";
+import { addRow, type CachedRows, listIn, removeRow, rowsIn } from "@/web/lib/writes/cached-rows";
+import { shiftCount } from "@/web/lib/writes/task-copies";
+import { scopeOf, staleAfterTaskWrite, type TaskInput } from "@/web/lib/writes/tasks";
 
 export interface Attachment {
   id: string;
@@ -20,77 +23,88 @@ interface AttachmentsResponse {
   attachments: Attachment[];
 }
 
-// ---------------------------------------------------------------------------
-// Optimistic cache helpers for task attachments.
-// ---------------------------------------------------------------------------
+const attachmentsOf = (taskId: string): CachedRows<Attachment> =>
+  rowsIn(listIn(queryKeys.tasks.attachments(taskId), "attachments"));
 
-/** Optimistically appends an attachment to the cache. */
-export function optimisticAddAttachment(
-  qc: QueryClient,
-  taskId: string,
-  attachment: Attachment
-): void {
-  freshnessTracker.recordMutation("tasks");
-  qc.setQueryData<AttachmentsResponse>(queryKeys.tasks.attachments(taskId), (old) => {
-    if (!old) return { attachments: [attachment] };
-    return { attachments: [...old.attachments, attachment] };
-  });
+function refresh(qc: QueryClient, input: TaskInput): void {
+  remoteRefreshFor(qc).refresh(
+    ...staleAfterTaskWrite(input, "sent"),
+    queryKeys.projects.tasks(input.task.projectId)
+  );
 }
 
-/** Removes a previously-added optimistic attachment from the cache (rollback). */
-export function rollbackAddAttachment(qc: QueryClient, taskId: string, optimisticId: string): void {
-  qc.setQueryData<AttachmentsResponse>(queryKeys.tasks.attachments(taskId), (old) => {
-    if (!old) return old;
-    return {
-      attachments: old.attachments.filter((a) => a.id !== optimisticId),
-    };
+async function upload(qc: QueryClient, input: TaskInput, file: File): Promise<void> {
+  const taskId = input.task.id;
+  const url = URL.createObjectURL(file);
+  const row = addRow(qc, attachmentsOf(taskId), {
+    id: `optimistic-${crypto.randomUUID()}`,
+    uploadId: "",
+    filename: file.name,
+    mimeType: file.type,
+    size: file.size,
+    url,
+    uploaderName: null,
+    uploaderImage: null,
+    createdAt: new Date().toISOString(),
   });
-}
-
-/**
- * Optimistically removes an attachment from the cache.
- * Returns the removed attachment for rollback purposes.
- */
-export function optimisticRemoveAttachment(
-  qc: QueryClient,
-  taskId: string,
-  attachmentId: string
-): Attachment | undefined {
-  freshnessTracker.recordMutation("tasks");
-  let removed: Attachment | undefined;
-  qc.setQueryData<AttachmentsResponse>(queryKeys.tasks.attachments(taskId), (old) => {
-    if (!old) return old;
-    removed = old.attachments.find((a) => a.id === attachmentId);
-    return {
-      attachments: old.attachments.filter((a) => a.id !== attachmentId),
-    };
-  });
-  return removed;
-}
-
-/** Re-inserts a previously removed attachment into the cache (rollback). */
-export function rollbackRemoveAttachment(
-  qc: QueryClient,
-  taskId: string,
-  attachment: Attachment
-): void {
-  qc.setQueryData<AttachmentsResponse>(queryKeys.tasks.attachments(taskId), (old) => {
-    if (!old) return { attachments: [attachment] };
-    // Re-insert in chronological order
-    const attachments = [...old.attachments, attachment].sort(
-      (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+  const count = shiftCount(qc, scopeOf(input), "attachmentCount", 1);
+  const body = new FormData();
+  body.append("file", file);
+  try {
+    const { attachment } = await api.post<{ attachment: Attachment }>(
+      `/api/tasks/${taskId}/attachments`,
+      body
     );
-    return { attachments };
-  });
+    row.confirm(attachment);
+  } catch (error) {
+    row.undo();
+    count.undo();
+    throw error;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
-/**
- * Fetches attachments for a task.
- */
+export async function uploadAttachments(
+  qc: QueryClient,
+  input: TaskInput,
+  files: readonly File[],
+  onRefused: (file: File, error: unknown) => void
+): Promise<void> {
+  for (const file of files) {
+    try {
+      await upload(qc, input, file);
+    } catch (error) {
+      onRefused(file, error);
+    }
+  }
+  refresh(qc, input);
+}
+
+export async function deleteAttachment(
+  qc: QueryClient,
+  input: TaskInput,
+  attachmentId: string
+): Promise<void> {
+  const taskId = input.task.id;
+  const row = removeRow(qc, attachmentsOf(taskId), attachmentId);
+  const count = shiftCount(qc, scopeOf(input), "attachmentCount", -1);
+  try {
+    await api.delete(`/api/tasks/${taskId}/attachments/${attachmentId}`);
+  } catch (error) {
+    row.undo();
+    count.undo();
+    throw error;
+  } finally {
+    refresh(qc, input);
+  }
+}
+
 export function useTaskAttachments(taskId: string, options?: { enabled?: boolean }) {
   const query = useQuery<AttachmentsResponse>({
     queryKey: queryKeys.tasks.attachments(taskId),
-    queryFn: () => api.get<AttachmentsResponse>(`/api/tasks/${taskId}/attachments`),
+    queryFn: ({ signal }) =>
+      api.get<AttachmentsResponse>(`/api/tasks/${taskId}/attachments`, { signal }),
     enabled: options?.enabled,
   });
 

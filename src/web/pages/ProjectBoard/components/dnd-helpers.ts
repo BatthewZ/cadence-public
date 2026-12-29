@@ -1,10 +1,6 @@
-import type { Task, TaskGroup } from "@/web/contexts/ProjectContext";
+import type { Task, TaskGroup } from "@/shared/types/api";
 
 export { sortByPosition } from "@/web/lib/sort-by-position";
-
-// ---------------------------------------------------------------------------
-// Types & helpers
-// ---------------------------------------------------------------------------
 
 export type ActiveItem = { type: "group"; group: TaskGroup } | { type: "task"; task: Task };
 
@@ -23,10 +19,8 @@ export function parseId(prefixedId: string): { type: "group" | "task"; id: strin
   return { type: "task", id: prefixedId.slice(5) };
 }
 
-/** Maximum number of task cards to render per column before showing a "Show more" button. */
 export const COLUMN_TASK_LIMIT = 30;
 
-/** Lower cap for done columns: they accumulate far more cards than any other column. */
 export const COMPLETION_COLUMN_TASK_LIMIT = 10;
 
 export function columnTaskLimit(group: Pick<TaskGroup, "isCompletionGroup">): number {

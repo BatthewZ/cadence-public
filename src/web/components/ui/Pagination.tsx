@@ -24,17 +24,14 @@ function getPageRange(
 
   const result: (number | "ellipsis")[] = [];
 
-  // Always include page 1
   result.push(1);
 
   if (showLeftEllipsis) {
     result.push("ellipsis");
   } else {
-    // Fill pages between 1 and leftSiblingIndex
     for (let i = 2; i < leftSiblingIndex; i++) result.push(i);
   }
 
-  // Sibling pages + current page
   for (let i = leftSiblingIndex; i <= rightSiblingIndex; i++) {
     if (i !== 1 && i !== totalPages) result.push(i);
   }
@@ -45,7 +42,6 @@ function getPageRange(
     for (let i = rightSiblingIndex + 1; i < totalPages; i++) result.push(i);
   }
 
-  // Always include last page
   if (totalPages > 1) result.push(totalPages);
 
   return result;
@@ -79,7 +75,6 @@ export const Pagination = forwardRef<HTMLElement, PaginationProps>(function Pagi
   return (
     <nav ref={ref} aria-label="Pagination" className={cn("pagination", className)} {...props}>
       <ul className="pagination__list">
-        {/* First page button (full only, when showEdges) */}
         {variant === "full" && showEdges && (
           <li>
             <IconButton
@@ -93,7 +88,6 @@ export const Pagination = forwardRef<HTMLElement, PaginationProps>(function Pagi
           </li>
         )}
 
-        {/* Prev button */}
         <li>
           <IconButton
             aria-label="Previous page"
@@ -106,7 +100,6 @@ export const Pagination = forwardRef<HTMLElement, PaginationProps>(function Pagi
         </li>
 
         {variant === "full" ? (
-          // Page number buttons
           getPageRange(page, totalPages, siblingCount).map((item, i) =>
             item === "ellipsis" ? (
               <li key={`ellipsis-${i}`} className="pagination__ellipsis" aria-hidden="true">
@@ -127,7 +120,6 @@ export const Pagination = forwardRef<HTMLElement, PaginationProps>(function Pagi
             )
           )
         ) : (
-          // Compact: "Page X of Y"
           <li className="pagination__info">
             <span>
               Page <strong>{page}</strong> of <strong>{totalPages}</strong>
@@ -135,7 +127,6 @@ export const Pagination = forwardRef<HTMLElement, PaginationProps>(function Pagi
           </li>
         )}
 
-        {/* Next button */}
         <li>
           <IconButton
             aria-label="Next page"
@@ -147,7 +138,6 @@ export const Pagination = forwardRef<HTMLElement, PaginationProps>(function Pagi
           </IconButton>
         </li>
 
-        {/* Last page button (full only, when showEdges) */}
         {variant === "full" && showEdges && (
           <li>
             <IconButton

@@ -1,5 +1,3 @@
-/* ─── Label Management Dialog ─── */
-
 .label-mgmt__header {
   display: flex;
   flex-direction: column;
@@ -72,9 +70,6 @@
 .label-mgmt__name-display:hover {
   background: var(--C-SURFACE-2);
 }
-
-/* Inline edit input is sized to match the display button exactly so the row
-   does not jump height/position when toggling between view and edit modes. */
 .label-mgmt__name-input {
   flex: 1;
   min-width: 0;
@@ -89,9 +84,6 @@
   outline: none;
   box-shadow: 0 0 0 2px color-mix(in oklch, var(--C-BORDER-FOCUS) 20%, transparent);
 }
-
-/* Quiet "n tasks" pill — a tabular-nums chip anchored beside the name so the
-   number reads as a count, not a stray identifier. */
 .label-mgmt__task-count {
   flex-shrink: 0;
   display: inline-flex;
@@ -130,17 +122,13 @@
 
 .label-mgmt__delete-btn:hover {
   color: var(--C-STATUS-ERROR);
-  background: var(--C-STATUS-ERROR-SUBTLE);
+  background: var(--C-STATUS-ERROR-BG);
 }
 
 .label-mgmt__delete-btn:focus-visible {
   outline: 2px solid var(--C-BORDER-FOCUS);
   outline-offset: 1px;
 }
-
-/* Single unified composer: the color dot, name input and Add button live
-   inside one bordered field that lifts on focus-within, so creating a label
-   reads as one control rather than three loose elements. */
 .label-mgmt__composer {
   display: flex;
   align-items: center;
@@ -174,8 +162,6 @@
 .label-mgmt__composer-input::placeholder {
   color: var(--C-TEXT-MUTED);
 }
-
-/* ─── Color Picker ─── */
 
 .label-mgmt__color-container {
   position: relative;
@@ -218,8 +204,6 @@
 .label-mgmt__color-swatch:hover {
   transform: scale(1.2);
 }
-
-/* ─── Task Label Picker ─── */
 
 .task-label-picker__trigger {
   display: inline-flex;

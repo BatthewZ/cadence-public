@@ -2,14 +2,14 @@ import { Check, MoreHorizontal, UserPlus, UserX } from "lucide-react";
 import { type MouseEvent } from "react";
 import { useSearchParams } from "react-router-dom";
 
-import { TaskCheckbox } from "@/web/components/form/TaskCheckbox";
 import { Row } from "@/web/components/layout";
+import { DueDatePopover } from "@/web/components/task/DueDatePopover";
+import { TaskCheckbox } from "@/web/components/task/TaskCheckbox";
+import { TaskContextMenuItems } from "@/web/components/task/TaskContextMenuItems";
 import { Avatar, Badge } from "@/web/components/ui";
 import { ConfirmDialog } from "@/web/components/ui/ConfirmDialog";
 import { DropdownMenu } from "@/web/components/ui/DropdownMenu";
-import { DueDatePopover } from "@/web/components/ui/DueDatePopover";
 import { IconButton } from "@/web/components/ui/IconButton";
-import { TaskContextMenuItems } from "@/web/components/ui/TaskContextMenuItems";
 import { useProject } from "@/web/contexts/ProjectContext";
 import { useTaskActions } from "@/web/hooks/use-task-actions";
 import { formatDueDate, isOverdue } from "@/web/util/date";
@@ -24,60 +24,33 @@ import type { TimelineTask } from "./grouping";
 
 export function TimelineTaskRow({
   task,
-  onToggleCompleted,
   selected,
   onToggleSelect,
   canEditTasks = true,
 }: {
   task: TimelineTask;
-  onToggleCompleted: (taskId: string, currentlyCompleted: boolean) => void;
   selected?: boolean;
   onToggleSelect?: (taskId: string) => void;
-  /**
-   * Whether the viewer may mutate this task. Gates EVERY write affordance on
-   * the row — the completion checkbox, the three inline editors (assignee,
-   * priority, due date) and the hover "..." menu — because each one is a write
-   * a project `viewer` cannot perform and the server rejects. Gating only the
-   * menu would be worse than gating nothing: the same three actions sit inline
-   * one click away, so the row would look restricted while still dead-ending in
-   * an error toast.
-   *
-   * The values themselves stay rendered read-only; a viewer is meant to see who
-   * is assigned, what the priority is and when it is due.
-   *
-   * Defaults to `true` so the permissive placeholder that
-   * `useProjectPermissions` returns while the roster loads does not flash the
-   * controls away and back; see `ProjectPermissions.isResolved`.
-   */
   canEditTasks?: boolean;
 }) {
   const [, setSearchParams] = useSearchParams();
-  const {
-    project,
-    updateTask: ctxUpdateTask,
-    removeTask: ctxRemoveTask,
-    members,
-    taskGroups,
-  } = useProject();
+  const { project, members, taskGroups } = useProject();
   const {
     handlePriorityChange,
     handleAssigneeChange,
+    handleCompleteChange,
     handleMoveToGroup,
     handleDueDateChange,
     handleDeleteConfirm,
     deleting,
     showDeleteDialog,
     setShowDeleteDialog,
-  } = useTaskActions({
-    task,
-    updateTask: ctxUpdateTask,
-    removeTask: ctxRemoveTask,
-    taskGroups,
-    workspaceId: project.workspaceId,
-  });
+  } = useTaskActions({ task, workspaceId: project.workspaceId });
+
+  const isSelected = selected && canEditTasks;
 
   const handleRowClick = (e: MouseEvent) => {
-    if (e.shiftKey || e.ctrlKey || e.metaKey) {
+    if (canEditTasks && (e.shiftKey || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       onToggleSelect?.(task.id);
       return;
@@ -95,12 +68,11 @@ export function TimelineTaskRow({
         gap="r4"
         align="center"
         className={`group relative px-r4 py-r5 hover:bg-surface-2 rounded-md transition-colors cursor-pointer ${
-          selected ? "ring-2 ring-accent bg-accent/5" : ""
+          isSelected ? "ring-2 ring-accent bg-accent/5" : ""
         }`}
         onClick={handleRowClick}
       >
-        {/* Selection checkmark overlay */}
-        {selected && (
+        {isSelected && (
           <div className="absolute top-1 left-1 z-10 size-5 rounded-full bg-accent flex items-center justify-center">
             <Check size={12} className="text-fg-on-accent" />
           </div>
@@ -111,7 +83,7 @@ export function TimelineTaskRow({
             size="sm"
             checked={task.completed}
             disabled={!canEditTasks}
-            onChange={() => onToggleCompleted(task.id, task.completed)}
+            onChange={(checked) => void handleCompleteChange(checked)}
             aria-label={`Mark "${task.title}" as ${task.completed ? "incomplete" : "complete"}`}
           />
         </div>
@@ -124,9 +96,6 @@ export function TimelineTaskRow({
           {task.title}
         </span>
 
-        {/* Inline editable assignee — a plain avatar for viewers, and nothing
-            at all when unassigned: the dashed "Assign task" placeholder is an
-            invitation to do something the server refuses. */}
         {!canEditTasks ? (
           task.assigneeName ? (
             <Avatar
@@ -168,12 +137,17 @@ export function TimelineTaskRow({
                     key={member.userId}
                     index={i + 1}
                     icon={
-                      <Avatar size="xs" name={member.name} src={member.image} className="!size-4" />
+                      <Avatar
+                        size="xs"
+                        name={member.user.name}
+                        src={member.user.image}
+                        className="!size-4"
+                      />
                     }
-                    onSelect={() => void handleAssigneeChange(member.userId, member.name)}
+                    onSelect={() => void handleAssigneeChange(member.user)}
                   >
                     <span className={task.assigneeId === member.userId ? "font-semibold" : ""}>
-                      {member.name}
+                      {member.user.name}
                     </span>
                   </DropdownMenu.Item>
                 ))}
@@ -182,9 +156,6 @@ export function TimelineTaskRow({
           </div>
         )}
 
-        {/* Inline editable priority — the badge stays for viewers, the picker
-            behind it does not; an unset priority shows nothing rather than a
-            "Priority" placeholder that cannot be filled in. */}
         {!canEditTasks ? (
           task.priority && task.priority !== "none" ? (
             <Badge variant={getPriorityBadgeVariant(task.priority)}>
@@ -230,17 +201,13 @@ export function TimelineTaskRow({
           </div>
         )}
 
-        {/* Inline editable due date — viewers get the same text without the
-            popover, since the date is information they are meant to have. */}
         {!canEditTasks ? (
           <span
             className={`text-sm shrink-0 ${
-              task.dueDate && isOverdue(task.dueDate)
-                ? "text-status-error font-medium"
-                : "text-fg-secondary"
+              isOverdue(task) ? "text-status-error font-medium" : "text-fg-secondary"
             }`}
           >
-            {formatDueDate(task.dueDate)}
+            {formatDueDate(task)}
           </span>
         ) : (
           <div onClick={(e) => e.stopPropagation()} className="shrink-0">
@@ -252,20 +219,17 @@ export function TimelineTaskRow({
                 <button
                   type="button"
                   className={`text-sm shrink-0 ${
-                    task.dueDate && isOverdue(task.dueDate)
-                      ? "text-status-error font-medium"
-                      : "text-fg-secondary"
+                    isOverdue(task) ? "text-status-error font-medium" : "text-fg-secondary"
                   }`}
                   aria-label="Change due date"
                 >
-                  {formatDueDate(task.dueDate)}
+                  {formatDueDate(task)}
                 </button>
               }
             />
           </div>
         )}
 
-        {/* Quick actions three-dot menu — editors only */}
         {canEditTasks && (
           <div className="shrink-0 hover-reveal" onClick={(e) => e.stopPropagation()}>
             <DropdownMenu placement="bottom-end">
@@ -284,7 +248,7 @@ export function TimelineTaskRow({
                   taskGroups={taskGroups}
                   dotSize="sm"
                   onPriorityChange={(p) => void handlePriorityChange(p)}
-                  onAssigneeChange={(id, name) => void handleAssigneeChange(id, name)}
+                  onAssigneeChange={(assignee) => void handleAssigneeChange(assignee)}
                   onMoveToGroup={(id) => void handleMoveToGroup(id)}
                   onDueDateChange={(d) => void handleDueDateChange(d)}
                   onDeleteRequest={() => setShowDeleteDialog(true)}

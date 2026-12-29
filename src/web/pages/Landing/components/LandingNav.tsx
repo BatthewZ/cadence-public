@@ -55,7 +55,6 @@ function LandingNav() {
         </div>
       </div>
 
-      {/* Mobile dropdown */}
       <div
         className={cn(
           "overflow-hidden transition-[max-height,opacity] duration-300 ease-in-out sm:hidden",

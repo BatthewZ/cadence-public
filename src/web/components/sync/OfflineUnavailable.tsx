@@ -9,10 +9,6 @@ import {
 } from "@/web/components/ui/EmptyState";
 import { cn } from "@/web/util/style/style";
 
-/**
- * Shown in place of a screen whose data was never loaded on this device and can't be fetched
- * because there's no connection. A query in this state is `fetchStatus: "paused"` with no data.
- */
 export function OfflineUnavailable({
   what = "This page",
   className,

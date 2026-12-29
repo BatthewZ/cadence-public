@@ -1,35 +1,30 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 
 import { Input } from "@/web/components/form/Input";
 import { Row, Stack } from "@/web/components/layout";
 import { Button, Dialog, Text } from "@/web/components/ui";
 import { useToast } from "@/web/components/ui/ToastContext";
-import { useWorkspace, type WorkspaceProject } from "@/web/contexts/WorkspaceContext";
-import { apiErrorMessage } from "@/web/lib/api/client";
-import { sendWrite } from "@/web/lib/offline/send-write";
-import { queryKeys } from "@/web/lib/query-keys";
+import type { WorkspaceProject } from "@/web/contexts/WorkspaceContext";
+import { editProject } from "@/web/lib/writes/projects";
+import { useWrite } from "@/web/lib/writes/use-write";
 
 export function RenameProjectDialog({
   renameTarget,
   onClose,
-  onRenamed,
 }: {
   renameTarget: WorkspaceProject | null;
   onClose: () => void;
-  onRenamed: () => void;
 }) {
   const { toast } = useToast();
-  const qc = useQueryClient();
-  const { workspace } = useWorkspace();
+  const edit = useWrite(editProject);
   const [renameName, setRenameName] = useState("");
   const [renaming, setRenaming] = useState(false);
 
-  useEffect(() => {
-    if (renameTarget) {
-      setRenameName(renameTarget.name);
-    }
-  }, [renameTarget]);
+  const [namedFor, setNamedFor] = useState<WorkspaceProject | null>(null);
+  if (renameTarget !== namedFor) {
+    setNamedFor(renameTarget);
+    if (renameTarget) setRenameName(renameTarget.name);
+  }
 
   async function handleRename() {
     if (!renameTarget) return;
@@ -39,36 +34,11 @@ export function RenameProjectDialog({
       return;
     }
     setRenaming(true);
-    const projectId = renameTarget.id;
-    const listKey = queryKeys.workspaces.projects(workspace.id);
-    const detailKey = queryKeys.projects.detail(projectId);
-    const previousList = qc.getQueryData(listKey);
-    const previousDetail = qc.getQueryData(detailKey);
-    qc.setQueryData(listKey, (old: { projects: WorkspaceProject[] } | undefined) =>
-      old
-        ? { projects: old.projects.map((p) => (p.id === projectId ? { ...p, name: trimmed } : p)) }
-        : old
-    );
-    qc.setQueryData(detailKey, (old: { project: { name: string } } | undefined) =>
-      old ? { ...old, project: { ...old.project, name: trimmed } } : old
-    );
-    try {
-      const result = await sendWrite({
-        method: "PATCH",
-        path: `/api/projects/${projectId}`,
-        body: { name: trimmed },
-        label: `Rename project “${renameTarget.name}”`,
-      });
-      toast("Project renamed", { variant: "success" });
-      onClose();
-      if (result.status === "sent") onRenamed();
-    } catch (err) {
-      qc.setQueryData(listKey, previousList);
-      qc.setQueryData(detailKey, previousDetail);
-      toast(apiErrorMessage(err, "Failed to rename project"), { variant: "error" });
-    } finally {
-      setRenaming(false);
-    }
+    const { status } = await edit({ project: renameTarget, fields: { name: trimmed } });
+    setRenaming(false);
+    if (status === "refused") return;
+    toast("Project renamed", { variant: "success" });
+    onClose();
   }
 
   return (

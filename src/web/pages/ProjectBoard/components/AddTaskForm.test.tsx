@@ -4,13 +4,16 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
-const sendWriteMock = vi.hoisted(() => vi.fn());
+import type { Task, TaskDetail } from "@/shared/types/api";
+import { taskFixture, taskGroupFixture } from "@/web/test-fixtures";
+
+const sendWritesMock = vi.hoisted(() => vi.fn());
 const toastMock = vi.hoisted(() => vi.fn());
 
 vi.mock("@/web/lib/offline/send-write", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/web/lib/offline/send-write")>();
-  sendWriteMock.mockImplementation(actual.sendWrite);
-  return { ...actual, sendWrite: sendWriteMock };
+  sendWritesMock.mockImplementation(actual.sendWrites);
+  return { ...actual, sendWrites: sendWritesMock };
 });
 
 vi.mock("@/web/lib/api/client", async () => {
@@ -34,30 +37,17 @@ vi.mock("@/web/lib/auth/auth-client", () => ({
   useSession: () => ({ data: { user: { id: "user-1", name: "Ada", image: null } } }),
 }));
 
-import {
-  ProjectProvider,
-  type Task,
-  type TaskGroup,
-  useProject,
-} from "@/web/contexts/ProjectContext";
+import { ProjectProvider, useProject } from "@/web/contexts/ProjectContext";
 import { api, ApiError } from "@/web/lib/api/client";
 import { queryKeys } from "@/web/lib/query-keys";
-import type { TaskDetail } from "@/web/pages/TaskDetail/types";
 
 import { AddTaskInline } from "./AddTaskForm";
 
 const mockGet = api.get as unknown as Mock<(url: string) => Promise<unknown>>;
 const mockPost = api.post as unknown as Mock<(url: string, body: unknown) => Promise<unknown>>;
 
-const GROUP: TaskGroup = { id: "g-1", name: "To do", isCompletionGroup: false, position: "a0" };
-const EXISTING: Task = {
-  id: "t-1",
-  title: "Existing",
-  taskGroupId: "g-1",
-  priority: "none",
-  completed: false,
-  position: "a0",
-};
+const GROUP = taskGroupFixture({ id: "g-1", name: "To do" });
+const EXISTING = taskFixture({ id: "t-1", title: "Existing", taskGroupId: "g-1" });
 
 let autoAssignCreator = false;
 
@@ -154,15 +144,13 @@ describe("AddTaskInline — optimistic create", () => {
     expect(optimisticPosition && optimisticPosition > EXISTING.position).toBe(true);
 
     answer({
-      task: {
+      task: taskFixture({
         id: createdId(),
         title: "Write the brief",
         taskGroupId: "g-1",
-        priority: "none",
-        completed: false,
         position: "zz",
         assigneeName: "Server",
-      },
+      }),
     });
 
     await waitFor(() =>
@@ -198,14 +186,14 @@ describe("AddTaskInline — optimistic create", () => {
   });
 
   it("keeps the optimistic task and opens it from the cache when the create is queued", async () => {
-    sendWriteMock.mockResolvedValueOnce({ status: "queued" });
+    sendWritesMock.mockReturnValueOnce([Promise.resolve({ status: "queued" })]);
     renderForm();
     await screen.findByText(/Existing/);
 
     await submit("Offline idea");
 
     const card = await screen.findByTestId("card-Offline idea");
-    const request = sendWriteMock.mock.calls[0][0] as { body: { id: string }; label: string };
+    const [request] = sendWritesMock.mock.calls[0][0] as { body: { id: string }; label: string }[];
     expect(request.label).toBe("Create “Offline idea”");
     const id = request.body.id;
     await waitFor(() => expect(screen.getByTestId("search").textContent).toBe(`?task=${id}`));

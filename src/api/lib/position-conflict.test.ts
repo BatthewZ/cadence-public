@@ -2,24 +2,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { isUniqueConstraintViolation, retryOnPositionConflict } from "./position-conflict";
 
-/**
- * Unit tests for the UNIQUE-constraint predicate and the retry helper built on
- * it.
- *
- * `isUniqueConstraintViolation` is deliberately NOT position-specific — the
- * cases below use `foo` and `task.title` alongside the fractional-index columns
- * for exactly that reason. Every "insert and let the unique index arbitrate the
- * race" site in the API needs this one predicate, and the site that hand-rolled
- * its own (`spawnNextRecurringInstance`) got it wrong by testing only the outer
- * `.message`, which is why the cause-chain walk is pinned here rather than
- * trusted.
- *
- * `retryOnPositionConflict` is the position-specific consumer. Regressions in
- * it would either (a) swallow real non-UNIQUE errors by retrying them, or
- * (b) fail to retry genuine UNIQUE races and surface spurious 500s on
- * column/task/subtask creation.
- */
-
 describe("isUniqueConstraintViolation", () => {
   it("matches D1's UNIQUE constraint error message", () => {
     const err = new Error(
@@ -51,9 +33,6 @@ describe("isUniqueConstraintViolation", () => {
   });
 
   it("walks the cause chain to find a wrapped UNIQUE error", () => {
-    // Mimics Drizzle's DrizzleQueryError shape: outer message describes
-    // the query, cause carries the real SQLite error text. Without cause
-    // traversal the helper would miss every production INSERT conflict.
     const inner = new Error("UNIQUE constraint failed: task_group.position");
     const wrapper = new Error("Failed query: insert into task_group...", { cause: inner });
     expect(isUniqueConstraintViolation(wrapper)).toBe(true);

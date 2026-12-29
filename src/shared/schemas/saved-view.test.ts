@@ -11,22 +11,6 @@ import {
   updateSavedViewSchema,
 } from "./saved-view";
 
-/**
- * Saved-view payloads cross a trust AND a version boundary: they are written
- * by whatever client version created them and re-served to whatever client
- * version reads them later. These tests pin the two halves of that contract:
- *
- * 1. OPENNESS — unknown param keys and unknown tab names must be ACCEPTED and
- *    preserved verbatim. That is the feature, not an oversight: a future
- *    client that knows a `calendar` tab or a `sort` param stores its view
- *    state through today's server, and stripping/rejecting it would silently
- *    corrupt those views. The schema therefore must never become a closed
- *    key enum.
- * 2. BOUNDS — because keys are open, the only defense against abuse is size:
- *    entry count, key length, value length, name length, tab length. These
- *    are what keep an open record from becoming an unbounded blob store.
- */
-
 const VALID_STATE = {
   tab: "board",
   params: { assignee: "u1,none", priority: "high,urgent" },
@@ -40,7 +24,6 @@ describe("savedViewStateSchema params (forward-compat openness)", () => {
     });
     expect(result.success).toBe(true);
     if (result.success) {
-      // Round-trip fidelity: the unknown keys come back exactly as stored.
       expect(result.data.params).toEqual({
         sort: "dueDate:asc",
         swimlane: "assignee",
@@ -94,8 +77,6 @@ describe("savedViewStateSchema params (forward-compat openness)", () => {
 
 describe("savedViewStateSchema tab", () => {
   it("accepts tab strings this deployment has never heard of", () => {
-    // The web client falls back to "board" for unknown tabs; the SERVER must
-    // not reject them, or future clients' views would fail to save.
     expect(savedViewStateSchema.safeParse({ tab: "calendar", params: {} }).success).toBe(true);
   });
 
@@ -107,10 +88,6 @@ describe("savedViewStateSchema tab", () => {
 
 describe("createSavedViewSchema name (trim-then-validate semantics)", () => {
   it("trims surrounding whitespace and validates length on the TRIMMED value", () => {
-    // Pinned semantics: `.trim()` precedes `.min(1).max(50)`, so " x " is a
-    // valid 1-char name and the stored value is the trimmed "x". The reverse
-    // order (validate-then-trim) would let a whitespace-only name through as
-    // "" — which the next test guards against.
     const result = createSavedViewSchema.safeParse({ name: " x ", state: VALID_STATE });
     expect(result.success).toBe(true);
     if (result.success) expect(result.data.name).toBe("x");
@@ -154,13 +131,6 @@ describe("updateSavedViewSchema", () => {
 });
 
 describe("view param key constants", () => {
-  // This pins the exact key list. The companion contract — that these are the
-  // params use-task-filters actually reads/writes — is enforced structurally:
-  // the hook imports TASK_FILTER_PARAM_KEYS as its only param list (no local
-  // copy to drift), and its own 22-test suite
-  // (src/web/hooks/use-task-filters.test.tsx) exercises every member through
-  // real URL round-trips. We deliberately do NOT import the hook here: that
-  // would pull react/react-router into the node-environment `unit` project.
   it("TASK_FILTER_PARAM_KEYS is the canonical filter-bar param list", () => {
     expect(TASK_FILTER_PARAM_KEYS).toEqual([
       "assignee",

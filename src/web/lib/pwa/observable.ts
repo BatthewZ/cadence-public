@@ -1,4 +1,3 @@
-/** A value React reads with `useSyncExternalStore`. */
 export interface ExternalValue<T> {
   subscribe: (onChange: () => void) => () => void;
   get: () => T;

@@ -2,6 +2,7 @@ import { FolderKanban } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 import { Row, Stack } from "@/web/components/layout";
+import { ListNotice } from "@/web/components/shell/LoadNotice";
 import {
   Card,
   EmptyState,
@@ -60,31 +61,40 @@ function ProjectCard({ project }: { project: WorkspaceProject }) {
   );
 }
 
+function ProjectCardSkeletons() {
+  return (
+    <div className="grid grid-cols-1 gap-r4 sm:grid-cols-2 lg:grid-cols-3">
+      {Array.from({ length: 3 }, (_, i) => (
+        <Card key={i}>
+          <Stack gap="r5">
+            <Skeleton variant="text" className="h-5 w-3/4" />
+            <Skeleton variant="text" className="h-4 w-full" />
+            <Skeleton variant="text" className="h-4 w-1/2" />
+            <Skeleton variant="rectangular" className="h-2 w-full rounded" />
+          </Stack>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 function ProjectsGrid({
   dashboardProjects,
 }: {
   dashboardProjects?: DashboardStatsResponse["projects"];
 }) {
-  const { projects, loading } = useWorkspace();
+  const { projects, projectsStatus, retryProjects } = useWorkspace();
 
-  if (loading) {
+  if (projectsStatus !== "ready") {
     return (
-      <div className="grid grid-cols-1 gap-r4 sm:grid-cols-2 lg:grid-cols-3">
-        {Array.from({ length: 3 }, (_, i) => (
-          <Card key={i}>
-            <Stack gap="r5">
-              <Skeleton variant="text" className="h-5 w-3/4" />
-              <Skeleton variant="text" className="h-4 w-full" />
-              <Skeleton variant="text" className="h-4 w-1/2" />
-              <Skeleton variant="rectangular" className="h-2 w-full rounded" />
-            </Stack>
-          </Card>
-        ))}
-      </div>
+      <>
+        <ListNotice what="Projects" status={projectsStatus} retry={retryProjects} />
+        {projectsStatus === "loading" && <ProjectCardSkeletons />}
+      </>
     );
   }
 
-  if (!projects || projects.length === 0) {
+  if (projects.length === 0) {
     return (
       <EmptyState size="md">
         <EmptyStateTitle>No projects yet</EmptyStateTitle>
@@ -95,7 +105,6 @@ function ProjectsGrid({
     );
   }
 
-  // Build a lookup from dashboard stats to enrich workspace projects with task counts
   const statsMap = new Map((dashboardProjects ?? []).map((p) => [p.id, p]));
 
   const enrichedProjects: WorkspaceProject[] = projects.map((p) => {

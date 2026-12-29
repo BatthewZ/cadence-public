@@ -130,12 +130,6 @@
   }
 }
 
-/*
-* ------------
-*   Tailwind
-* ------------
-*/
-
 @theme inline {
   --animate-fade-in: fade var(--MOTION-DURATION-ENTER) var(--MOTION-EASE-ENTER);
 

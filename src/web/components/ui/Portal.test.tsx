@@ -12,11 +12,9 @@ describe("Portal", () => {
       </Portal>
     );
 
-    // The child should be in the document body, not inside the React root container
     expect(screen.getByTestId("portal-child")).toBeInTheDocument();
     expect(screen.getByText("Hello")).toBeInTheDocument();
 
-    // Verify it's rendered as a direct child of body (not inside the test container)
     const child = screen.getByTestId("portal-child");
     expect(child.closest("body")).toBe(document.body);
   });

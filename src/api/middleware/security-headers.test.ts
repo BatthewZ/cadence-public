@@ -99,12 +99,6 @@ describe("withSpaSecurityHeaders", () => {
     expect(csp).toContain("frame-ancestors 'none'");
   });
 
-  /**
-   * Unsplash covers hotlink from `images.unsplash.com` per Unsplash API
-   * guidelines (no self-hosted caching). If the CSP is ever tightened and
-   * this host is dropped, every Unsplash-backed cover silently breaks in
-   * production — this test locks in the allowlist entry.
-   */
   it("SPA CSP allows https://images.unsplash.com for hotlinked cover images", () => {
     const original = new Response("<html></html>", { status: 200 });
     const wrapped = withSpaSecurityHeaders(original, "/workspaces");
@@ -159,7 +153,6 @@ describe("withSpaSecurityHeaders", () => {
     expect(csp).toContain("manifest-src 'self'");
   });
 
-  /** The service worker's own fetches of cover images are governed by connect-src, not img-src. */
   it("SPA CSP connect-src allows https://images.unsplash.com for the service worker's image cache", () => {
     const csp =
       withSpaSecurityHeaders(new Response("<html></html>"), "/").headers.get(

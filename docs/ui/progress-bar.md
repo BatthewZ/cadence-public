@@ -7,43 +7,11 @@ Animated fill bar with accessible ARIA markup. Supports color variants, visual s
 
 ## Compound API
 
-| Component          | Element  | Purpose                           |
-| ------------------ | -------- | --------------------------------- |
-| `ProgressBar`      | `<div>`  | Root track with fill bar.         |
-| `ProgressBar.Label`| `<span>` | Descriptive label above the bar.  |
-| `ProgressBar.Value`| `<span>` | Numeric value display above the bar. |
-
-## Props
-
-### ProgressBar (root)
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `value` | `number` | **required** | Current progress value. |
-| `max` | `number` | `100` | Maximum value. The fill width is calculated as `(value / max) * 100%`. |
-| `variant` | `"default" \| "gradient" \| "striped"` | `"default"` | Visual style of the fill bar. |
-| `color` | `"accent" \| "success" \| "warning" \| "error"` | `"accent"` | Fill color. |
-| `size` | `"sm" \| "md" \| "lg"` | `"md"` | Track height: `sm` = `var(--R-SIZE-6)`, `md` = `var(--R-SIZE-5)`, `lg` = `var(--R-SIZE-4)`. |
-| `animate` | `boolean` | `true` | Enables width transition animation. Disabled automatically when `prefers-reduced-motion: reduce`. |
-| `className` | `string` | -- | Additional CSS classes on the track. |
-
-### ProgressBar.Label
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `children` | `ReactNode` | -- | Label text. |
-| `className` | `string` | -- | Additional CSS classes. |
-
-Styled with `--BodyText-2` font size, `--Semibold-Weight`, and `--C-TEXT-SECONDARY` color.
-
-### ProgressBar.Value
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `children` | `ReactNode` | -- | Value text (e.g., "75%"). |
-| `className` | `string` | -- | Additional CSS classes. |
-
-Styled with `--BodyText-2` font size, `--Bold-Weight`, `--C-TEXT-PRIMARY` color, and `tabular-nums`.
+| Component           | Element  | Purpose                              |
+| ------------------- | -------- | ------------------------------------ |
+| `ProgressBar`       | `<div>`  | Root track with fill bar.            |
+| `ProgressBar.Label` | `<span>` | Descriptive label above the bar.     |
+| `ProgressBar.Value` | `<span>` | Numeric value display above the bar. |
 
 ## Variants
 
@@ -61,12 +29,12 @@ Linear gradient from `--C-ACCENT` to `--C-ACCENT-HOVER` (left to right).
 
 ## Colors
 
-| Color | CSS Variable |
-| --- | --- |
-| `accent` | `--C-ACCENT` |
+| Color     | CSS Variable         |
+| --------- | -------------------- |
+| `accent`  | `--C-ACCENT`         |
 | `success` | `--C-STATUS-SUCCESS` |
 | `warning` | `--C-STATUS-WARNING` |
-| `error` | `--C-STATUS-ERROR` |
+| `error`   | `--C-STATUS-ERROR`   |
 
 ## Accessibility
 
@@ -86,7 +54,7 @@ The fill width transition uses `--MOTION-DURATION-SHIFT` and `--MOTION-EASE-SHIF
 ```tsx
 import { ProgressBar } from "@/web/components/ui/ProgressBar";
 
-<ProgressBar value={65} />
+<ProgressBar value={65} />;
 ```
 
 ### With Label and Value
@@ -156,11 +124,7 @@ function FileUpload({ progress }: { progress: number }) {
         <ProgressBar.Label>Uploading...</ProgressBar.Label>
         <ProgressBar.Value>{Math.round(progress)}%</ProgressBar.Value>
       </div>
-      <ProgressBar
-        value={progress}
-        variant="gradient"
-        size="lg"
-      />
+      <ProgressBar value={progress} variant="gradient" size="lg" />
     </div>
   );
 }

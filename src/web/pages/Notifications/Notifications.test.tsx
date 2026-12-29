@@ -5,13 +5,9 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Notification } from "@/web/components/layout/NotificationPanel";
+import type { Notification } from "@/web/components/notification/NotificationPanel";
 
 import Notifications from "./Notifications";
-
-// ---------------------------------------------------------------------------
-// Mocks
-// ---------------------------------------------------------------------------
 
 vi.mock("@/web/lib/api/client", async () => {
   const actual =
@@ -54,10 +50,6 @@ import { api } from "@/web/lib/api/client";
 const mockGet = api.get as ReturnType<typeof vi.fn>;
 const mockPost = api.post as ReturnType<typeof vi.fn>;
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 interface NotificationsPage {
   notifications: Notification[];
   nextCursor: string | null;
@@ -93,15 +85,9 @@ function makeNotification(overrides: Partial<Notification> & { id: string }): No
   };
 }
 
-/**
- * Tests for the Notifications page component which provides paginated
- * notification listing with filter tabs, mark-as-read, and load-more UX.
- * Regressions here break the primary notification reading experience.
- */
 describe("Notifications", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Default mocks for supporting queries
     mockGet.mockImplementation((url: string): unknown => {
       if (url.includes("/api/workspaces")) {
         return Promise.resolve({ workspaces: [] });
@@ -112,7 +98,6 @@ describe("Notifications", () => {
       if (url.includes("/api/invitations/pending")) {
         return Promise.resolve({ invitations: [] });
       }
-      // Main notifications query — return empty by default
       if (url.includes("/api/notifications")) {
         return Promise.resolve({ notifications: [], nextCursor: null });
       }
@@ -212,7 +197,6 @@ describe("Notifications", () => {
   });
 
   it("renders empty state correctly", async () => {
-    // Default mock already returns empty notifications
     const Wrapper = createWrapper();
     render(
       <Wrapper>
@@ -258,7 +242,6 @@ describe("Notifications", () => {
   });
 
   it("disables mark-all-read button when no unread notifications", async () => {
-    // unread count is 0 (default mock)
     const Wrapper = createWrapper();
     render(
       <Wrapper>

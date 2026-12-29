@@ -1,14 +1,8 @@
-/* ═══════════════════════════════════════════════════════════════════
-   Landing Page
-   ═══════════════════════════════════════════════════════════════════ */
-
 .landing {
   --landing-glow-violet: oklch(0.5413 0.2466 293.01);
   --landing-glow-cyan: oklch(0.7148 0.1257 215.22);
   overflow-x: hidden;
 }
-
-/* ─── Animated gradient orbs ─── */
 
 .landing-orb {
   position: absolute;
@@ -62,8 +56,6 @@
   }
 }
 
-/* ─── Dot grid overlay ─── */
-
 .landing-grid {
   position: absolute;
   inset: 0;
@@ -75,8 +67,6 @@
   background-size: 2rem 2rem;
   pointer-events: none;
 }
-
-/* ─── Rhythm bar visualization ─── */
 
 .landing-rhythm {
   display: flex;
@@ -104,8 +94,6 @@
   }
 }
 
-/* ─── Nav ─── */
-
 .landing-nav {
   position: fixed;
   top: 0;
@@ -125,15 +113,11 @@
   border-bottom-color: color-mix(in oklch, var(--C-TEXT-INVERSE) 10%, transparent);
 }
 
-/* ─── Hero display font ─── */
-
 .landing-display {
   font-family: "DM Serif Display", serif;
   font-weight: 400;
   letter-spacing: -0.02em;
 }
-
-/* ─── Product showcase ─── */
 
 .landing-showcase {
   perspective: 75rem;
@@ -148,8 +132,6 @@
 .landing-showcase-board:hover {
   transform: rotateX(1deg) rotateY(-0.5deg);
 }
-
-/* Glow beneath showcase */
 .landing-showcase-glow {
   position: absolute;
   bottom: -2.5rem;
@@ -163,8 +145,6 @@
   pointer-events: none;
 }
 
-/* ─── Theme card ─── */
-
 .landing-theme-card {
   transition:
     transform var(--MOTION-DURATION-ENTER) var(--MOTION-EASE-ENTER),
@@ -175,8 +155,6 @@
   transform: translateY(-0.25rem);
   box-shadow: var(--SHADOW-LG);
 }
-
-/* ─── Section divider wave ─── */
 
 .landing-wave {
   position: absolute;
@@ -199,8 +177,6 @@
   }
 }
 
-/* ─── Feature icon container ─── */
-
 .landing-feature-icon {
   display: flex;
   align-items: center;
@@ -212,8 +188,6 @@
   color: var(--C-ACCENT);
   flex-shrink: 0;
 }
-
-/* ─── Reduced motion ─── */
 
 @media (prefers-reduced-motion: reduce) {
   .landing-orb {

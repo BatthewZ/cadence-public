@@ -78,7 +78,6 @@ export const ScrollReveal = forwardRef<HTMLElement, ScrollRevealProps>(function 
   }, [threshold, rootMargin, once, reducedMotion]);
 
   const handleAnimationEnd = useCallback((e: AnimationEvent) => {
-    // Only handle our own animation, not bubbled events from children
     if (e.target === e.currentTarget) {
       setAnimating(false);
     }

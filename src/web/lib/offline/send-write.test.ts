@@ -138,7 +138,6 @@ describe("sendWrite", () => {
   });
 
   it("sends an edit made right after a create only once the create is answered", async () => {
-    // The create is slow and the edit fast: sent side by side, the edit would reach the server first and 404.
     const order: string[] = [];
     let releaseCreate: () => void = () => undefined;
     vi.stubGlobal(
@@ -182,7 +181,6 @@ describe("sendWrite", () => {
       "fetch",
       vi.fn((_path: string, init?: RequestInit) => {
         keys.push(new Headers(init?.headers).get(IDEMPOTENCY_KEY_HEADER));
-        // Before the reload the request never completes; after it, the server answers.
         return land ? Promise.resolve(json(200, {})) : new Promise<Response>(() => undefined);
       })
     );

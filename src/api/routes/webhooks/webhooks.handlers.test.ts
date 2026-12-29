@@ -20,11 +20,6 @@ import {
   TEST_USER_2,
 } from "../../test-utils";
 
-// Mock the email service so we can assert that the out-of-band security
-// notification is dispatched on every successful webhook creation. The
-// mock must be installed BEFORE the handler module is imported (vitest
-// hoists vi.mock automatically) so the handler's `createEmailService`
-// call resolves to the stub.
 const mockEmailSend = vi.fn<(msg: EmailMessage) => Promise<EmailSendResult>>(() =>
   Promise.resolve({ id: "test-email-id" })
 );
@@ -45,7 +40,6 @@ let d1: D1Database;
 let dispose: () => Promise<void>;
 let workspaceId: string;
 
-/** Minimal env bindings so that c.env is defined when fakeAuth sets c.env.DB */
 const env = {} as AppBindings;
 
 beforeAll(async () => {
@@ -54,27 +48,13 @@ beforeAll(async () => {
   dispose = result.dispose;
   await seedUser(d1);
   await seedUser(d1, TEST_USER_2);
-  workspaceId = await seedWorkspace(d1, TEST_USER.id);
+  workspaceId = await seedWorkspace(d1, TEST_USER.id, { slug: "acme" });
 });
 
 afterAll(async () => {
   await dispose();
 });
 
-// ---------------------------------------------------------------------------
-// createWebhook
-// ---------------------------------------------------------------------------
-
-/**
- * Poll until a condition is true (or timeout) with short backoff.
- *
- * `deferWork` runs inline in the test env but the handler does not await
- * the resulting promise, so the email send can land any time after the
- * HTTP response resolves. Under parallel-suite load the deferred work
- * can take materially longer than a fixed `setTimeout(25)`, which made
- * the original asserts flaky. Polling lets us wait until the side-effect
- * is actually visible (or fail fast after a generous budget).
- */
 async function waitFor(
   predicate: () => boolean,
   opts: { timeoutMs?: number; intervalMs?: number } = {}
@@ -90,11 +70,6 @@ async function waitFor(
 
 describe("createWebhook", () => {
   beforeEach(async () => {
-    // Drain any pending deferred email work from previous tests before
-    // clearing the mock. `deferWork` runs inline in the test env but the
-    // promise chain is not awaited by the handler, so a previous test's
-    // email can still be in-flight when the next test begins. Waiting
-    // first ensures the mock count only reflects this test's activity.
     await new Promise((r) => setTimeout(r, 50));
     mockEmailSend.mockClear();
   });
@@ -111,8 +86,6 @@ describe("createWebhook", () => {
         workspaceMembership: { id: "wm-1", role },
       })
     );
-    // Provide BETTER_AUTH_URL so the email helper composes a sensible
-    // settings link; without it the helper still runs but the URL is "/".
     app.use("/*", async (c, next) => {
       (c.env as Record<string, unknown>).BETTER_AUTH_URL = "https://cadence.example.com";
       if (opts.apiToken !== undefined) {
@@ -124,10 +97,6 @@ describe("createWebhook", () => {
     return app;
   }
 
-  /**
-   * Build a fake PAT row so the email helper can read `token.name` when
-   * deriving the `createdVia.tokenName` field.
-   */
   function fakeApiToken(name: string): ApiToken {
     return {
       id: "tok_test",
@@ -173,12 +142,10 @@ describe("createWebhook", () => {
     expect(body.webhook.id).toBeTruthy();
     expect(body.webhook.name).toBe("My Webhook");
     expect(body.webhook.url).toBe("https://hooks.example.com/receive");
-    // Secret should be exposed on creation
     expect(body.webhook.secret).toBeTruthy();
-    expect(body.webhook.secret.length).toBe(64); // 32 bytes -> 64 hex chars
+    expect(body.webhook.secret.length).toBe(64);
     expect(body.webhook.active).toBe(true);
     expect(body.webhook.workspaceId).toBe(workspaceId);
-    // Events are stored as JSON string
     expect(JSON.parse(body.webhook.events)).toEqual(["task.created"]);
   });
 
@@ -191,7 +158,6 @@ describe("createWebhook", () => {
     });
     const res = await app.request(req, undefined, env);
 
-    // The zod schema validates https:// before the handler, so this returns 400 from validation
     expect(res.status).toBe(400);
   });
 
@@ -223,14 +189,6 @@ describe("createWebhook", () => {
     expect(body.error).toContain("private");
   });
 
-  // -------------------------------------------------------------------------
-  // Out-of-band security email — every successful webhook creation must
-  // send a notification to the actor so an unexpected registration is
-  // visible out-of-band. Webhooks are exfiltration pipes by design, and
-  // the email is the recipient's first signal that a credential they
-  // hold has been used to set one up.
-  // -------------------------------------------------------------------------
-
   it("dispatches the security notification email on successful cookie-authed creation", async () => {
     const app = buildApp();
     const req = jsonRequest("POST", `/workspaces/${workspaceId}/webhooks`, {
@@ -241,9 +199,6 @@ describe("createWebhook", () => {
     const res = await app.request(req, undefined, env);
     expect(res.status).toBe(201);
 
-    // Wait for the deferred work to settle. Polling rather than a fixed
-    // sleep so we tolerate the variable scheduling delay under parallel
-    // test-suite load.
     await waitFor(() => mockEmailSend.mock.calls.length >= 1);
     expect(mockEmailSend).toHaveBeenCalledTimes(1);
     const call = mockEmailSend.mock.calls[0][0];
@@ -253,6 +208,7 @@ describe("createWebhook", () => {
     expect(call.text).toContain("https://hooks.example.com/slack");
     expect(call.text).toContain("task.created");
     expect(call.text).toContain("a browser session");
+    expect(call.html).toContain('href="https://cadence.example.com/w/acme/settings/webhooks"');
   });
 
   it("dispatches the security email with the PAT name when created via API token", async () => {
@@ -271,8 +227,6 @@ describe("createWebhook", () => {
     expect(mockEmailSend).toHaveBeenCalledTimes(1);
     const call = mockEmailSend.mock.calls[0][0];
     expect(call.to).toBe(TEST_USER.email);
-    // The PAT name is the high-signal triage hint — recipients can match
-    // this against their integration inventory.
     expect(call.text).toContain(`API token "Slackbot prod"`);
   });
 
@@ -284,21 +238,17 @@ describe("createWebhook", () => {
       events: ["task.created"],
     });
     const res = await app.request(req, undefined, env);
-    // Validation rejects before the handler reaches the email path.
     expect(res.status).toBe(400);
 
-    // Give any deferred work a generous window to NOT fire.
     await new Promise((r) => setTimeout(r, 100));
     expect(mockEmailSend).not.toHaveBeenCalled();
   });
 
   it("enforces max 20 webhooks per workspace with 409", async () => {
-    // Create a dedicated workspace for the limit test
     const limitWsId = await seedWorkspace(d1, TEST_USER.id, {
       name: "Limit WS",
     });
 
-    // Seed 20 webhooks
     for (let i = 0; i < 20; i++) {
       await seedWebhook(d1, limitWsId, {
         name: `Webhook ${i}`,
@@ -427,10 +377,6 @@ describe("createWebhook", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// listWebhooks
-// ---------------------------------------------------------------------------
-
 describe("listWebhooks", () => {
   let listWsId: string;
 
@@ -525,7 +471,6 @@ describe("listWebhooks", () => {
   });
 
   it("enforces cross-workspace isolation", async () => {
-    // Create a different workspace with its own webhook
     const otherWsId = await seedWorkspace(d1, TEST_USER.id, {
       name: "Other WS",
     });
@@ -536,7 +481,6 @@ describe("listWebhooks", () => {
 
     const app = buildApp();
 
-    // List webhooks for listWsId - should NOT include otherWsId's webhook
     const res = await app.request(`/workspaces/${listWsId}/webhooks`, undefined, env);
 
     expect(res.status).toBe(200);
@@ -545,13 +489,9 @@ describe("listWebhooks", () => {
     }>();
     const names = body.webhooks.map((w) => w.name);
     expect(names).not.toContain("Other Hook");
-    expect(body.webhooks).toHaveLength(2); // Only Hook A and Hook B
+    expect(body.webhooks).toHaveLength(2);
   });
 });
-
-// ---------------------------------------------------------------------------
-// getWebhook
-// ---------------------------------------------------------------------------
 
 describe("getWebhook", () => {
   let getWsId: string;
@@ -566,7 +506,6 @@ describe("getWebhook", () => {
       url: "https://detail.example.com/hook",
       secret: "detail-secret-xyz",
     });
-    // Seed some deliveries for this webhook
     await seedWebhookDelivery(d1, webhookObj.id, {
       event: "task.created",
       success: true,
@@ -636,7 +575,6 @@ describe("getWebhook", () => {
   });
 
   it("returns 404 for webhook in different workspace", async () => {
-    // Create a webhook in a different workspace
     const otherWsId = await seedWorkspace(d1, TEST_USER.id, {
       name: "Other Get WS",
     });
@@ -645,7 +583,6 @@ describe("getWebhook", () => {
     });
 
     const app = buildApp();
-    // Try to access otherHook through getWsId — should fail
     const res = await app.request(
       `/workspaces/${getWsId}/webhooks/${otherHook.id}`,
       undefined,
@@ -657,10 +594,6 @@ describe("getWebhook", () => {
     expect(body.error).toBe("Webhook not found");
   });
 });
-
-// ---------------------------------------------------------------------------
-// updateWebhook
-// ---------------------------------------------------------------------------
 
 describe("updateWebhook", () => {
   let updateWsId: string;
@@ -703,7 +636,6 @@ describe("updateWebhook", () => {
       webhook: { id: string; name: string; url: string };
     }>();
     expect(body.webhook.name).toBe("Updated Name");
-    // URL should remain unchanged
     expect(body.webhook.url).toBe("https://original.example.com/hook");
   });
 
@@ -775,10 +707,9 @@ describe("updateWebhook", () => {
     const body = await res.json<{
       webhook: { id: string; secret: string };
     }>();
-    // Secret should be present when regenerated
     expect(body.webhook.secret).toBeTruthy();
     expect(body.webhook.secret).not.toBe("original-secret-value-000");
-    expect(body.webhook.secret.length).toBe(64); // 32 bytes hex
+    expect(body.webhook.secret.length).toBe(64);
   });
 
   it("does not include secret in response when not regenerated", async () => {
@@ -869,10 +800,6 @@ describe("updateWebhook", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// deleteWebhook
-// ---------------------------------------------------------------------------
-
 describe("deleteWebhook", () => {
   let deleteWsId: string;
 
@@ -904,7 +831,6 @@ describe("deleteWebhook", () => {
 
     expect(res.status).toBe(204);
 
-    // Verify webhook is actually deleted in DB
     const row = await d1
       .prepare("SELECT id FROM webhook WHERE id = ?")
       .bind(hook.id)
@@ -931,7 +857,6 @@ describe("deleteWebhook", () => {
     });
 
     const app = buildApp();
-    // Try to delete from deleteWsId but webhook belongs to otherWsId
     const req = jsonRequest("DELETE", `/workspaces/${deleteWsId}/webhooks/${hook.id}`);
     const res = await app.request(req, undefined, env);
 
@@ -940,10 +865,6 @@ describe("deleteWebhook", () => {
     expect(body.error).toBe("Webhook not found");
   });
 });
-
-// ---------------------------------------------------------------------------
-// testWebhook
-// ---------------------------------------------------------------------------
 
 describe("testWebhook", () => {
   let testWsId: string;
@@ -976,7 +897,6 @@ describe("testWebhook", () => {
       secret: "test-delivery-secret-12345",
     });
 
-    // Mock global fetch to simulate a successful webhook delivery
     const spy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(new Response("OK", { status: 200 }));
@@ -1001,9 +921,33 @@ describe("testWebhook", () => {
     expect(body.delivery!.response).toBe("OK");
     expect(body.delivery!.id).toBeTruthy();
 
-    // Verify fetch was called with the webhook URL
     expect(spy).toHaveBeenCalledTimes(1);
     expect(spy.mock.calls[0][0]).toBe("https://hooks.example.com/test");
+  });
+
+  it("names the project in the test payload only when the webhook has one", async () => {
+    const projectId = await seedProject(d1, testWsId, { name: "Payload Project" });
+    const projectHook = await seedWebhook(d1, testWsId, { name: "Project Hook", projectId });
+    const workspaceHook = await seedWebhook(d1, testWsId, { name: "Workspace Hook" });
+    const send = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(() => Promise.resolve(new Response("OK", { status: 200 })));
+
+    const app = buildApp();
+    for (const { id } of [projectHook, workspaceHook]) {
+      await app.request(
+        jsonRequest("POST", `/workspaces/${testWsId}/webhooks/${id}/test`),
+        undefined,
+        env
+      );
+    }
+
+    const [forProject, forWorkspace] = send.mock.calls.map(
+      ([, init]) => JSON.parse(init!.body as string) as Record<string, unknown>
+    );
+    expect(forProject).toMatchObject({ workspace: { id: testWsId }, project: { id: projectId } });
+    expect(forWorkspace).toMatchObject({ workspace: { id: testWsId } });
+    expect(forWorkspace).not.toHaveProperty("project");
   });
 
   it("returns delivery result with failure status on non-2xx response", async () => {
@@ -1013,7 +957,6 @@ describe("testWebhook", () => {
       secret: "fail-test-secret-67890",
     });
 
-    // Mock global fetch to simulate a server error
     vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
       new Response("Internal Server Error", { status: 500 })
     );

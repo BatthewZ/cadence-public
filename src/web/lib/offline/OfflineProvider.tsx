@@ -6,25 +6,34 @@ import { Spinner } from "@/web/components/ui/Spinner";
 
 import { isRuntimeReady, startOfflineRuntime } from "./runtime";
 
-/**
- * Starts offline mode for the signed-in account and renders its children once the saved cache
- * is back in memory, so guards and pages read saved data on their first render.
- */
-export function OfflineProvider({ userId, children }: { userId: string; children: ReactNode }) {
+interface OfflineProviderProps {
+  userId: string;
+  children: ReactNode;
+}
+
+export function OfflineProvider({ userId, children }: OfflineProviderProps) {
+  return (
+    <AccountRuntime key={userId} userId={userId}>
+      {children}
+    </AccountRuntime>
+  );
+}
+
+function AccountRuntime({ userId, children }: OfflineProviderProps) {
   const queryClient = useQueryClient();
-  const [readyFor, setReadyFor] = useState<string | null>(null);
+  const [ready, setReady] = useState(() => isRuntimeReady(userId));
 
   useEffect(() => {
     let cancelled = false;
     void startOfflineRuntime(userId, queryClient).finally(() => {
-      if (!cancelled) setReadyFor(userId);
+      if (!cancelled) setReady(true);
     });
     return () => {
       cancelled = true;
     };
   }, [userId, queryClient]);
 
-  if (readyFor !== userId && !isRuntimeReady(userId)) {
+  if (!ready) {
     return (
       <Center className="min-h-screen">
         <Spinner size="lg" />

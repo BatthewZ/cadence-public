@@ -1,3 +1,4 @@
+import { TASK_PRIORITIES } from "@/shared/types/roles";
 import { Row, Stack } from "@/web/components/layout";
 import {
   Card,
@@ -7,8 +8,6 @@ import {
   Text,
 } from "@/web/components/ui";
 import { PRIORITY_DOT_CLASS, PRIORITY_LABEL } from "@/web/util/task-display";
-
-const PRIORITY_ORDER = ["urgent", "high", "medium", "low", "none"] as const;
 
 const PRIORITY_BAR_CLASS: Record<string, string> = {
   urgent: "bg-status-error",
@@ -26,7 +25,7 @@ export function PriorityBreakdownSection({
   const countMap = new Map(priorityBreakdown.map((p) => [p.priority, p.count]));
   const total = priorityBreakdown.reduce((sum, p) => sum + p.count, 0);
 
-  const entries = PRIORITY_ORDER.map((p) => ({
+  const entries = TASK_PRIORITIES.map((p) => ({
     priority: p,
     count: countMap.get(p) ?? 0,
     label: PRIORITY_LABEL[p],
@@ -47,7 +46,6 @@ export function PriorityBreakdownSection({
           </EmptyState>
         ) : (
           <Stack gap="r5">
-            {/* Stacked bar */}
             <div className="flex h-3 w-full overflow-hidden rounded-full">
               {entries.map((e) => (
                 <div
@@ -59,7 +57,6 @@ export function PriorityBreakdownSection({
               ))}
             </div>
 
-            {/* Legend */}
             <div className="flex flex-wrap gap-x-r3 gap-y-r6">
               {entries.map((e) => (
                 <Row key={e.priority} gap="r6" align="center">

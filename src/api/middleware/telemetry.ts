@@ -1,6 +1,7 @@
 import { createMiddleware } from "hono/factory";
 
 import type { AppEnv } from "../env";
+import { loggablePath } from "../lib/log-path";
 import { createTelemetrySink } from "../lib/telemetry";
 
 export const telemetryMiddleware = createMiddleware<AppEnv>(async (c, next) => {
@@ -14,7 +15,7 @@ export const telemetryMiddleware = createMiddleware<AppEnv>(async (c, next) => {
   sink.track({
     type: "http_request",
     method: c.req.method,
-    path: c.req.path,
+    path: loggablePath(c),
     status: c.res.status,
     durationMs,
     requestId: c.get("requestId") ?? "unknown",

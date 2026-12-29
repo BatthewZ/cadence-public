@@ -4,10 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
-// Mocks
-// ---------------------------------------------------------------------------
-
 const mockNavigate = vi.fn();
 
 vi.mock("react-router-dom", async () => {
@@ -53,10 +49,6 @@ vi.mock("@/web/lib/auth/auth-client", () => ({
 
 import InviteAccept from "./InviteAccept";
 
-// ---------------------------------------------------------------------------
-// Factory helpers
-// ---------------------------------------------------------------------------
-
 function createInvitationDetails(overrides?: Record<string, unknown>) {
   return {
     id: "inv-1",
@@ -68,10 +60,6 @@ function createInvitationDetails(overrides?: Record<string, unknown>) {
     ...overrides,
   };
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function renderInviteAccept(token = "test-token") {
   const queryClient = new QueryClient({
@@ -93,16 +81,6 @@ function renderInviteAccept(token = "test-token") {
   return { user };
 }
 
-/**
- * Tests for the InviteAccept page which handles workspace invitations.
- *
- * This page fetches invitation details by token, displays workspace/inviter
- * information, and allows authenticated users to accept or decline.
- * Unauthenticated users are directed to sign in or register first.
- *
- * Regressions here would break the team onboarding flow, preventing
- * invited members from joining workspaces.
- */
 describe("InviteAccept", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -120,12 +98,7 @@ describe("InviteAccept", () => {
     vi.restoreAllMocks();
   });
 
-  // -----------------------------------------------------------------------
-  // 1. Initial render - displays invitation details
-  // -----------------------------------------------------------------------
-
   it("renders heading and loading state initially", () => {
-    // Make the API hang to observe loading
     mockApiGet.mockReturnValue(new Promise(() => {}));
     renderInviteAccept();
 
@@ -164,10 +137,6 @@ describe("InviteAccept", () => {
       expect(screen.getByText("a workspace")).toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 2. Authenticated user - Accept / Decline buttons
-  // -----------------------------------------------------------------------
 
   it("shows accept and decline buttons for authenticated users", async () => {
     renderInviteAccept();
@@ -213,10 +182,6 @@ describe("InviteAccept", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/");
   });
 
-  // -----------------------------------------------------------------------
-  // 3. Accept failure
-  // -----------------------------------------------------------------------
-
   it("shows error toast when accept API call fails", async () => {
     mockApiPost.mockRejectedValue(new Error("Server error"));
     const { user } = renderInviteAccept();
@@ -233,10 +198,6 @@ describe("InviteAccept", () => {
       });
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 4. Unauthenticated user - Sign In / Create Account
-  // -----------------------------------------------------------------------
 
   it("shows sign in and create account buttons when not authenticated", async () => {
     mockSessionData = null;
@@ -278,10 +239,6 @@ describe("InviteAccept", () => {
     expect(mockNavigate).toHaveBeenCalledWith("/register?redirect=%2Finvite%2Ftest-token");
   });
 
-  // -----------------------------------------------------------------------
-  // 5. Error state - invalid / expired token
-  // -----------------------------------------------------------------------
-
   it("displays error alert when invitation fetch fails", async () => {
     mockApiGet.mockRejectedValue(new Error("Invitation not found"));
     renderInviteAccept();
@@ -299,10 +256,6 @@ describe("InviteAccept", () => {
       expect(screen.getByText("This invitation has expired")).toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 6. Loading state during accept
-  // -----------------------------------------------------------------------
 
   it("disables accept button and shows loading text while accepting", async () => {
     let resolveAccept!: (value: { ok: boolean; workspaceId: string }) => void;

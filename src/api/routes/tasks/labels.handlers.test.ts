@@ -13,6 +13,7 @@ import {
   seedTaskGroup,
   seedUser,
   seedWorkspace,
+  sendAndSettle,
   TEST_USER,
 } from "../../test-utils";
 import { assignLabel, unassignLabel } from "./labels.handlers";
@@ -42,7 +43,6 @@ afterAll(async () => {
   await dispose();
 });
 
-/** Seed a label directly in the database. */
 async function seedLabel(
   d1Instance: D1Database,
   pid: string,
@@ -85,7 +85,6 @@ describe("assignLabel", () => {
     const body = await res.json<{ ok: boolean }>();
     expect(body.ok).toBe(true);
 
-    // Verify in database
     const row = await d1
       .prepare("SELECT * FROM task_label WHERE taskId = ? AND labelId = ?")
       .bind(taskId, labelId)
@@ -97,13 +96,11 @@ describe("assignLabel", () => {
     const app = createApp();
     const labelId = await seedLabel(d1, projectId, "Idempotent");
 
-    // First assignment
     await app.request(
       `/tasks/${taskId}/labels`,
       jsonRequest("POST", `/tasks/${taskId}/labels`, { labelId })
     );
 
-    // Second assignment (same label)
     const res = await app.request(
       `/tasks/${taskId}/labels`,
       jsonRequest("POST", `/tasks/${taskId}/labels`, { labelId })
@@ -138,10 +135,7 @@ describe("assignLabel", () => {
     const app = createApp();
     const labelId = await seedLabel(d1, projectId, "Activity Test");
 
-    await app.request(
-      `/tasks/${taskId}/labels`,
-      jsonRequest("POST", `/tasks/${taskId}/labels`, { labelId })
-    );
+    await sendAndSettle(app, jsonRequest("POST", `/tasks/${taskId}/labels`, { labelId }));
 
     const activity = await d1
       .prepare(
@@ -160,13 +154,11 @@ describe("unassignLabel", () => {
     const app = createApp();
     const labelId = await seedLabel(d1, projectId, "Remove Me");
 
-    // Assign first
     await app.request(
       `/tasks/${taskId}/labels`,
       jsonRequest("POST", `/tasks/${taskId}/labels`, { labelId })
     );
 
-    // Then unassign
     const res = await app.request(
       `/tasks/${taskId}/labels/${labelId}`,
       jsonRequest("DELETE", `/tasks/${taskId}/labels/${labelId}`)
@@ -176,7 +168,6 @@ describe("unassignLabel", () => {
     const body = await res.json<{ ok: boolean }>();
     expect(body.ok).toBe(true);
 
-    // Verify removed from database
     const row = await d1
       .prepare("SELECT * FROM task_label WHERE taskId = ? AND labelId = ?")
       .bind(taskId, labelId)
@@ -198,17 +189,9 @@ describe("unassignLabel", () => {
     const app = createApp();
     const labelId = await seedLabel(d1, projectId, "Remove Activity");
 
-    // Assign
-    await app.request(
-      `/tasks/${taskId}/labels`,
-      jsonRequest("POST", `/tasks/${taskId}/labels`, { labelId })
-    );
+    await sendAndSettle(app, jsonRequest("POST", `/tasks/${taskId}/labels`, { labelId }));
 
-    // Unassign
-    await app.request(
-      `/tasks/${taskId}/labels/${labelId}`,
-      jsonRequest("DELETE", `/tasks/${taskId}/labels/${labelId}`)
-    );
+    await sendAndSettle(app, jsonRequest("DELETE", `/tasks/${taskId}/labels/${labelId}`));
 
     const activity = await d1
       .prepare(

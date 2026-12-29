@@ -7,17 +7,6 @@ import {
   updateTaskSchema,
 } from "./task";
 
-/**
- * Regression tests for the shape-only-date-validation bug class: `dueDate`
- * flows into `new Date(body.dueDate)` and the DB timestamp column, and
- * `recurrenceRule.endDate` flows into `Date.UTC(y, m - 1, d)` arithmetic in
- * computeNextDueDate. Shape-valid but calendar-impossible inputs either roll
- * forward silently (`2030-02-30` → `2030-03-02`: plausible-but-wrong stored
- * data / a recurrence series ending on the wrong day) or become `NaN`
- * (`2030-13-45`: corrupt SQL binding / a series that never terminates).
- * These tests pin the boundary so the bug cannot reappear.
- */
-
 const VALID_CREATE = {
   title: "A task",
   taskGroupId: "5f0c3a3e-9d2b-4c8a-b1f0-2a6f1f3d4e5a",
@@ -54,20 +43,29 @@ describe("createTaskSchema dueDate", () => {
     ).toBe(true);
   });
 
+  it.each(["9999-12-31T23:00:00-12:00", "0001-01-01T00:00:00+12:00", "0000-06-01"])(
+    "rejects %s, whose UTC year has no four-digit form",
+    (dueDate) => {
+      expect(createTaskSchema.safeParse({ ...VALID_CREATE, dueDate }).success).toBe(false);
+    }
+  );
+
+  it.each(["0001-01-01", "9999-12-31T23:59:59.999Z"])("accepts %s", (dueDate) => {
+    expect(createTaskSchema.safeParse({ ...VALID_CREATE, dueDate }).success).toBe(true);
+  });
+
   it("accepts null and omitted dueDate", () => {
     expect(createTaskSchema.safeParse({ ...VALID_CREATE, dueDate: null }).success).toBe(true);
     expect(createTaskSchema.safeParse(VALID_CREATE).success).toBe(true);
   });
 
   it("rejects calendar-impossible dates that new Date() would roll forward", () => {
-    // new Date("2030-02-30") rolls to Mar 2 — must be rejected, not stored wrong
     for (const bad of ["2030-02-30", "2023-02-29", "2030-04-31", "2030-02-30T00:00:00.000Z"]) {
       expect(createTaskSchema.safeParse({ ...VALID_CREATE, dueDate: bad }).success).toBe(false);
     }
   });
 
   it("rejects shape-invalid and NaN-producing strings", () => {
-    // new Date("2030-13-45") is Invalid Date → NaN bound into the timestamp column
     for (const bad of ["2030-13-45", "garbage", "30-02-2030", "2030/02/15", ""]) {
       expect(createTaskSchema.safeParse({ ...VALID_CREATE, dueDate: bad }).success).toBe(false);
     }

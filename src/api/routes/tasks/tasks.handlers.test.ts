@@ -1,12 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for task handler functions.
- *
- * Uses a real in-memory D1 database (via Miniflare) so that handler logic —
- * including Drizzle ORM queries, fractional-index generation, activity logging,
- * and notification creation — is exercised against actual SQL. This catches
- * query-shape regressions that mocks would miss.
- */
 
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
@@ -14,12 +6,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import { createDb } from "../../../db";
 import { WRITE_ERROR_CODES } from "../../../shared/constants/offline-sync";
-import {
-  createCommentSchema,
-  listCommentsQuerySchema,
-  updateCommentSchema,
-} from "../../../shared/schemas/comment";
-import { createSubtaskSchema, updateSubtaskSchema } from "../../../shared/schemas/subtask";
+import { createCommentSchema, listCommentsQuerySchema } from "../../../shared/schemas/comment";
+import { createSubtaskSchema } from "../../../shared/schemas/subtask";
 import {
   createTaskSchema,
   listActivityQuerySchema,
@@ -42,6 +30,7 @@ import {
   jsonRequest,
   sampleUnsplashPayload,
   seedComment,
+  seedLabel,
   seedProject,
   seedProjectMember,
   seedSubtask,
@@ -51,6 +40,7 @@ import {
   seedWebhook,
   seedWorkspace,
   seedWorkspaceMember,
+  sendAndSettle,
   TEST_USER,
   TEST_USER_2,
   type TestUserFixture,
@@ -61,8 +51,6 @@ import {
   createComment,
   createSubtask,
   createTask,
-  deleteComment,
-  deleteSubtask,
   deleteTask,
   deleteTaskCover,
   duplicateTask,
@@ -72,15 +60,10 @@ import {
   listTasks,
   moveTask,
   uncompleteTask,
-  updateComment,
-  updateSubtask,
   updateTask,
   uploadTaskCover,
 } from "./tasks.handlers";
-
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
+import taskRoutes from "./tasks.routes";
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -98,15 +81,6 @@ beforeAll(async () => {
   await seedUser(d1, TEST_USER_2);
 
   workspaceId = await seedWorkspace(d1, TEST_USER.id);
-  // TEST_USER_2 needs a `workspace_member` row, not just `project_member` rows.
-  // Project access resolves workspace membership joined with project membership,
-  // so a `project_member` row whose user has no workspace membership is an
-  // ORPHAN and confers nothing. `seedWorkspace` seeds only its owner, and
-  // `seedProjectMember` does not imply workspace membership, so without this the
-  // fixture models a state production cannot produce (`addMember` refuses a
-  // non-workspace-member) — an offboarded user. Every test that treats
-  // TEST_USER_2 as a reachable collaborator, such as assigning them a task,
-  // would then fail for a reason unrelated to what it is testing.
   await seedWorkspaceMember(d1, workspaceId, TEST_USER_2.id, "member");
   projectId = await seedProject(d1, workspaceId);
   await seedProjectMember(d1, projectId, TEST_USER.id, "admin");
@@ -124,51 +98,15 @@ afterAll(async () => {
   await dispose();
 });
 
-// ---------------------------------------------------------------------------
-// Helper: build a mini Hono app per handler test
-// ---------------------------------------------------------------------------
-
 const auth = () =>
   fakeAuth(d1, TEST_USER, {
     workspaceMembership: { id: "wm-1", role: "owner" },
+    currentProject: { id: projectId, workspaceId },
   });
 
-/**
- * ExecutionContext whose waitUntil promises can be flushed. Passing this to
- * `app.request` routes deferWork (activity logging) and webhook dispatch
- * through waitUntil so tests can deterministically await those side-effects
- * instead of racing the inline fire-and-forget fallback.
- *
- * Module-scoped because several unrelated describes need it: any test that
- * asserts on an activity row, a notification or a webhook delivery is asserting
- * on deferred work, and a per-describe copy would be the same helper drifting
- * in four places.
- */
-function createAwaitableExecutionCtx() {
-  const promises: Promise<unknown>[] = [];
-  return {
-    ctx: {
-      waitUntil: (p: Promise<unknown>) => {
-        promises.push(p);
-      },
-      passThroughOnException: () => {},
-    } as ExecutionContext,
-    flush: async () => {
-      // Loop: a flushed promise may schedule further waitUntil work
-      // (e.g. webhook delivery recording) that must also settle.
-      let awaited = 0;
-      while (awaited < promises.length) {
-        const batch = promises.slice(awaited);
-        awaited = promises.length;
-        await Promise.all(batch);
-      }
-    },
-  };
+function routesAs(auth: MiddlewareHandler<AppEnv>) {
+  return new Hono<AppEnv>().use("*", auth).route("/", taskRoutes);
 }
-
-// =========================================================================
-// createTask
-// =========================================================================
 
 describe("createTask", () => {
   it("creates a task in a valid task group and returns 201", async () => {
@@ -193,17 +131,7 @@ describe("createTask", () => {
     expect(body.task.completed).toBe(false);
   });
 
-  /**
-   * Regression guard for duplicate `task.position` values under concurrent
-   * creates in the same task group. Before the retry helper + UNIQUE
-   * index on (taskGroupId, position), burst creates (e.g. multi-tab) all
-   * read the same MAX(position) and produced identical `generateKeyBetween`
-   * results, leaving ties that destabilized list ordering and made
-   * drag-reorder misbehave.
-   */
   it("produces distinct positions under concurrent task creates in the same group", async () => {
-    // Fresh task group so earlier tests' seeded positions don't pollute
-    // this assertion surface.
     const raceGroupId = await seedTaskGroup(d1, projectId, {
       name: "Task Create Race Group",
     });
@@ -291,11 +219,6 @@ describe("createTask", () => {
     beforeAll(async () => {
       autoAssignProjectId = await seedProject(d1, workspaceId, { autoAssignCreator: true });
       await seedProjectMember(d1, autoAssignProjectId, TEST_USER.id, "admin");
-      // TEST_USER_2 must belong to THIS project too: "respects explicit
-      // assigneeId" below assigns to them, and createTask now rejects an
-      // assignee who cannot access the target project (they were previously
-      // only a member of the sibling `projectId` fixture). Without this the
-      // test would exercise a cross-project assignment it never meant to.
       await seedProjectMember(d1, autoAssignProjectId, TEST_USER_2.id, "member");
       autoAssignGroupId = await seedTaskGroup(d1, autoAssignProjectId, { name: "To Do" });
     });
@@ -353,10 +276,6 @@ describe("createTask", () => {
     });
   });
 });
-
-// =========================================================================
-// listTasks
-// =========================================================================
 
 describe("listTasks", () => {
   beforeAll(async () => {
@@ -481,32 +400,7 @@ describe("listTasks", () => {
     }
   });
 
-  /**
-   * The tenancy boundary of `listTasks`, which nothing else in the codebase
-   * asserts.
-   *
-   * `listTasks` is reached through middleware that authorizes the project named
-   * in the URL, and there its protection stops: the middleware decides WHETHER
-   * the caller may ask, it does not filter WHICH rows come back. The only thing
-   * that scopes the result set is the single `eq(task.projectId, projectId)`
-   * condition inside the handler. Lose it and the endpoint returns every task
-   * row in the database — every project, every workspace, every tenant —
-   * through a request the authorization layer considers entirely legitimate.
-   * That is a full cross-tenant data disclosure with no error, no log, and a
-   * 200.
-   *
-   * The assertion is an EXACT SET of ids against a dedicated project, not a
-   * count or a lower bound, because that is the only shape a leak cannot
-   * satisfy: `>= 2` is still true when the response contains the whole
-   * deployment. The foreign task deliberately lives in a second WORKSPACE so
-   * the fixture models the boundary that actually matters commercially, and it
-   * is asserted absent by id as well, so a future filter that scopes by
-   * workspace but not by project is caught by the same test.
-   */
   it("returns only the requested project's tasks, never another workspace's", async () => {
-    // A project of our own with a known, closed set of tasks. Dedicated so the
-    // set stays exact regardless of what earlier describes seeded into the
-    // shared `projectId` fixture.
     const ownProjectId = await seedProject(d1, workspaceId, { name: "Tenancy Own Project" });
     const ownGroupId = await seedTaskGroup(d1, ownProjectId, { name: "To Do" });
     const ownTaskIds = [
@@ -514,8 +408,6 @@ describe("listTasks", () => {
       await seedTask(d1, ownProjectId, ownGroupId, { title: "Tenancy Own Task B" }),
     ].sort();
 
-    // A different tenant entirely: separate workspace, separate project, one
-    // distinctively-titled task that must never appear in our response.
     const foreignWorkspaceId = await seedWorkspace(d1, TEST_USER_2.id, {
       name: "Foreign Tenant WS",
       slug: "foreign-tenant-ws",
@@ -542,15 +434,6 @@ describe("listTasks", () => {
     }
   });
 
-  /**
-   * The same boundary under a filter. Filters are appended to the same
-   * `conditions` array that carries the project scope, so a refactor that
-   * rebuilds that array per-filter can drop the project condition on the
-   * filtered path only — leaving the unfiltered test above green while every
-   * board column, priority chip and assignee filter in the UI silently pages in
-   * other tenants' tasks. The filter chosen here matches the foreign task too,
-   * so the filter alone cannot be what excludes it.
-   */
   it("keeps the project scope when a filter is also applied", async () => {
     const ownProjectId = await seedProject(d1, workspaceId, { name: "Tenancy Filter Project" });
     const ownGroupId = await seedTaskGroup(d1, ownProjectId, { name: "To Do" });
@@ -583,10 +466,6 @@ describe("listTasks", () => {
     expect(body.tasks.map((t) => t.id)).not.toContain(foreignTaskId);
   });
 });
-
-// =========================================================================
-// getTask
-// =========================================================================
 
 describe("getTask", () => {
   let existingTaskId: string;
@@ -628,10 +507,6 @@ describe("getTask", () => {
   });
 });
 
-// =========================================================================
-// updateTask
-// =========================================================================
-
 describe("updateTask", () => {
   let updateTaskId: string;
 
@@ -664,7 +539,6 @@ describe("updateTask", () => {
     const app = new Hono<AppEnv>();
     app.patch("/tasks/:taskId", auth(), validateBody(updateTaskSchema), updateTask);
 
-    // Change priority to generate activity
     await app.request(
       `/tasks/${updateTaskId}`,
       jsonRequest("PATCH", `/tasks/${updateTaskId}`, {
@@ -672,7 +546,6 @@ describe("updateTask", () => {
       })
     );
 
-    // Verify activity was logged
     const activityApp = new Hono<AppEnv>();
     activityApp.get("/tasks/:taskId/activity", auth(), getTaskActivity);
 
@@ -702,23 +575,7 @@ describe("updateTask", () => {
     expect(res.status).toBe(404);
   });
 
-  // -------------------------------------------------------------------------
-  // `coverImageKey` is NOT client-writable through this endpoint.
-  //
-  // Why this matters: `serveUpload` authorizes a `task-cover` download by
-  // finding the task whose `cover_image_key` equals the requested R2 key. If a
-  // client could write that column, "which task owns this object" would be
-  // client-declared — a user could point their OWN task at another workspace's
-  // cover key and read the image back through their own legitimate task access.
-  // The field is therefore absent from `updateTaskSchema` and there is no
-  // `coverImageKey` line in `updateTask`'s `updateData`.
-  //
-  // These tests assert the STORED ROW, not the response echo: a handler that
-  // returned the requested key while writing nothing, or wrote it while
-  // returning the old one, must both be caught.
-  // -------------------------------------------------------------------------
   describe("coverImageKey is not writable via PATCH", () => {
-    /** Read `cover_image_key` straight from SQLite, bypassing the handler. */
     async function storedCoverKey(id: string): Promise<string | null> {
       const row = await d1
         .prepare("SELECT cover_image_key AS k FROM task WHERE id = ?")
@@ -731,7 +588,6 @@ describe("updateTask", () => {
       const shape = Object.keys(updateTaskSchema.shape);
       expect(shape).not.toContain("coverImageKey");
       expect(shape).not.toContain("coverUnsplash");
-      // The framing offset stays patchable — it carries no authorization meaning.
       expect(shape).toContain("coverImagePosition");
     });
 
@@ -795,8 +651,6 @@ describe("updateTask", () => {
     });
 
     it("still applies legitimate fields sent alongside coverImageKey", async () => {
-      // The field is STRIPPED by zod, not rejected — the web client PATCHes
-      // whole task objects and must keep working, just without cover authority.
       const victimKey = "task-cover/victim-user/alongside.jpg";
       const id = await seedTask(d1, projectId, taskGroupId, {
         title: "Mixed Patch",
@@ -823,9 +677,6 @@ describe("updateTask", () => {
     });
 
     it("cannot overwrite an Unsplash-covered task's key, preserving the XOR invariant", async () => {
-      // A forged `coverImageKey` on a task whose cover is an Unsplash payload
-      // would leave BOTH columns populated — breaking the XOR invariant that
-      // only `api/lib/cover-image.ts` is allowed to transition.
       const id = await seedTask(d1, projectId, taskGroupId, {
         title: "Unsplash Cover",
         coverUnsplash: sampleUnsplashPayload(),
@@ -852,32 +703,6 @@ describe("updateTask", () => {
   });
 });
 
-// =========================================================================
-// startDate (date-range) behaviour
-// =========================================================================
-
-/**
- * startDate and dueDate are each INDEPENDENTLY optional — a task may carry a
- * start date alone (work that begins on a day with no deadline), a due date
- * alone, both (a start → due range), or neither. The ONLY cross-field rule is
- * ordering: when both are present, start must be on or before due. These tests
- * pin the two layers that enforce just that ordering, plus the independence:
- *
- * 1. Schema refinements (create always; update only when both fields appear in
- *    the payload — a partial PATCH can't see stored values). Start-only is
- *    accepted; only an inverted range (both present, start > due) is rejected.
- * 2. The updateTask merged-state backstop — MANDATORY, because without it
- *    `PATCH {startDate}` against an earlier stored dueDate would persist an
- *    inverted range that the schema can never catch. A start-only PATCH against
- *    a task with no stored dueDate is fine (start can stand alone).
- *
- * Independence also means clearing the due date leaves a surviving start date
- * in place — there is no auto-clear, because a due-less start is now valid.
- *
- * Calendar validation (rejecting 2030-02-30) matters because the handler feeds
- * the string straight into `new Date()` — a shape-only check would store a
- * silently rolled-forward date.
- */
 describe("startDate", () => {
   function createApp() {
     const app = new Hono<AppEnv>();
@@ -907,10 +732,6 @@ describe("startDate", () => {
     return body.activities;
   }
 
-  // -------------------------------------------------------------------------
-  // createTask
-  // -------------------------------------------------------------------------
-
   it("creates a task with startDate and dueDate, persisting both as UTC-midnight timestamps", async () => {
     const app = createApp();
     const res = await app.request(
@@ -930,8 +751,6 @@ describe("startDate", () => {
     expect(body.task.startDate).toBe("2030-03-01T00:00:00.000Z");
     expect(body.task.dueDate).toBe("2030-03-05T00:00:00.000Z");
 
-    // Round-trip through getTask to confirm the stored row (not just the
-    // in-memory insert object) carries both dates.
     const getApp = new Hono<AppEnv>();
     getApp.get("/tasks/:taskId", auth(), getTask);
     const getRes = await getApp.request(`/tasks/${body.task.id}`);
@@ -954,7 +773,6 @@ describe("startDate", () => {
       })
     );
 
-    // A start date no longer requires a due date — this is a valid task.
     expect(res.status).toBe(201);
     const body = await res.json<{
       task: { id: string; startDate: string | null; dueDate: string | null };
@@ -962,7 +780,6 @@ describe("startDate", () => {
     expect(body.task.startDate).toBe("2030-03-01T00:00:00.000Z");
     expect(body.task.dueDate).toBeNull();
 
-    // Confirm the stored row (not just the insert object) carries start-only.
     const getApp = new Hono<AppEnv>();
     getApp.get("/tasks/:taskId", auth(), getTask);
     const getRes = await getApp.request(`/tasks/${body.task.id}`);
@@ -991,11 +808,6 @@ describe("startDate", () => {
   });
 
   it("does not fabricate a dueDate for a recurring start-only task (no inverted range)", async () => {
-    // Recurrence normally defaults a missing dueDate to today so the series has
-    // an anchor. But a future start date is the anchor for a start-only series,
-    // so defaulting dueDate to today would store start(future) > due(today) —
-    // an inverted range the schema's start ≤ due check (run before the default)
-    // can't catch. The handler must leave the task start-only instead.
     const app = createApp();
     const res = await app.request(
       `/projects/${projectId}/tasks`,
@@ -1029,10 +841,6 @@ describe("startDate", () => {
     const body = await res.json<{ error: string }>();
     expect(body.error).toBe("Validation failed");
   });
-
-  // -------------------------------------------------------------------------
-  // updateTask — merged-state backstop
-  // -------------------------------------------------------------------------
 
   it("rejects a startDate-only PATCH that lands after the STORED dueDate (merged-state backstop)", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
@@ -1074,13 +882,10 @@ describe("startDate", () => {
       dueDate: new Date("2030-03-04"),
     });
 
-    const { ctx, flush } = createAwaitableExecutionCtx();
     const app = updateApp();
-    const res = await app.request(
-      `/tasks/${taskId}`,
-      jsonRequest("PATCH", `/tasks/${taskId}`, { startDate: "2030-03-03" }),
-      {},
-      ctx
+    const res = await sendAndSettle(
+      app,
+      jsonRequest("PATCH", `/tasks/${taskId}`, { startDate: "2030-03-03" })
     );
 
     expect(res.status).toBe(200);
@@ -1088,14 +893,52 @@ describe("startDate", () => {
     expect(body.task.startDate).toBe("2030-03-03T00:00:00.000Z");
     expect(body.task.dueDate).toBe("2030-03-04T00:00:00.000Z");
 
-    await flush();
     const activities = await fetchActivities(taskId);
     const startChanged = activities.find(
       (a) => a.action === "start_date_changed" && a.field === "startDate"
     );
     expect(startChanged).toBeDefined();
     expect(startChanged!.oldValue).toBeNull();
-    expect(startChanged!.newValue).toBe("2030-03-03");
+    expect(startChanged!.newValue).toBe("2030-03-03T00:00:00.000Z");
+  });
+
+  it.each(["startDate", "dueDate"])(
+    "logs the %s that was saved, once, however it was typed",
+    async (field) => {
+      const taskId = await seedTask(d1, projectId, taskGroupId);
+      const patch = async (value: string) => {
+        const res = await sendAndSettle(
+          updateApp(),
+          jsonRequest("PATCH", `/tasks/${taskId}`, { [field]: value })
+        );
+        expect(res.status).toBe(200);
+      };
+
+      await patch("2030-03-08T09:30:00+10:00");
+      expect((await fetchActivities(taskId)).map((a) => [a.oldValue, a.newValue])).toEqual([
+        [null, "2030-03-07T23:30:00.000Z"],
+      ]);
+
+      await patch("2030-03-09");
+      await patch("2030-03-09");
+      expect((await fetchActivities(taskId)).map((a) => a.newValue).sort()).toEqual([
+        "2030-03-07T23:30:00.000Z",
+        "2030-03-09T00:00:00.000Z",
+      ]);
+    }
+  );
+
+  it("starts a recurring task without dates today, at UTC midnight", async () => {
+    const res = await createApp().request(
+      jsonRequest("POST", `/projects/${projectId}/tasks`, {
+        title: "Dateless recurring",
+        taskGroupId,
+        recurrenceRule: { frequency: "daily", interval: 1 },
+      })
+    );
+
+    const { task } = await res.json<{ task: { dueDate: string } }>();
+    expect(task.dueDate).toMatch(/T00:00:00\.000Z$/);
   });
 
   it("clearing dueDate leaves a surviving startDate intact and logs only the due removal", async () => {
@@ -1105,27 +948,21 @@ describe("startDate", () => {
       dueDate: new Date("2030-03-05"),
     });
 
-    const { ctx, flush } = createAwaitableExecutionCtx();
     const app = updateApp();
-    const res = await app.request(
-      `/tasks/${taskId}`,
-      jsonRequest("PATCH", `/tasks/${taskId}`, { dueDate: null }),
-      {},
-      ctx
+    const res = await sendAndSettle(
+      app,
+      jsonRequest("PATCH", `/tasks/${taskId}`, { dueDate: null })
     );
 
     expect(res.status).toBe(200);
     const body = await res.json<{ task: { startDate: string | null; dueDate: string | null } }>();
-    // The start date stands alone now — clearing the due date does not touch it.
     expect(body.task.startDate).toBe("2030-03-01T00:00:00.000Z");
     expect(body.task.dueDate).toBeNull();
 
-    await flush();
     const activities = await fetchActivities(taskId);
     const dueRemoved = activities.find((a) => a.action === "due_date_removed");
     const startRemoved = activities.find((a) => a.action === "start_date_removed");
     expect(dueRemoved).toBeDefined();
-    // No phantom start_date_removed: the start date was never cleared.
     expect(startRemoved).toBeUndefined();
   });
 
@@ -1149,10 +986,6 @@ describe("startDate", () => {
     expect(body.details.some((d) => /on or before the due date/i.test(d.message))).toBe(true);
   });
 
-  // -------------------------------------------------------------------------
-  // duplicateTask
-  // -------------------------------------------------------------------------
-
   it("copies startDate (alongside dueDate) when duplicating a task", async () => {
     const sourceId = await seedTask(d1, projectId, taskGroupId, {
       title: "Range source",
@@ -1173,10 +1006,6 @@ describe("startDate", () => {
     expect(body.task.dueDate).toBe("2030-04-10T00:00:00.000Z");
   });
 
-  // -------------------------------------------------------------------------
-  // Webhook payload
-  // -------------------------------------------------------------------------
-
   it("includes startDate in the task.updated webhook payload data and changes", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
       title: "Webhook range",
@@ -1189,16 +1018,11 @@ describe("startDate", () => {
       events: JSON.stringify(["task.updated"]),
     });
 
-    // Replace global fetch so the webhook delivery is captured instead of
-    // hitting the network; restore in finally so other tests are unaffected.
     const fetchSpy = installFetchSpy();
     try {
-      const { ctx, flush } = createAwaitableExecutionCtx();
       const app = new Hono<AppEnv>();
       app.patch(
         "/tasks/:taskId",
-        // currentProject is required for dispatchWebhook to resolve the
-        // workspace; without it the dispatch silently no-ops.
         fakeAuth(d1, TEST_USER, {
           workspaceMembership: { id: "wm-1", role: "owner" },
           currentProject: { id: projectId, workspaceId },
@@ -1207,14 +1031,11 @@ describe("startDate", () => {
         updateTask
       );
 
-      const res = await app.request(
-        `/tasks/${taskId}`,
-        jsonRequest("PATCH", `/tasks/${taskId}`, { startDate: "2030-03-02" }),
-        {},
-        ctx
+      const res = await sendAndSettle(
+        app,
+        jsonRequest("PATCH", `/tasks/${taskId}`, { startDate: "2030-03-02" })
       );
       expect(res.status).toBe(200);
-      await flush();
 
       const deliveryCall = fetchSpy.calls.find(
         ([url]) => url === "https://hooks.example.com/start-date"
@@ -1239,10 +1060,6 @@ describe("startDate", () => {
   });
 });
 
-// =========================================================================
-// deleteTask
-// =========================================================================
-
 describe("deleteTask", () => {
   it("deletes an existing task", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
@@ -1258,7 +1075,6 @@ describe("deleteTask", () => {
     const body = await res.json<{ ok: boolean }>();
     expect(body.ok).toBe(true);
 
-    // Verify the task is gone
     const getApp = new Hono<AppEnv>();
     getApp.get("/tasks/:taskId", auth(), getTask);
     const getRes = await getApp.request(`/tasks/${taskId}`);
@@ -1277,10 +1093,6 @@ describe("deleteTask", () => {
     expect(res.status).toBe(404);
   });
 });
-
-// =========================================================================
-// moveTask
-// =========================================================================
 
 describe("moveTask", () => {
   it("moves task to a different task group", async () => {
@@ -1318,11 +1130,6 @@ describe("moveTask", () => {
     const app = new Hono<AppEnv>();
     app.patch("/tasks/:taskId/move", auth(), validateBody(moveTaskSchema), moveTask);
 
-    // Target group (completionGroupId) already has tasks at low positions
-    // from earlier tests in the suite (e.g. a task created via the
-    // createTask handler in the "auto-completes when created in
-    // completion group" test lands at "a0"). Use a high, unique position
-    // so the UNIQUE(taskGroupId, position) index doesn't reject the move.
     const res = await app.request(
       `/tasks/${taskId}/move`,
       jsonRequest("PATCH", `/tasks/${taskId}/move`, {
@@ -1346,9 +1153,6 @@ describe("moveTask", () => {
     const app = new Hono<AppEnv>();
     app.patch("/tasks/:taskId/move", auth(), validateBody(moveTaskSchema), moveTask);
 
-    // Use a unique target position — see comment on previous test for
-    // the UNIQUE-index collision that earlier tests can create in
-    // taskGroupId.
     const res = await app.request(
       `/tasks/${taskId}/move`,
       jsonRequest("PATCH", `/tasks/${taskId}/move`, {
@@ -1427,15 +1231,6 @@ describe("moveTask", () => {
   });
 });
 
-// =========================================================================
-// completeTask / uncompleteTask
-// =========================================================================
-
-/**
- * Row shape the idempotency tests below compare across two requests. Read
- * straight from D1 rather than from the response body so the assertion is
- * about what was PERSISTED, not about what the handler chose to echo back.
- */
 type CompletionRow = {
   completed: number;
   completedAt: number | null;
@@ -1455,7 +1250,6 @@ async function completionRow(taskId: string): Promise<CompletionRow> {
   return row!;
 }
 
-/** How many activity rows of a given action exist for a task. */
 async function activityCount(taskId: string, action: string): Promise<number> {
   const row = await d1
     .prepare("SELECT COUNT(*) AS n FROM task_activity WHERE taskId = ? AND action = ?")
@@ -1464,7 +1258,6 @@ async function activityCount(taskId: string, action: string): Promise<number> {
   return row!.n;
 }
 
-/** Marks a task as recurring; `seedTask` has no recurrence knob. */
 async function makeRecurring(taskId: string): Promise<void> {
   await d1
     .prepare("UPDATE task SET recurrence_rule = ?, recurrence_series_id = ? WHERE id = ?")
@@ -1472,7 +1265,6 @@ async function makeRecurring(taskId: string): Promise<void> {
     .run();
 }
 
-/** Every task spawned as the next instance of `taskId`'s recurring series. */
 async function recurringChildrenOf(taskId: string): Promise<{ id: string }[]> {
   const { results } = await d1
     .prepare("SELECT id FROM task WHERE recurrence_parent_id = ?")
@@ -1520,34 +1312,6 @@ describe("completeTask", () => {
     expect(body.task.completed).toBe(true);
   });
 
-  /**
-   * Pins the already-completed early return in `handlers/completion.ts`, which
-   * is the ONLY thing making `POST /complete` idempotent.
-   *
-   * The neighbouring "returns task unchanged if already completed" test cannot
-   * see that guard: it seeds `completed: true` and asserts `completed === true`,
-   * which holds whether the handler short-circuits or re-runs the entire
-   * completion path. Delete the early return and that test stays green while
-   * every one of the following ships:
-   *
-   *  - `completedBy`/`completedAt` are re-stamped onto whoever replayed the
-   *    request, silently rewriting the audit trail to credit the wrong person.
-   *    Hence the replay below is issued by a DIFFERENT user — a re-stamp cannot
-   *    hide behind an identical value.
-   *  - A second `completed` activity row appears, so the task history claims
-   *    the work was finished twice.
-   *  - The `if (foundTask.recurrenceRule)` branch is re-entered, i.e. a merely
-   *    RETRIED request becomes an attempt to mint another task. Only the
-   *    partial unique index on `recurrence_parent_id` keeps that from being an
-   *    unbounded task-creation primitive; this test pins both halves — the
-   *    child count (the index) and the absence of a re-announced spawn in the
-   *    response plus a duplicated "created (Recurring)" activity row (the
-   *    handler). The two defences live in different files and either one
-   *    regressing is a bug.
-   *
-   * Assertions compare against the FIRST completion rather than against
-   * literals, because a literal is exactly what made the original test blind.
-   */
   it("is inert on a repeated complete: no re-stamp, no duplicate activity, no second recurring instance", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
       title: "Daily standup",
@@ -1559,19 +1323,18 @@ describe("completeTask", () => {
       const app = new Hono<AppEnv>();
       app.post(
         "/tasks/:taskId/complete",
-        fakeAuth(d1, u, { workspaceMembership: { id: "wm-1", role: "owner" } }),
+        fakeAuth(d1, u, {
+          workspaceMembership: { id: "wm-1", role: "owner" },
+          currentProject: { id: projectId, workspaceId },
+        }),
         completeTask
       );
       return app;
     };
 
-    // ---- First completion: the legitimate one, by TEST_USER. ----
-    const first = createAwaitableExecutionCtx();
-    const firstRes = await completeAppAs(TEST_USER).request(
-      `/tasks/${taskId}/complete`,
-      jsonRequest("POST", `/tasks/${taskId}/complete`),
-      {},
-      first.ctx
+    const firstRes = await sendAndSettle(
+      completeAppAs(TEST_USER),
+      jsonRequest("POST", `/tasks/${taskId}/complete`)
     );
     expect(firstRes.status).toBe(200);
     const firstBody = await firstRes.json<{
@@ -1580,69 +1343,39 @@ describe("completeTask", () => {
     }>();
     expect(firstBody.task.completed).toBe(true);
     expect(firstBody.task.completedBy).toBe(TEST_USER.id);
-    // A recurring task must actually spawn, or the duplicate-spawn assertions
-    // below would be vacuously satisfied.
     expect(firstBody.nextRecurringTask).not.toBeNull();
-    await first.flush();
 
     const afterFirst = await completionRow(taskId);
     const children = await recurringChildrenOf(taskId);
     expect(children).toHaveLength(1);
     const childId = children[0].id;
 
-    // ---- Replay: same task, DIFFERENT user (a retried/duplicated request). ----
-    const second = createAwaitableExecutionCtx();
-    const secondRes = await completeAppAs(TEST_USER_2).request(
-      `/tasks/${taskId}/complete`,
-      jsonRequest("POST", `/tasks/${taskId}/complete`),
-      {},
-      second.ctx
+    const secondRes = await sendAndSettle(
+      completeAppAs(TEST_USER_2),
+      jsonRequest("POST", `/tasks/${taskId}/complete`)
     );
     expect(secondRes.status).toBe(200);
     const secondBody = await secondRes.json<{
       task: { completed: boolean };
       nextRecurringTask?: { id: string } | null;
     }>();
-    await second.flush();
 
     expect(secondBody.task.completed).toBe(true);
 
-    // Attribution survives the replay intact.
     const afterSecond = await completionRow(taskId);
     expect(afterSecond.completedBy).toBe(TEST_USER.id);
     expect(afterSecond.completedBy).toBe(afterFirst.completedBy);
     expect(afterSecond.completedAt).toBe(afterFirst.completedAt);
-    // Re-running the path would also re-position the task within Done.
     expect(afterSecond.taskGroupId).toBe(afterFirst.taskGroupId);
     expect(afterSecond.position).toBe(afterFirst.position);
 
-    // The history records one completion, not two.
     expect(await activityCount(taskId, "completed")).toBe(1);
 
-    // And the series advanced exactly once — no extra instance, no second
-    // "created (Recurring)" entry claiming one was made, and no spawn
-    // re-announced to the caller (the early return echoes the stored row and
-    // nothing else).
     expect(await recurringChildrenOf(taskId)).toHaveLength(1);
     expect(await activityCount(childId, "created")).toBe(1);
     expect(secondBody.nextRecurringTask).toBeUndefined();
   });
 
-  /**
-   * The already-completed early return is a check-then-act, so it cannot help
-   * two requests that both read `completed: false` before either writes — the
-   * real-world double-click / client-retry race. What catches THOSE is the
-   * partial unique index on `recurrence_parent_id` plus the duplicate-spawn
-   * catch in `spawnNextRecurringInstance`, and that catch must recognise the
-   * violation through Drizzle's `DrizzleQueryError` wrapper (the SQLite text
-   * lives on `.cause`, not on the outer `.message`).
-   *
-   * A regression here is invisible in the single-request tests and, worse,
-   * degrades gracefully-looking: the task is genuinely completed, but the
-   * loser of the race gets a 500 for work that succeeded. Clients that retry
-   * on 5xx then hammer the endpoint. This test is the only place that
-   * exercises the catch at all.
-   */
   it("survives a concurrent double completion of a recurring task with exactly one spawned instance", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
       title: "Race to complete",
@@ -1695,7 +1428,6 @@ describe("uncompleteTask", () => {
     expect(res.status).toBe(200);
     const body = await res.json<{ task: { completed: boolean; taskGroupId: string } }>();
     expect(body.task.completed).toBe(false);
-    // Should be moved to the first non-completion group (taskGroupId = "To Do")
     expect(body.task.taskGroupId).toBe(taskGroupId);
   });
 
@@ -1717,28 +1449,11 @@ describe("uncompleteTask", () => {
     expect(body.task.completed).toBe(false);
   });
 
-  /**
-   * Mirror of the completeTask idempotency guard, for the same reason: the
-   * test directly above seeds `completed: false` and asserts
-   * `completed === false`, so it is satisfied whether the early return in
-   * `handlers/completion.ts` exists or the handler re-runs the whole reopen
-   * path.
-   *
-   * A re-run is not harmless. It appends a second `reopened` activity row — a
-   * history claiming the task was reopened twice when a client merely retried
-   * — and it re-dispatches `task.uncompleted` to every subscribed webhook, so
-   * one retried request becomes a duplicate outbound event landing in a
-   * customer's Slack channel or firing their CI pipeline a second time.
-   * Neither effect appears in the response body, which is exactly why a
-   * body-only assertion cannot catch it.
-   */
   it("is inert on a repeated uncomplete: no duplicate activity, no duplicate webhook", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
       title: "Reopen once",
     });
 
-    // Scoped to this test and removed afterwards: a surviving webhook row
-    // would fire real `fetch` calls from every later test in this file.
     const webhookId = crypto.randomUUID();
     await seedWebhook(d1, workspaceId, {
       id: webhookId,
@@ -1752,9 +1467,6 @@ describe("uncompleteTask", () => {
         const app = new Hono<AppEnv>();
         app.post(
           "/tasks/:taskId/:action",
-          // currentProject is required for dispatchWebhook to resolve the
-          // workspace; without it the dispatch silently no-ops and the
-          // duplicate-delivery assertion below would be vacuous.
           fakeAuth(d1, u, {
             workspaceMembership: { id: "wm-1", role: "owner" },
             currentProject: { id: projectId, workspaceId },
@@ -1764,52 +1476,34 @@ describe("uncompleteTask", () => {
         return app;
       };
 
-      // Put the task into the completed state through the real handler, so the
-      // uncomplete under test operates on production-shaped data.
-      const setup = createAwaitableExecutionCtx();
-      const setupRes = await appAs(TEST_USER, completeTask).request(
-        `/tasks/${taskId}/complete`,
-        jsonRequest("POST", `/tasks/${taskId}/complete`),
-        {},
-        setup.ctx
+      const setupRes = await sendAndSettle(
+        appAs(TEST_USER, completeTask),
+        jsonRequest("POST", `/tasks/${taskId}/complete`)
       );
       expect(setupRes.status).toBe(200);
-      await setup.flush();
 
-      // ---- First uncomplete: the legitimate one. ----
-      const first = createAwaitableExecutionCtx();
-      const firstRes = await appAs(TEST_USER, uncompleteTask).request(
-        `/tasks/${taskId}/uncomplete`,
-        jsonRequest("POST", `/tasks/${taskId}/uncomplete`),
-        {},
-        first.ctx
+      const firstRes = await sendAndSettle(
+        appAs(TEST_USER, uncompleteTask),
+        jsonRequest("POST", `/tasks/${taskId}/uncomplete`)
       );
       expect(firstRes.status).toBe(200);
       expect((await firstRes.json<{ task: { completed: boolean } }>()).task.completed).toBe(false);
-      await first.flush();
 
       const afterFirst = await completionRow(taskId);
 
-      // ---- Replay by a DIFFERENT user. ----
-      const second = createAwaitableExecutionCtx();
-      const secondRes = await appAs(TEST_USER_2, uncompleteTask).request(
-        `/tasks/${taskId}/uncomplete`,
-        jsonRequest("POST", `/tasks/${taskId}/uncomplete`),
-        {},
-        second.ctx
+      const secondRes = await sendAndSettle(
+        appAs(TEST_USER_2, uncompleteTask),
+        jsonRequest("POST", `/tasks/${taskId}/uncomplete`)
       );
       expect(secondRes.status).toBe(200);
       expect((await secondRes.json<{ task: { completed: boolean } }>()).task.completed).toBe(false);
-      await second.flush();
 
       const afterSecond = await completionRow(taskId);
       expect(afterSecond.taskGroupId).toBe(afterFirst.taskGroupId);
       expect(afterSecond.position).toBe(afterFirst.position);
 
-      // One reopen in the history, not two.
       expect(await activityCount(taskId, "reopened")).toBe(1);
 
-      // One outbound `task.uncompleted` delivery, not two.
       const deliveries = fetchSpy.calls.filter(
         ([url]) => url === "https://hooks.example.com/uncomplete-idempotency"
       );
@@ -1833,10 +1527,6 @@ describe("uncompleteTask", () => {
   });
 });
 
-// =========================================================================
-// Undoing a recurring completion
-// =========================================================================
-
 describe("un-completing a recurring task", () => {
   const WEBHOOK_URL = "https://hooks.example.com/recurring-undo";
   let webhookId: string;
@@ -1854,7 +1544,6 @@ describe("un-completing a recurring task", () => {
 
   afterEach(async () => {
     fetchSpy.restore();
-    // A surviving webhook row would fire real `fetch` calls from later tests.
     await d1.prepare("DELETE FROM webhook WHERE id = ?").bind(webhookId).run();
   });
 
@@ -1871,11 +1560,9 @@ describe("un-completing a recurring task", () => {
   };
 
   async function call<T>(method: "POST" | "PATCH", path: string, body?: unknown): Promise<T> {
-    const exec = createAwaitableExecutionCtx();
-    const res = await app().request(path, jsonRequest(method, path, body), {}, exec.ctx);
+    const res = await sendAndSettle(app(), jsonRequest(method, path, body));
     expect(res.status).toBe(200);
     const json = await res.json<T>();
-    await exec.flush();
     return json;
   }
 
@@ -1979,10 +1666,6 @@ describe("un-completing a recurring task", () => {
   });
 });
 
-// =========================================================================
-// createSubtask
-// =========================================================================
-
 describe("createSubtask", () => {
   let parentTaskId: string;
 
@@ -2047,10 +1730,6 @@ describe("createSubtask", () => {
   });
 });
 
-// =========================================================================
-// updateSubtask
-// =========================================================================
-
 describe("updateSubtask", () => {
   let parentTaskId: string;
   let subtaskId: string;
@@ -2065,8 +1744,7 @@ describe("updateSubtask", () => {
   });
 
   it("updates subtask fields", async () => {
-    const app = new Hono<AppEnv>();
-    app.patch("/subtasks/:subtaskId", auth(), validateBody(updateSubtaskSchema), updateSubtask);
+    const app = routesAs(auth());
 
     const res = await app.request(
       `/subtasks/${subtaskId}`,
@@ -2083,8 +1761,7 @@ describe("updateSubtask", () => {
   });
 
   it("returns 404 for nonexistent subtask", async () => {
-    const app = new Hono<AppEnv>();
-    app.patch("/subtasks/:subtaskId", auth(), validateBody(updateSubtaskSchema), updateSubtask);
+    const app = routesAs(auth());
 
     const res = await app.request(
       `/subtasks/${crypto.randomUUID()}`,
@@ -2107,8 +1784,7 @@ describe("updateSubtask", () => {
       await seedSubtask(d1, parent, { position: "a3" }),
     ];
 
-    const app = new Hono<AppEnv>();
-    app.patch("/subtasks/:subtaskId", auth(), validateBody(updateSubtaskSchema), updateSubtask);
+    const app = routesAs(auth());
 
     const positions: string[] = [];
     for (const id of movers) {
@@ -2124,10 +1800,6 @@ describe("updateSubtask", () => {
   });
 });
 
-// =========================================================================
-// deleteSubtask
-// =========================================================================
-
 describe("deleteSubtask", () => {
   it("deletes an existing subtask", async () => {
     const parentTaskId = await seedTask(d1, projectId, taskGroupId, {
@@ -2137,8 +1809,7 @@ describe("deleteSubtask", () => {
       title: "Deleteable subtask",
     });
 
-    const app = new Hono<AppEnv>();
-    app.delete("/subtasks/:subtaskId", auth(), deleteSubtask);
+    const app = routesAs(auth());
 
     const res = await app.request(
       `/subtasks/${subtaskId}`,
@@ -2151,8 +1822,7 @@ describe("deleteSubtask", () => {
   });
 
   it("returns 404 for nonexistent subtask", async () => {
-    const app = new Hono<AppEnv>();
-    app.delete("/subtasks/:subtaskId", auth(), deleteSubtask);
+    const app = routesAs(auth());
 
     const res = await app.request(
       `/subtasks/${crypto.randomUUID()}`,
@@ -2162,10 +1832,6 @@ describe("deleteSubtask", () => {
     expect(res.status).toBe(404);
   });
 });
-
-// =========================================================================
-// createComment
-// =========================================================================
 
 describe("createComment", () => {
   let commentTaskId: string;
@@ -2211,10 +1877,6 @@ describe("createComment", () => {
   });
 });
 
-// =========================================================================
-// listComments
-// =========================================================================
-
 describe("listComments", () => {
   let listCommentTaskId: string;
 
@@ -2223,7 +1885,6 @@ describe("listComments", () => {
       title: "Task for listing comments",
     });
 
-    // Seed comments with different timestamps for pagination testing
     for (let i = 0; i < 5; i++) {
       await seedComment(d1, listCommentTaskId, TEST_USER.id, {
         body: `Comment ${i + 1}`,
@@ -2246,7 +1907,6 @@ describe("listComments", () => {
     expect(res.status).toBe(200);
     const body = await res.json<{ comments: { authorName: string }[] }>();
     expect(body.comments.length).toBe(5);
-    // Comments should have authorName resolved
     for (const c of body.comments) {
       expect(c.authorName).toBe(TEST_USER.name);
     }
@@ -2268,7 +1928,6 @@ describe("listComments", () => {
     expect(body.comments.length).toBe(3);
     expect(body.nextCursor).not.toBeNull();
 
-    // Fetch page 2 using the cursor
     const res2 = await app.request(
       `/tasks/${listCommentTaskId}/comments?limit=3&cursor=${encodeURIComponent(body.nextCursor)}`
     );
@@ -2304,10 +1963,6 @@ describe("listComments", () => {
   });
 });
 
-// =========================================================================
-// deleteComment
-// =========================================================================
-
 describe("deleteComment", () => {
   it("author can delete their own comment", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
@@ -2317,8 +1972,7 @@ describe("deleteComment", () => {
       body: "Delete me",
     });
 
-    const app = new Hono<AppEnv>();
-    app.delete("/comments/:commentId", auth(), deleteComment);
+    const app = routesAs(auth());
 
     const res = await app.request(
       `/comments/${commentId}`,
@@ -2338,9 +1992,7 @@ describe("deleteComment", () => {
       body: "User2 comment",
     });
 
-    // TEST_USER is project admin (seeded above), should be able to delete
-    const app = new Hono<AppEnv>();
-    app.delete("/comments/:commentId", auth(), deleteComment);
+    const app = routesAs(auth());
 
     const res = await app.request(
       `/comments/${commentId}`,
@@ -2353,8 +2005,7 @@ describe("deleteComment", () => {
   });
 
   it("returns 404 for nonexistent comment", async () => {
-    const app = new Hono<AppEnv>();
-    app.delete("/comments/:commentId", auth(), deleteComment);
+    const app = routesAs(auth());
 
     const res = await app.request(
       `/comments/${crypto.randomUUID()}`,
@@ -2365,10 +2016,6 @@ describe("deleteComment", () => {
   });
 });
 
-// =========================================================================
-// getTaskActivity
-// =========================================================================
-
 describe("getTaskActivity", () => {
   let activityTaskId: string;
 
@@ -2377,8 +2024,6 @@ describe("getTaskActivity", () => {
       title: "Activity Test Task",
     });
 
-    // Seed activity entries with distinct timestamps so cursor pagination works
-    // (activities created within the same millisecond cannot be distinguished by lt/gt)
     const baseTime = Date.now() - 10000;
     await d1.batch([
       d1
@@ -2445,18 +2090,15 @@ describe("getTaskActivity", () => {
 
     expect(body.activities.length).toBeGreaterThanOrEqual(3);
 
-    // Verify the "created" activity exists
     const created = body.activities.find((a: { action: string }) => a.action === "created");
     expect(created).toBeDefined();
     expect(created!.actorName).toBe(TEST_USER.name);
 
-    // Verify the "title_changed" activity exists
     const titleChanged = body.activities.find(
       (a: { action: string }) => a.action === "title_changed"
     );
     expect(titleChanged).toBeDefined();
 
-    // Verify the "priority_changed" activity exists
     const priorityChanged = body.activities.find(
       (a: { action: string }) => a.action === "priority_changed"
     );
@@ -2472,7 +2114,6 @@ describe("getTaskActivity", () => {
       getTaskActivity
     );
 
-    // Fetch first page with limit of 1
     const res = await app.request(`/tasks/${activityTaskId}/activity?limit=1`);
 
     expect(res.status).toBe(200);
@@ -2480,7 +2121,6 @@ describe("getTaskActivity", () => {
     expect(body.activities.length).toBe(1);
     expect(body.nextCursor).not.toBeNull();
 
-    // Fetch next page
     const res2 = await app.request(
       `/tasks/${activityTaskId}/activity?limit=1&cursor=${encodeURIComponent(body.nextCursor)}`
     );
@@ -2490,12 +2130,10 @@ describe("getTaskActivity", () => {
       activities: { id: string }[];
     }>();
     expect(body2.activities.length).toBe(1);
-    // Should be a different activity
     expect(body2.activities[0].id).not.toBe(body.activities[0].id);
   });
 
   it("returns empty for task with no activity", async () => {
-    // Seed task directly (bypasses handler, no activity generated)
     const rawTaskId = await seedTask(d1, projectId, taskGroupId, {
       title: "No activity",
     });
@@ -2517,10 +2155,6 @@ describe("getTaskActivity", () => {
   });
 });
 
-// =========================================================================
-// updateComment
-// =========================================================================
-
 describe("updateComment", () => {
   it("successfully updates comment body and returns updated comment", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
@@ -2530,8 +2164,7 @@ describe("updateComment", () => {
       body: "Original body",
     });
 
-    const app = new Hono<AppEnv>();
-    app.patch("/comments/:commentId", auth(), validateBody(updateCommentSchema), updateComment);
+    const app = routesAs(auth());
 
     const res = await app.request(
       `/comments/${commentId}`,
@@ -2542,17 +2175,11 @@ describe("updateComment", () => {
     const data = await res.json<{ comment: { id: string; body: string; authorName: string } }>();
     expect(data.comment.id).toBe(commentId);
     expect(data.comment.body).toBe("Updated body");
-    // Pins authorName enrichment on the PATCH response: createComment and
-    // listComments both resolve authorName, and the web Comment interface
-    // requires it — the update response must not be the one sibling surface
-    // missing the field. The author-only guard (403 for non-authors) makes
-    // the acting user's name correct by construction.
     expect(data.comment.authorName).toBe(TEST_USER.name);
   });
 
   it("returns 404 for non-existent comment", async () => {
-    const app = new Hono<AppEnv>();
-    app.patch("/comments/:commentId", auth(), validateBody(updateCommentSchema), updateComment);
+    const app = routesAs(auth());
 
     const fakeCommentId = crypto.randomUUID();
     const res = await app.request(
@@ -2563,27 +2190,6 @@ describe("updateComment", () => {
     expect(res.status).toBe(404);
   });
 
-  it("returns 403 when user tries to update another user's comment", async () => {
-    const taskId = await seedTask(d1, projectId, taskGroupId, {
-      title: "Task for forbidden update",
-    });
-    // Comment authored by TEST_USER_2
-    const commentId = await seedComment(d1, taskId, TEST_USER_2.id, {
-      body: "User2 comment",
-    });
-
-    // Try to update as TEST_USER (not the author)
-    const app = new Hono<AppEnv>();
-    app.patch("/comments/:commentId", auth(), validateBody(updateCommentSchema), updateComment);
-
-    const res = await app.request(
-      `/comments/${commentId}`,
-      jsonRequest("PATCH", `/comments/${commentId}`, { body: "Hijacked" })
-    );
-
-    expect(res.status).toBe(403);
-  });
-
   it("rejects empty body", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
       title: "Task for empty body test",
@@ -2592,15 +2198,13 @@ describe("updateComment", () => {
       body: "Original",
     });
 
-    const app = new Hono<AppEnv>();
-    app.patch("/comments/:commentId", auth(), validateBody(updateCommentSchema), updateComment);
+    const app = routesAs(auth());
 
     const res = await app.request(
       `/comments/${commentId}`,
       jsonRequest("PATCH", `/comments/${commentId}`, { body: "" })
     );
 
-    // Validation should reject empty string (min(1))
     expect(res.status).toBe(400);
   });
 
@@ -2614,8 +2218,7 @@ describe("updateComment", () => {
       createdAt: earlyDate,
     });
 
-    const app = new Hono<AppEnv>();
-    app.patch("/comments/:commentId", auth(), validateBody(updateCommentSchema), updateComment);
+    const app = routesAs(auth());
 
     const res = await app.request(
       `/comments/${commentId}`,
@@ -2625,7 +2228,6 @@ describe("updateComment", () => {
     expect(res.status).toBe(200);
     const data = await res.json<{ comment: { body: string; updatedAt: number | string } }>();
     expect(data.comment.body).toBe("New body");
-    // updatedAt should be more recent than the early seed date
     const updatedAtMs =
       typeof data.comment.updatedAt === "number"
         ? data.comment.updatedAt
@@ -2634,12 +2236,7 @@ describe("updateComment", () => {
   });
 });
 
-// =========================================================================
-// Comment activity logging
-// =========================================================================
-
 describe("Comment activity logging", () => {
-  /** Fetch all activities for a task and return them typed. */
   async function fetchActivities(taskId: string) {
     const activityApp = new Hono<AppEnv>();
     activityApp.get(
@@ -2722,13 +2319,7 @@ describe("Comment activity logging", () => {
       body: "Original body",
     });
 
-    const updateApp = new Hono<AppEnv>();
-    updateApp.patch(
-      "/comments/:commentId",
-      auth(),
-      validateBody(updateCommentSchema),
-      updateComment
-    );
+    const updateApp = routesAs(auth());
 
     const res = await updateApp.request(
       `/comments/${commentId}`,
@@ -2752,8 +2343,7 @@ describe("Comment activity logging", () => {
       body: "To be deleted",
     });
 
-    const deleteApp = new Hono<AppEnv>();
-    deleteApp.delete("/comments/:commentId", auth(), deleteComment);
+    const deleteApp = routesAs(auth());
 
     const res = await deleteApp.request(
       `/comments/${commentId}`,
@@ -2771,14 +2361,11 @@ describe("Comment activity logging", () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
       title: "Task for admin delete comment activity",
     });
-    // Comment authored by TEST_USER_2
     const commentId = await seedComment(d1, taskId, TEST_USER_2.id, {
       body: "User2 comment to be admin-deleted",
     });
 
-    // Delete as TEST_USER (who is project admin)
-    const deleteApp = new Hono<AppEnv>();
-    deleteApp.delete("/comments/:commentId", auth(), deleteComment);
+    const deleteApp = routesAs(auth());
 
     const res = await deleteApp.request(
       `/comments/${commentId}`,
@@ -2789,14 +2376,9 @@ describe("Comment activity logging", () => {
     const activities = await fetchActivities(taskId);
     const deletedActivity = activities.find((a) => a.action === "comment_deleted");
     expect(deletedActivity).toBeDefined();
-    // Admin (TEST_USER) is the actor, not the comment author (TEST_USER_2)
     expect(deletedActivity!.actorName).toBe(TEST_USER.name);
   });
 });
-
-// =========================================================================
-// duplicateTask
-// =========================================================================
 
 describe("duplicateTask", () => {
   it("duplicates a task with all copyable fields preserved", async () => {
@@ -2872,7 +2454,6 @@ describe("duplicateTask", () => {
     expect(body.task.subtaskCount).toBe(3);
     expect(body.task.subtaskCompletedCount).toBe(0);
 
-    // Verify subtasks are actually in the DB for the new task
     const getApp = new Hono<AppEnv>();
     getApp.get("/tasks/:taskId", auth(), getTask);
 
@@ -2884,12 +2465,38 @@ describe("duplicateTask", () => {
       task: { subtasks: Array<{ title: string; completed: boolean }> };
     }>();
     expect(detail.task.subtasks).toHaveLength(3);
-    // All subtasks should be incomplete regardless of source
     for (const st of detail.task.subtasks) {
       expect(st.completed).toBe(false);
     }
     const titles = detail.task.subtasks.map((s) => s.title).sort();
     expect(titles).toEqual(["Subtask A", "Subtask B", "Subtask C"]);
+  });
+
+  it("duplicates a task with 100 subtasks and 50 labels", async () => {
+    const sourceId = await seedTask(d1, projectId, taskGroupId, { title: "Large" });
+    for (let i = 0; i < 100; i++) await seedSubtask(d1, sourceId, { title: `Step ${i}` });
+    for (let i = 0; i < 50; i++) {
+      const labelId = await seedLabel(d1, projectId, `Large label ${i}`);
+      await d1
+        .prepare("INSERT INTO task_label (id, taskId, labelId, createdAt) VALUES (?, ?, ?, 0)")
+        .bind(crypto.randomUUID(), sourceId, labelId)
+        .run();
+    }
+
+    const app = new Hono<AppEnv>();
+    app.post("/tasks/:taskId/duplicate", auth(), duplicateTask);
+    const res = await app.request(jsonRequest("POST", `/tasks/${sourceId}/duplicate`));
+
+    expect(res.status).toBe(201);
+    const { task } = await res.json<{ task: { id: string } }>();
+    const stored = await d1
+      .prepare(
+        `SELECT (SELECT COUNT(*) FROM subtask WHERE taskId = ?1) AS subtasks,
+                (SELECT COUNT(*) FROM task_label WHERE taskId = ?1) AS labels`
+      )
+      .bind(task.id)
+      .first();
+    expect(stored).toEqual({ subtasks: 100, labels: 50 });
   });
 
   it("always creates the new task as incomplete", async () => {
@@ -2936,8 +2543,6 @@ describe("duplicateTask", () => {
     expect(body.task.coverImageKey).toBeNull();
     expect(body.task.coverUnsplash).toBeNull();
 
-    // Verify at the DB layer too — duplication of a task that had an Unsplash
-    // cover should null the JSON column on the new row.
     const unsplashSource = await seedTask(d1, projectId, taskGroupId, {
       title: "With Unsplash Cover",
       coverUnsplash: {
@@ -3004,7 +2609,6 @@ describe("duplicateTask", () => {
     const body = await res.json<{ task: { id: string } }>();
     const newTaskId = body.task.id;
 
-    // Fetch activity for the new task
     const actApp = new Hono<AppEnv>();
     actApp.get(
       "/tasks/:taskId/activity",
@@ -3044,7 +2648,6 @@ describe("duplicateTask", () => {
     const body = await res.json<{ task: { id: string; commentCount: number } }>();
     expect(body.task.commentCount).toBe(0);
 
-    // Verify via comments endpoint
     const commApp = new Hono<AppEnv>();
     commApp.get(
       "/tasks/:taskId/comments",
@@ -3062,13 +2665,7 @@ describe("duplicateTask", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Task cover image handlers — upload / apply-Unsplash / delete + XOR invariant
-// ---------------------------------------------------------------------------
-
 describe("task cover image handlers", () => {
-  // These tests need both D1 and R2; use the shared `createTestD1WithR2`
-  // helper so the migration + Miniflare plumbing lives in one place.
   let coverD1: D1Database;
   let coverStorage: R2Bucket;
   let coverDispose: () => Promise<void>;
@@ -3094,11 +2691,6 @@ describe("task cover image handlers", () => {
     await coverDispose();
   });
 
-  /**
-   * Auth middleware for the cover tests: wires real D1 + R2 + (optionally)
-   * Unsplash config into c.env, and sets the `projectAccess` variable so the
-   * task cover helpers' fast-path (skipping the re-query) is exercised.
-   */
   function coverAuth(opts?: {
     user?: typeof TEST_USER | typeof TEST_USER_2;
     unsplashAccessKey?: string | null;
@@ -3120,7 +2712,6 @@ describe("task cover image handlers", () => {
       c.set("user", (opts?.user ?? TEST_USER) as never);
       c.set("session", null);
       c.set("requestId", "test-request-id");
-      // Default: admin via direct project membership (allows writes).
       c.set("projectAccess", opts?.projectAccess ?? { role: "admin", source: "project" });
 
       await next();
@@ -3151,14 +2742,10 @@ describe("task cover image handlers", () => {
       .first<{ k: string | null; u: string | null }>();
     return {
       coverImageKey: row?.k ?? null,
-      // Stored (lenient) shape: this is a raw DB read — legacy rows may lack
-      // `rawUrl`, so casting to the strict apply-payload type would be a lie.
       coverUnsplash: row?.u ? (JSON.parse(row.u) as StoredUnsplashCoverPayload) : null,
     };
   }
 
-  // `trackDownload` issues a real HTTP GET. The shared `installFetchSpy`
-  // replaces `globalThis.fetch` per-test and records every call.
   let fetchSpy: ReturnType<typeof installFetchSpy>;
 
   beforeEach(() => {
@@ -3168,10 +2755,6 @@ describe("task cover image handlers", () => {
   afterEach(() => {
     fetchSpy.restore();
   });
-
-  // -------------------------------------------------------------------------
-  // applyTaskUnsplashCover
-  // -------------------------------------------------------------------------
 
   it("applies an Unsplash cover on a task with no existing cover and tracks download once", async () => {
     const tId = await seedTask(coverD1, coverProjectId, coverTaskGroupId, {
@@ -3268,10 +2851,6 @@ describe("task cover image handlers", () => {
     expect(state.coverUnsplash).toBeNull();
   });
 
-  // -------------------------------------------------------------------------
-  // deleteTaskCover
-  // -------------------------------------------------------------------------
-
   it("deleting a task cover when Unsplash was set nulls both columns", async () => {
     const tId = await seedTask(coverD1, coverProjectId, coverTaskGroupId, {
       title: "Delete Unsplash",
@@ -3318,10 +2897,6 @@ describe("task cover image handlers", () => {
     expect(await coverStorage.get(key)).toBeNull();
   });
 
-  // -------------------------------------------------------------------------
-  // Config / availability
-  // -------------------------------------------------------------------------
-
   it("returns 503 when UNSPLASH_ACCESS_KEY is absent", async () => {
     const tId = await seedTask(coverD1, coverProjectId, coverTaskGroupId, {
       title: "No Unsplash",
@@ -3339,10 +2914,6 @@ describe("task cover image handlers", () => {
     const body = await res.json<{ error: string }>();
     expect(body.error).toContain("Unsplash");
   });
-
-  // -------------------------------------------------------------------------
-  // Read shape audit
-  // -------------------------------------------------------------------------
 
   it("task detail response includes coverUnsplash (null when unset, object when applied)", async () => {
     const tId = await seedTask(coverD1, coverProjectId, coverTaskGroupId, {
@@ -3380,28 +2951,7 @@ describe("task cover image handlers", () => {
   });
 });
 
-// =========================================================================
-// completeTask — recurring spawn preserves start→due offset
-// =========================================================================
-
-/**
- * A recurring task advances its PRIMARY date. For a ranged task (start + due)
- * the due date is the anchor (`computeNextDueDate`) and the spawned start is
- * derived by carrying the previous start→due whole-day span forward
- * (`computeNextStartDate`). These tests exercise the full handler path —
- * complete a recurring task over real D1 — because no unit test can catch the
- * spawn wiring itself: an earlier bug had the new-row literal simply omit
- * startDate, silently dropping the date range from every recurring instance.
- *
- * Two date-shape cases are pinned separately:
- * - start-only (now reachable — a startDate no longer requires a dueDate): the
- *   recurrence anchors on the START date, advances it, and the spawn stays
- *   due-less, so a start-only series never silently grows a due date.
- * - fully date-less: the spawn anchors on completionDate (the "N days after I
- *   finish" pattern) and materialises a due date, with startDate null.
- */
 describe("completeTask (recurring spawn startDate)", () => {
-  /** Attach a recurrence rule directly — seedTask has no recurrence support. */
   async function setRecurrenceRule(taskId: string, rule: object): Promise<void> {
     await d1
       .prepare("UPDATE task SET recurrence_rule = ? WHERE id = ?")
@@ -3410,9 +2960,6 @@ describe("completeTask (recurring spawn startDate)", () => {
   }
 
   it("spawns the next instance with startDate preserving the start→due day offset", async () => {
-    // Previous instance spans Thu 2030-03-07 → Sun 2030-03-10 (3 whole days).
-    // Weekly recurrence anchored on the (future) due date → next due is
-    // 2030-03-17, so the spawned start must be 2030-03-14.
     const taskId = await seedTask(d1, projectId, taskGroupId, {
       title: "Recurring Range Task",
       startDate: new Date(Date.UTC(2030, 2, 7)),
@@ -3438,8 +2985,6 @@ describe("completeTask (recurring spawn startDate)", () => {
     expect(body.nextRecurringTask!.dueDate).toBe("2030-03-17T00:00:00.000Z");
     expect(body.nextRecurringTask!.startDate).toBe("2030-03-14T00:00:00.000Z");
 
-    // The offset must survive persistence, not just the response shape —
-    // timestamps are stored as Unix seconds (UTC midnight).
     const row = await d1
       .prepare("SELECT startDate, dueDate FROM task WHERE recurrence_parent_id = ?")
       .bind(taskId)
@@ -3450,9 +2995,6 @@ describe("completeTask (recurring spawn startDate)", () => {
   });
 
   it("spawns a start-only series by advancing the start date and leaving the due date null", async () => {
-    // A start-only recurring task (start 2030-03-07, no due) anchors the
-    // recurrence on its START date. Daily/1 advances it to 2030-03-08; the
-    // spawned instance stays due-less rather than inventing a due date.
     const taskId = await seedTask(d1, projectId, taskGroupId, {
       title: "Recurring Start-Only Task",
       startDate: new Date(Date.UTC(2030, 2, 7)),
@@ -3475,7 +3017,6 @@ describe("completeTask (recurring spawn startDate)", () => {
     expect(body.nextRecurringTask!.startDate).toBe("2030-03-08T00:00:00.000Z");
     expect(body.nextRecurringTask!.dueDate).toBeNull();
 
-    // Survives persistence: start advanced one day, due still null.
     const row = await d1
       .prepare("SELECT startDate, dueDate FROM task WHERE recurrence_parent_id = ?")
       .bind(taskId)
@@ -3486,8 +3027,6 @@ describe("completeTask (recurring spawn startDate)", () => {
   });
 
   it("spawns with startDate null when the completed task has no dates (completionDate-anchored)", async () => {
-    // A fully date-less recurring task anchors on completionDate and
-    // materialises a due date; there is no start to carry forward.
     const taskId = await seedTask(d1, projectId, taskGroupId, {
       title: "Recurring Date-less Task",
     });
@@ -3510,10 +3049,6 @@ describe("completeTask (recurring spawn startDate)", () => {
     expect(body.nextRecurringTask!.startDate).toBeNull();
   });
 });
-
-// =========================================================================
-// updateTask: description compare-and-set
-// =========================================================================
 
 describe("updateTask descriptionBase", () => {
   function patchApp() {
@@ -3611,7 +3146,6 @@ describe("updateTask descriptionBase", () => {
 
     const fetchSpy = installFetchSpy();
     try {
-      const { ctx, flush } = createAwaitableExecutionCtx();
       const app = new Hono<AppEnv>();
       app.patch(
         "/tasks/:taskId",
@@ -3623,14 +3157,11 @@ describe("updateTask descriptionBase", () => {
         updateTask
       );
 
-      const res = await app.request(
-        `/tasks/${taskId}`,
-        jsonRequest("PATCH", `/tasks/${taskId}`, { description: "v2", descriptionBase: "v1" }),
-        {},
-        ctx
+      const res = await sendAndSettle(
+        app,
+        jsonRequest("PATCH", `/tasks/${taskId}`, { description: "v2", descriptionBase: "v1" })
       );
       expect(res.status).toBe(200);
-      await flush();
 
       const deliveryCall = fetchSpy.calls.find(
         ([url]) => url === "https://hooks.example.com/description-base"

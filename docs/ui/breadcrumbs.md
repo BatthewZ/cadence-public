@@ -7,37 +7,13 @@ Navigation breadcrumb trail with auto-inserted separators, collapsible overflow 
 
 ## Compound API
 
-| Component               | Element    | Purpose                                          |
-| ----------------------- | ---------- | ------------------------------------------------ |
-| `Breadcrumbs`           | `<nav>`    | Root provider. Renders `<ol>` list with separators auto-inserted between items. |
-| `Breadcrumbs.Item`      | `<li>`     | Single breadcrumb entry. Renders a link, current-page indicator, or plain text. |
-| `Breadcrumbs.Separator` | `<li>`     | Separator between items (auto-inserted by Root, rarely used directly). |
+| Component               | Element | Purpose                                                                         |
+| ----------------------- | ------- | ------------------------------------------------------------------------------- |
+| `Breadcrumbs`           | `<nav>` | Root provider. Renders `<ol>` list with separators auto-inserted between items. |
+| `Breadcrumbs.Item`      | `<li>`  | Single breadcrumb entry. Renders a link, current-page indicator, or plain text. |
+| `Breadcrumbs.Separator` | `<li>`  | Separator between items (auto-inserted by Root, rarely used directly).          |
 
-## Props
-
-### Breadcrumbs (root)
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `separator` | `ReactNode` | `"/"` | Custom separator element rendered between items. |
-| `maxItems` | `number` | -- | When set, collapses the trail to show an ellipsis button if children exceed this count. |
-| `itemsBeforeCollapse` | `number` | `1` | Number of items to show before the ellipsis when collapsed. |
-| `itemsAfterCollapse` | `number` | `1` | Number of items to show after the ellipsis when collapsed. |
-| `className` | `string` | -- | Additional CSS classes on the root `<nav>`. |
-
-### Breadcrumbs.Item
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `href` | `string` | -- | Route path. Renders a `<Link>` from `react-router-dom`. Omit for non-link items. |
-| `current` | `boolean` | `false` | Marks this item as the current page (`aria-current="page"`). Renders as a `<span>` instead of a link. |
-| `className` | `string` | -- | Additional CSS classes on the `<li>`. |
-
-### Breadcrumbs.Separator
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `className` | `string` | -- | Additional CSS classes on the separator `<li>`. |
+## Behavior
 
 The separator has `role="presentation"` and its content is wrapped in `aria-hidden="true"`.
 
@@ -71,7 +47,7 @@ import { Breadcrumbs } from "@/web/components/ui/Breadcrumbs";
   <Breadcrumbs.Item href="/">Home</Breadcrumbs.Item>
   <Breadcrumbs.Item href="/products">Products</Breadcrumbs.Item>
   <Breadcrumbs.Item current>Widget Pro</Breadcrumbs.Item>
-</Breadcrumbs>
+</Breadcrumbs>;
 ```
 
 ### Custom Separator

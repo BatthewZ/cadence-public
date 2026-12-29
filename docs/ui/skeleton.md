@@ -4,30 +4,7 @@ Placeholder loading component that renders a pulsing shape to indicate content i
 
 **Source:** `src/web/components/ui/Skeleton.tsx`
 
-## Props
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `variant` | `"text" \| "circular" \| "rectangular" \| "rounded"` | `"text"` | Shape of the skeleton placeholder. |
-| `width` | `string \| number` | `"100%"` | Width of the skeleton. Accepts CSS values (e.g., `"200px"`, `"50%"`) or numbers (treated as pixels). |
-| `height` | `string \| number` | -- | Height of the skeleton. When omitted, determined by the variant's CSS class. |
-| `className` | `string` | -- | Additional CSS classes merged via `cn()`. |
-| `style` | `CSSProperties` | -- | Inline styles merged with `width` and `height`. |
-| `ref` | `Ref<HTMLSpanElement>` | -- | Forwarded ref to the root `<span>`. |
-| `...rest` | -- | -- | All remaining `<span>` props (except `children`) are spread onto the root element. |
-
-### Variant CSS Classes
-
-| Variant | CSS Class | Description |
-| --- | --- | --- |
-| `text` | `skeleton--text` | Simulates a line of text. |
-| `circular` | `skeleton--circular` | Circular shape for avatar placeholders. |
-| `rectangular` | *(none)* | Plain rectangle; relies on `width` and `height` props. |
-| `rounded` | `skeleton--rounded` | Rectangle with rounded corners. |
-
-All variants also receive the `skeleton` base CSS class, which provides the pulsing animation.
-
-### Accessibility
+## Behavior
 
 The skeleton renders with `role="status"` and `aria-label="Loading"`, plus a visually hidden `<span className="sr-only">Loading</span>` for screen readers.
 
@@ -73,7 +50,9 @@ Each card mimics a comment with a circular avatar skeleton, two text-line skelet
 ```tsx
 import { CommentSkeletonList } from "@/web/components/ui/Skeleton";
 
-{isCommentsLoading && <CommentSkeletonList />}
+{
+  isCommentsLoading && <CommentSkeletonList />;
+}
 ```
 
 ---
@@ -99,5 +78,5 @@ import { Skeleton } from "@/web/components/ui/Skeleton";
     <Skeleton variant="text" />
     <Skeleton variant="text" width="80%" />
   </Stack>
-</Card>
+</Card>;
 ```

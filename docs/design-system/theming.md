@@ -7,7 +7,7 @@ The entire design system is re-themeable by overriding `:root` variables. No com
 1. Theme files live in `src/web/style/themes/` (e.g. `paper.css`, `noir.css`, `eink.css`).
 2. Each theme scopes overrides to a data attribute selector: `:root[data-theme="theme-name"]`.
 3. To activate a theme, set `data-theme` on the root `<html>` element and import the theme CSS file after the token imports.
-4. Themes can override any combination of `--C-*`, `--MOTION-*`, `--OVERLAY-*`, `--MEDIA-*`, `--RADIUS-*`, `--SHADOW-*`, `--DURATION-*`, and font variables.
+4. Themes can override any combination of `--C-*`, `--MOTION-*`, `--OVERLAY-*`, `--RADIUS-*`, `--SHADOW-*`, `--DURATION-*`, and font variables.
 5. Each theme declares `color-scheme: light` or `color-scheme: dark` so native browser UI (scrollbars, form controls, selection highlights) matches the theme's palette.
 
 ### FOUC prevention
@@ -91,8 +91,6 @@ All theme fonts are self-hosted as woff2 files in `src/web/fonts/`, with `@font-
 
   /* Overlay */
   --OVERLAY-SCRIM-COLOR: ...;
-  --OVERLAY-GRADIENT-START: ...;
-  --OVERLAY-GRADIENT-END: ...;
 }
 ```
 
@@ -103,7 +101,7 @@ All theme fonts are self-hosted as woff2 files in `src/web/fonts/`, with `@font-
 
 ### Still themes (no motion)
 
-A theme listed in `STILL_THEMES` (`src/web/lib/theme-constants.ts`) turns off JS-driven motion: `usePrefersReducedMotion()` returns `true` under it, exactly as it does for the OS reduced-motion setting, so count-ups, tab indicators, stagger, parallax and presence animations all take their reduced-motion path. The theme's CSS must also end CSS motion itself; `eink.css` does this with a block that caps every animation and transition at `0.01ms` with one iteration (not `none`, so `animationend`/`transitionend` handlers still fire) and zeroes view-transition durations.
+A theme listed in `STILL_THEMES` (`src/web/lib/theme-constants.ts`) turns off JS-driven motion: `usePrefersReducedMotion()` returns `true` under it, exactly as it does for the OS reduced-motion setting, so count-ups, tab indicators and scroll reveals take their reduced-motion path. The theme's CSS must also end CSS motion itself; `eink.css` does this with a block that caps every animation and transition at `0.01ms` with one iteration (not `none`, so `animationend`/`transitionend` handlers still fire) and zeroes view-transition durations.
 
 Don't make a theme still by zeroing `--MOTION-DURATION-*` alone: `StatCard` reads `--MOTION-DURATION-SHIFT` with `parseFloat(...) || 400`, so `0ms` falls back to 400ms.
 
@@ -111,7 +109,7 @@ Don't make a theme still by zeroing `--MOTION-DURATION-*` alone: `StatCard` read
 
 ## Built-in Themes
 
-The full list is `THEMES` in `src/shared/types/theme.ts`; menu labels are in `src/web/lib/theme-constants.ts`, and each theme file opens with a comment describing its look.
+The full list is `THEMES` in `src/shared/types/theme.ts`; menu labels are in `src/web/lib/theme-constants.ts`.
 
 ### Default (no theme attribute)
 

@@ -54,8 +54,6 @@ html::-webkit-scrollbar-thumb:hover {
 body:has(dialog[open].no-body-scroll) {
   overflow: hidden;
 }
-
-/* Touch-safe hover reveal: semi-visible on touch, hidden-until-hover on desktop */
 .hover-reveal {
   opacity: 0.45;
   transition: opacity var(--MOTION-DURATION-ENTER) var(--MOTION-EASE-ENTER);

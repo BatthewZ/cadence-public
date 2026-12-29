@@ -1,52 +1,12 @@
 # Auth Middleware
 
-There are two separate middleware for auth, serving different purposes.
+Two middleware, with different jobs:
 
-### Session Extraction Middleware (`src/api/middleware/auth.ts`)
+- **`authSessionMiddleware`** (`src/api/middleware/auth.ts`) runs on every `/api/*` request. It works out who is calling, from
+  an API token or the session cookie, and sets `user`, `session` and `apiToken` on the context. It lets anonymous
+  requests through, because some routes are public. It refuses only a bad token (`401`) and a request that names
+  another account, or whose session can't be looked up ([`Cadence-Account`](../api/api.md#cadence-account)).
+- **`requireAuth`** (`src/api/middleware/require-auth.ts`) is mounted per route and answers `401` without a user.
 
-This middleware runs on **every** `/api/*` request. It extracts the session from the request cookies and sets `user` and `session` on the Hono context. If no valid session exists, it sets both to `null`.
-
-```ts
-export const authSessionMiddleware = createMiddleware<{
-  Bindings: AppBindings;
-  Variables: AuthVariables;
-}>(async (c, next) => {
-  const auth = createAuth(c.env.DB, c.env);
-  const session = await auth.api.getSession({
-    headers: c.req.raw.headers,
-  });
-  c.set("user", session?.user ?? null);
-  c.set("session", session?.session ?? null);
-  await next();
-});
-```
-
-This middleware **does not block unauthenticated requests**. It simply makes the user/session data available to downstream handlers. Routes that need to be public (like `/api/health`) can still access `c.get("user")` but will get `null`.
-
-### Auth Guard Middleware (`src/api/middleware/require-auth.ts`)
-
-This middleware **blocks unauthenticated requests** by returning a 401 if no user is present. It is applied per-route, not globally.
-
-```ts
-export const requireAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
-  const user = c.get("user");
-  if (!user) {
-    return c.json({ error: "Unauthorized" }, 401);
-  }
-  await next();
-};
-```
-
-Usage example (from `src/api/routes/users/users.routes.ts`):
-
-```ts
-const app = new Hono<AppEnv>();
-app.use("/*", requireAuth);  // All routes in this module require auth
-app.get("/me", getMe);
-```
-
-### Project Access Resolution (`src/api/lib/access.ts`)
-
-The `resolveProjectAccess()` function is the single source of truth for determining whether a user has access to a project. It is used by the authorization middleware (`requireProjectAccess`, `requireProjectRole`, `requireTaskAccess` in `src/api/middleware/authorize.ts`) and can also be called directly from route handlers that need inline authorization without going through middleware (e.g. subtask, comment, and task-group routes).
-
-See the [API middleware docs](../api/middleware.md#requireprojectaccess-srcapimiddlewareauthorizets) for the full access resolution rules.
+Who may do what, once they are known, is decided by the guards in `src/api/middleware/authorize.ts`. See
+[Authorization](./authorization.md) for the rules and [API Middleware](../api/middleware.md) for the whole stack.

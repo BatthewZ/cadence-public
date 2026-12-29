@@ -83,11 +83,11 @@ When the assets binding receives a request for a path that does not correspond t
                   v                    v
     +-------------------------+    +------------------+
     | Hono Middleware Stack   |    | ASSETS.fetch()   |
-    | 1. requestId            |    | Static file?     |
-    | 2. requestLogger        |    |  /          \    |
-    | 3. securityHeaders      |    | Yes          No  |
-    | 4. CORS                 |    |  |            |  |
-    | 5. authSession          |    |  v            v  |
+    | (order and details in   |    | Static file?     |
+    |  docs/api/middleware.md)|    |  /          \    |
+    |                         |    | Yes          No  |
+    |                         |    |  |            |  |
+    |                         |    |  v            v  |
     +-------------------------+    | file.js   index. |
               |                    |            html  |
               v                    +------------------+
@@ -114,34 +114,15 @@ The Worker also exports a `scheduled` handler, invoked by Cloudflare Cron Trigge
 crons = ["*/5 * * * *"]   # Every 5 minutes
 ```
 
-The handler lives in `src/api/scheduled/index.ts` and runs six background maintenance tasks:
+`src/api/scheduled/index.ts` runs these in turn. One failing is logged and doesn't stop the others.
 
-1. **Webhook retries** -- Re-attempts failed webhook deliveries whose exponential-backoff timer has elapsed (batch of 10 per run).
-2. **Delivery cleanup** -- Removes webhook delivery records older than 30 days and enforces a per-webhook cap of 200 records.
-3. **Auth cleanup** -- Removes expired sessions and abandoned verification tokens that Better Auth does not clean up automatically.
-4. **Notification cleanup** -- Removes read notifications older than 30 days and unread notifications older than 90 days.
-5. **Task activity cleanup** -- Removes activity records older than 90 days and enforces a per-task cap of 500 records.
-6. **Invitation cleanup** -- Removes non-pending expired invitations and pending invitations expired beyond a 7-day grace period.
-
-All cleanup tasks delete in batches of 100 to stay within Cloudflare Workers free-tier CPU limits.
-
-```
-                          Cron Trigger (every 5 min)
-                                   |
-                                   v
-                        +---------------------+
-                        | handleScheduled()   |
-                        +---------------------+
-                                   |
-     +----------+----------+------+------+-----------+-----------+
-     |          |          |             |           |           |
-     v          v          v             v           v           v
-  Webhook    Webhook    Auth          Notification  Task       Invitation
-  Retries    Delivery   Cleanup       Cleanup       Activity   Cleanup
-  (retry     Cleanup    (sessions +   (30d read,    Cleanup    (non-pending
-  failed     (30d TTL   verification  90d unread)   (90d TTL   expired +
-  sends)     + 200/wh   tokens)                     + 500/     7d pending
-             cap)                                   task cap)  grace)
-```
+- **Webhook retries** -- up to 50 deliveries whose wait has passed
+- **Webhook deliveries** -- removed after 30 days, and beyond the newest 200 finished ones per webhook
+- **Expired sessions and verification tokens**, which Better Auth leaves behind
+- **Notifications** -- read ones after 30 days, unread after 90
+- **Task activity** -- after 90 days, and beyond 500 records per task
+- **Invitations** -- expired ones; pending ones only 7 days after they expire
+- **API tokens** -- marks tokens past `revokeAt` as revoked. They stopped working at that time already
+- **Idempotency keys** -- after 30 days
 
 Because these run inside the same Worker, they share the same D1 binding and code as the HTTP handlers -- no separate service is needed.

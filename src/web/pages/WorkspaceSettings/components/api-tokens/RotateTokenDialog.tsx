@@ -5,15 +5,6 @@ import { Alert, Button, Dialog, Text } from "@/web/components/ui";
 
 import { RevealTokenPanel } from "./RevealTokenPanel";
 
-/* ------------------------------------------------------------------ */
-/*  RotateTokenDialog                                                  */
-/*                                                                     */
-/*  Two-phase: confirm rotation -> backend issues sibling token ->     */
-/*  reveal new plaintext. The old token continues to work for a 7-day  */
-/*  grace window so callers can update their integrations without an   */
-/*  outage.                                                            */
-/* ------------------------------------------------------------------ */
-
 interface RotateTokenDialogProps {
   open: boolean;
   tokenName: string | undefined;
@@ -21,7 +12,6 @@ interface RotateTokenDialogProps {
   onConfirm: () => Promise<void>;
   isPending: boolean;
   errorMessage: string | undefined;
-  /** Plaintext returned by the rotate mutation. */
   plaintext: string | null;
   onRevealDismissed: () => void;
 }

@@ -27,7 +27,6 @@ function getServerSnapshot() {
   return false;
 }
 
-/** True when the OS asks for reduced motion or the active theme is in STILL_THEMES. */
 export function usePrefersReducedMotion(): boolean {
   return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 }

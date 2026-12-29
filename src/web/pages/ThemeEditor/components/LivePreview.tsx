@@ -10,7 +10,6 @@ function LivePreview() {
         <Text variant="h6">Live Preview</Text>
         <Divider />
 
-        {/* Typography */}
         <Stack gap="r6">
           <Text variant="h4">Heading</Text>
           <Text variant="body-1">
@@ -26,7 +25,6 @@ function LivePreview() {
 
         <Divider />
 
-        {/* Buttons */}
         <Row gap="r5" wrap>
           <Button size="sm">Primary</Button>
           <Button size="sm" variant="secondary">
@@ -42,7 +40,6 @@ function LivePreview() {
 
         <Divider />
 
-        {/* Badges */}
         <Row gap="r5" wrap>
           <Badge>Default</Badge>
           <Badge variant="success">Success</Badge>
@@ -53,7 +50,6 @@ function LivePreview() {
 
         <Divider />
 
-        {/* Alerts */}
         <Stack gap="r6">
           <Alert variant="info">Info alert message</Alert>
           <Alert variant="success">Success alert message</Alert>
@@ -63,7 +59,6 @@ function LivePreview() {
 
         <Divider />
 
-        {/* Progress */}
         <Stack gap="r6">
           <ProgressBar value={65} color="accent" size="md" />
           <ProgressBar value={40} color="success" size="sm" />
@@ -71,7 +66,6 @@ function LivePreview() {
 
         <Divider />
 
-        {/* Surfaces */}
         <div className="grid grid-cols-4 gap-r6">
           {([0, 1, 2, 3] as const).map((n) => (
             <div
@@ -91,7 +85,6 @@ function LivePreview() {
 
         <Divider />
 
-        {/* Card inside card for depth */}
         <Card padding="r4" shadow="sm" className="bg-surface-1">
           <Stack gap="r6">
             <Text variant="body-2" weight="semibold">
@@ -108,7 +101,6 @@ function LivePreview() {
           </Stack>
         </Card>
 
-        {/* Input preview */}
         <Field>
           <Label>Sample Input</Label>
           <Input placeholder="Type something..." />

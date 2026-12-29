@@ -1,26 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * End-to-end tests for the invitation routes' authorization wiring.
- *
- * ## Why this file exists separately from `invitations.handlers.test.ts`
- *
- * The handler tests prime a context and call handlers directly, so they can
- * prove what a middleware *does* but never that the production route tree
- * actually *mounts* it. For `GET /workspaces/:id/invitations/:id/link` that
- * gap matters more than usual: it is the only endpoint left that returns a
- * raw invitation token, and the thing standing between a machine credential
- * and that token is one `rejectPatAuth()` line in `invitations.routes.ts`.
- * Deleting that line breaks no handler test.
- *
- * So this file exercises the real router (`src/api/routes/index.ts`) behind
- * the real `authSessionMiddleware`, with a real PAT minted through the real
- * mint endpoint and presented as a real `Authorization: Bearer` header —
- * the same harness shape as `api-tokens.e2e.test.ts`. Only better-auth's
- * cookie session resolver and the email transport are mocked; both are
- * external boundaries this integration does not own.
- *
- * Background: audit findings 03 and 04 in `swarm/plans/multi-user-audit.md`.
- */
 
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -57,13 +35,11 @@ import {
 let d1: D1Database;
 let dispose: () => Promise<void>;
 let workspaceId: string;
-/** Workspaces TEST_USER is invited to but is NOT already a member of. */
 let patAcceptWsId: string;
 let cookieAcceptWsId: string;
 
 const mockCreateAuth = vi.mocked(createAuth);
 
-/** Resolve a session for any request carrying the test cookie, else null. */
 function installCookieAuthMock() {
   mockCreateAuth.mockImplementation(
     () =>
@@ -129,7 +105,6 @@ function patRequest(plaintext: string, method: string, path: string, body?: unkn
   return new Request(`http://localhost${path}`, init);
 }
 
-/** Mint a real PAT through the real endpoint and return its plaintext. */
 async function mintPat(app: Hono<AppEnv>, scopes: string[]): Promise<string> {
   const res = await app.request(
     cookieRequest("POST", `/workspaces/${workspaceId}/api-tokens`, {
@@ -157,10 +132,6 @@ beforeAll(async () => {
     status: "pending",
   });
 
-  // Two further workspaces owned by someone else, each with a live invitation
-  // addressed to TEST_USER. Separate workspaces so the PAT and cookie accept
-  // tests share no state and can run in any order: accepting one makes
-  // TEST_USER a member, which would change the other's expected outcome.
   await seedUser(d1, TEST_USER_2);
   patAcceptWsId = await seedWorkspace(d1, TEST_USER_2.id, { name: "PAT Accept WS" });
   await seedInvitation(d1, patAcceptWsId, {
@@ -191,8 +162,6 @@ beforeEach(() => {
 
 describe("E2E: invitation token disclosure boundaries", () => {
   it("serves the invite link to a cookie-authenticated owner", async () => {
-    // The human recovery path this control exists for. Asserted first so the
-    // PAT refusal below cannot pass by the route being broken for everyone.
     const app = buildE2EApp();
     const res = await app.request(
       cookieRequest("GET", `/workspaces/${workspaceId}/invitations/e2e-link-inv/link`)
@@ -204,11 +173,6 @@ describe("E2E: invitation token disclosure boundaries", () => {
   });
 
   it("refuses the invite link to a PAT, even one minted by the workspace owner", async () => {
-    // Proves the production mount, not just the middleware: PAT auth bridges
-    // TEST_USER into the request, so `requireAuth` and
-    // `requireWorkspaceRole("owner","admin")` both pass. Only the
-    // `rejectPatAuth()` line in `invitations.routes.ts` stops a machine
-    // credential harvesting an invitation credential.
     const app = buildE2EApp();
     const plaintext = await mintPat(app, ["workspace:read", "invitation:write"]);
 
@@ -224,8 +188,6 @@ describe("E2E: invitation token disclosure boundaries", () => {
   });
 
   it("never returns the raw token from the admin invitation list, on either auth path", async () => {
-    // The list stays reachable — narrowing the response must not have turned
-    // into an outage for the members page — but the secret is gone from it.
     const app = buildE2EApp();
     const plaintext = await mintPat(app, ["workspace:read", "invitation:write"]);
 
@@ -248,12 +210,6 @@ describe("E2E: invitation token disclosure boundaries", () => {
 
 describe("E2E: listing your pending invitations is closed to machine credentials", () => {
   it("serves the pending list to a cookie session, across workspaces", async () => {
-    // Asserted first, and deliberately asserting the CROSS-workspace result:
-    // the endpoint selects by the caller's email, not by workspace, and that
-    // is correct for a human — you must be able to see an invitation from a
-    // workspace you are not yet in, or you could never join one. Without this
-    // the PAT refusal below would also pass against an endpoint that had
-    // simply been broken for everyone.
     const app = buildE2EApp();
     const res = await app.request(cookieRequest("GET", "/invitations/pending"));
 
@@ -265,16 +221,6 @@ describe("E2E: listing your pending invitations is closed to machine credentials
   });
 
   it("refuses a PAT, disclosing no workspace it is not bound to", async () => {
-    // The same sequence finding 14 closed at its second step: this endpoint is
-    // how a caller DISCOVERS which invitations it can accept, so leaving it
-    // open left the discovery half of the credential-acquisition path reachable
-    // by a machine credential while accept itself was shut.
-    //
-    // It is also a workspace-binding leak, which is what this asserts. The PAT
-    // is minted in `workspaceId`; both pending invitations belong to OTHER
-    // workspaces owned by someone else. Before the fix the token read their ids
-    // and display names — tenants it was never bound to — so the assertion
-    // below is on the response body, not merely on the status.
     const app = buildE2EApp();
     const plaintext = await mintPat(app, ["workspace:read", "invitation:write"]);
 
@@ -290,20 +236,6 @@ describe("E2E: listing your pending invitations is closed to machine credentials
 
 describe("E2E: accepting an invitation is closed to machine credentials", () => {
   it("refuses a PAT, granting no membership and consuming no invitation", async () => {
-    // The highest-severity item in this batch, and it is only observable
-    // end-to-end. `authSessionMiddleware` verifies the PAT and then bridges its
-    // owner into `c.get("user")` as an ordinary user, so `requireAuth` cannot
-    // tell the two apart — every handler-level test of `acceptInvitation`
-    // passes with or without the guard. The scope machinery cannot cover it
-    // either: this route mounts no scope, and the correct policy is not "needs
-    // `invitation:write`" but "no token may do this at all", because accepting
-    // an invitation converts a bearer credential into durable workspace
-    // membership — a second credential of a longer-lived class.
-    //
-    // The token below is minted with `task:read` and nothing else, which is
-    // the point: before `rejectPatAuth()`, that token could insert a
-    // `workspace_member` row and fire `invitation.accepted` /
-    // `workspace.member_joined` webhooks.
     const app = buildE2EApp();
     const plaintext = await mintPat(app, ["task:read"]);
 
@@ -314,15 +246,10 @@ describe("E2E: accepting an invitation is closed to machine credentials", () => 
     );
 
     expect(res.status).toBe(403);
-    // The body must name the right refusal. `rejectPatAuth`'s default message
-    // is about token management, which on this route is simply false and sends
-    // an integration developer hunting for a scope that does not exist.
     expect((await res.clone().json<{ error: string }>()).error).toBe(
       "API tokens cannot accept invitations"
     );
 
-    // Post-conditions, not just the status: a 403 that had already written the
-    // membership row would be the same breach with a different label.
     const membership = await d1
       .prepare("SELECT id FROM workspace_member WHERE workspaceId = ? AND userId = ?")
       .bind(patAcceptWsId, TEST_USER.id)
@@ -338,9 +265,6 @@ describe("E2E: accepting an invitation is closed to machine credentials", () => 
   });
 
   it("still accepts for a cookie session, writing the membership row", async () => {
-    // The other half of the same guard. Asserted so that "PAT gets 403" can
-    // never be satisfied by the route being broken for everyone — the failure
-    // mode a lockout fix is most likely to ship with.
     const app = buildE2EApp();
     const res = await app.request(
       cookieRequest("POST", "/invitations/accept", {
@@ -367,18 +291,6 @@ describe("E2E: accepting an invitation is closed to machine credentials", () => 
 
 describe("E2E: invitation creation is rate limited", () => {
   it("carries the invite-create limiter on the production route", async () => {
-    // Proves the mount and its numbers without exhausting the bucket: the
-    // limiter's counter Map is closure-scoped per middleware instance, and the
-    // route tree in `src/api/routes/index.ts` is a module-level singleton, so
-    // firing 21 requests here would poison every other test in this file.
-    // `rateLimit` sets these headers on every response it passes through, so
-    // their presence and value is the mount. The 429-and-no-row behaviour is
-    // asserted against a dedicated instance in `invitations.handlers.test.ts`.
-    //
-    // Why it matters at all: creating an invitation now sends mail to an
-    // attacker-chosen address, so an unlimited create endpoint is a mail-bomb
-    // primitive whose damage — a blocklisted sending domain — outlives the
-    // session that caused it.
     const app = buildE2EApp();
     const res = await app.request(
       cookieRequest("POST", `/workspaces/${workspaceId}/invitations`, {

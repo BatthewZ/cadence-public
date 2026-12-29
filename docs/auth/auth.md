@@ -18,7 +18,8 @@ Cadence supports **two authentication primitives**:
 - [Configuration](./configuration.md) -- Better Auth setup, configuration options, and per-request auth factory
 - [Auth Flows](./flows.md) -- sign up, email verification, Terms of Service acceptance, sign in, post-authentication redirects, sign out, password reset, session management, and account deletion
 - [Rate Limiting](./rate-limiting.md) -- rate limit rules on auth endpoints
-- [Middleware](./middleware.md) -- session extraction middleware and auth guard middleware
+- [Authorization](./authorization.md) -- how access to workspaces, projects and invitations is decided, and why; what API tokens may reach
+- [Middleware](./middleware.md) -- who is calling, and requiring that someone is
 - [Frontend Auth Client](./client.md) -- Better Auth React client, exported functions, and the `safe-redirect` / `use-guest-session` helpers
 - [Route Guards](./guards.md) -- AuthGuard, GuestGuard, TosGuard, and WorkspaceGuard React components
 - [Validation Schemas](./schemas.md) -- shared Zod schemas for auth forms
@@ -38,19 +39,7 @@ Why a separate subsystem rather than reusing Better Auth's bearer plugin:
 
 The auth middleware (see [API Middleware § Auth Session](../api/middleware.md#7-auth-session-srcapimiddlewareauthts)) checks for `Authorization: Bearer cdn_pat_…` **before** the cookie path. On a successful PAT, it sets the same `c.get("user")` shape as the cookie path, plus `c.get("apiToken")` for downstream PAT-aware middleware (scope checks, project-scope checks, rate limiting, activity attribution). On a failed PAT, it returns `401` immediately — it **never falls back to the cookie path**. A request that presents a Bearer token is answered as that token: presenting a stale or invalid one alongside a valid cookie fails, rather than silently succeeding with the cookie's authority.
 
-### Routes that refuse PATs outright
-
-Because a verified PAT is bridged into `c.get("user")` as an ordinary user, `requireAuth` alone cannot tell a token apart from a browser session. Some routes must nevertheless be human-only, and they mount `rejectPatAuth()` (`src/api/middleware/authorize.ts`), which returns `403` whenever `c.get("apiToken")` is set. The rule is that **a machine credential must never mint or harvest another credential** — and an invitation is one.
-
-Two invitation endpoints refuse PATs entirely, regardless of scope or role:
-
-| Endpoint | Response to a PAT |
-|---|---|
-| `POST /api/invitations/accept` | `403 API tokens cannot accept invitations` |
-| `GET /api/invitations/pending` | `403 API tokens cannot list invitations` |
-
-Accepting an invitation converts a bearer credential into durable workspace membership, and the pending list enumerates precisely the invitations the caller could accept, so the two are refused together. Cookie sessions are unaffected: joining a workspace and reviewing your own invitations are human actions taken from a browser. `GET /api/workspaces/:workspaceId/invitations/:id/link` — the only endpoint that returns a raw invitation token — follows the same rule, as do the PAT-management and calendar-feed surfaces.
-
-The refusal is mounted ahead of body validation and rate limiting on the accept route, so a token is turned away without the server parsing a request body, and refused machine traffic does not consume a human's accept budget.
+Some routes refuse tokens entirely, because a token must never be able to obtain another credential. See
+[Authorization](./authorization.md#a-token-cant-obtain-another-credential).
 
 For the full machine auth model — token format, scopes, project scoping, expiry, rotation, revocation, rate limits, and security best practices — see [docs/api/api-tokens.md](../api/api-tokens.md). For end-to-end Slackbot and GitHub Actions walkthroughs, see [docs/api/integrations.md](../api/integrations.md).

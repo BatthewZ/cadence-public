@@ -1,11 +1,6 @@
 import { Row, Stack } from "@/web/components/layout";
 import { Card, Skeleton } from "@/web/components/ui";
 
-/**
- * A grid of skeleton stat cards used as loading placeholders for
- * dashboard metric cards. Both workspace and project dashboard skeletons
- * share this pattern (with different grid classes and card counts).
- */
 function SkeletonStatGrid({ count, gridClassName }: { count: number; gridClassName: string }) {
   return (
     <div className={gridClassName}>
@@ -21,10 +16,6 @@ function SkeletonStatGrid({ count, gridClassName }: { count: number; gridClassNa
   );
 }
 
-/**
- * Skeleton placeholder for a priority-breakdown style card:
- * title, a full-width bar, and a row of label chips.
- */
 function SkeletonBreakdownCard() {
   return (
     <Card>
@@ -41,10 +32,6 @@ function SkeletonBreakdownCard() {
   );
 }
 
-/**
- * Skeleton placeholder for a workload / bar-list card:
- * title followed by labeled progress bars.
- */
 function SkeletonBarListCard({
   titleWidth = "w-32",
   rowCount = 3,
@@ -70,10 +57,6 @@ function SkeletonBarListCard({
   );
 }
 
-/**
- * Skeleton placeholder for a simple list card: title followed by
- * full-width row placeholders.
- */
 function SkeletonListCard({
   titleWidth = "w-24",
   rowCount = 3,
@@ -93,10 +76,6 @@ function SkeletonListCard({
   );
 }
 
-/**
- * Skeleton placeholder for the activity feed sidebar: title
- * followed by avatar + text rows that mimic timeline entries.
- */
 function SkeletonActivityFeed({ rowCount = 5 }: { rowCount?: number }) {
   return (
     <Card>

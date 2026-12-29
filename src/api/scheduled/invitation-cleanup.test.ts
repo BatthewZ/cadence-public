@@ -1,22 +1,10 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for invitation cleanup.
- *
- * Uses a real in-memory D1 database (via Miniflare) so the batched delete
- * logic, status-based policies, and grace period are exercised against actual
- * SQL. Without cleanup, expired invitations accumulate indefinitely —
- * regressions here silently break background maintenance.
- */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createDb, type Database } from "../../db";
 import { createTestD1, seedInvitation, seedUser, seedWorkspace, TEST_USER } from "../test-utils";
 import { cleanupInvitations } from "./invitation-cleanup";
-
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -40,10 +28,6 @@ afterAll(async () => {
   await dispose();
 });
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function daysAgo(days: number): Date {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 }
@@ -58,10 +42,6 @@ async function countInvitations(): Promise<number> {
     .first<{ cnt: number }>();
   return result?.cnt ?? 0;
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 describe("cleanupInvitations", () => {
   beforeEach(async () => {
@@ -181,7 +161,6 @@ describe("cleanupInvitations", () => {
   );
 
   it("cleans up mixed statuses correctly in a single run", async () => {
-    // Should be deleted: accepted+expired, expired+expired, pending+expired>7d
     await seedInvitation(d1, workspaceId, {
       status: "accepted",
       expiresAt: daysAgo(2),
@@ -195,7 +174,6 @@ describe("cleanupInvitations", () => {
       expiresAt: daysAgo(10),
     });
 
-    // Should survive: pending+expired<7d, pending+not-expired
     await seedInvitation(d1, workspaceId, {
       status: "pending",
       expiresAt: daysAgo(3),

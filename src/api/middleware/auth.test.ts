@@ -1,24 +1,33 @@
 /// <reference types="@cloudflare/workers-types" />
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("../lib/auth", () => ({
+vi.mock("../lib/auth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/auth")>()),
   createAuth: vi.fn(),
   resetAuthCache: vi.fn(),
 }));
 
 import { createDb } from "../../db";
-import { apiToken } from "../../db/schema";
-import type { AppEnv } from "../env";
+import { account, apiToken, idempotencyKey, session, user, workspace } from "../../db/schema";
+import {
+  ACCOUNT_HEADER,
+  IDEMPOTENCY_KEY_HEADER,
+  WRITE_ERROR_CODES,
+} from "../../shared/constants/offline-sync";
+import type { AppBindings, AppEnv } from "../env";
+import worker from "../index";
 import { generateApiToken, newApiTokenId, TOKEN_PREFIX } from "../lib/api-tokens";
 import { createAuth, resetAuthCache } from "../lib/auth";
+import { hashPassword } from "../lib/password";
 import {
   createTestD1,
   seedUser,
   seedWorkspace,
   TEST_TOKEN_HASH_PEPPER,
   TEST_USER,
+  TEST_USER_2,
 } from "../test-utils";
 import { authSessionMiddleware } from "./auth";
 
@@ -37,10 +46,6 @@ function createApp() {
   return app;
 }
 
-/**
- * Helper to build a Request with a cookie header so the middleware proceeds
- * past the early-exit check and actually calls getSession.
- */
 function requestWithCookie(path: string): Request {
   return new Request(`http://localhost${path}`, {
     headers: { cookie: "better-auth.session_token=test-token" },
@@ -54,7 +59,6 @@ describe("authSessionMiddleware", () => {
   });
 
   it("skips getSession and sets null user/session when no cookie or auth header is present", async () => {
-    // Do NOT set up mockCreateAuth — if getSession were called it would throw
     const app = createApp();
     const res = await app.request("/test");
 
@@ -63,7 +67,6 @@ describe("authSessionMiddleware", () => {
     expect(body.user).toBeNull();
     expect(body.session).toBeNull();
 
-    // createAuth should never have been called
     expect(mockCreateAuth).not.toHaveBeenCalled();
   });
 
@@ -105,6 +108,24 @@ describe("authSessionMiddleware", () => {
     expect(body.session).toBeNull();
   });
 
+  it("reports a failed session lookup without the credential in the URL", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const invitationToken = crypto.randomUUID();
+    mockCreateAuth.mockReturnValue({
+      api: {
+        getSession: vi.fn().mockRejectedValue(new Error(`lookup failed for ${invitationToken}`)),
+      },
+    } as never);
+
+    await createApp().request(requestWithCookie(`/api/invitations/${invitationToken}`));
+
+    const reported = errorSpy.mock.calls.flat().join("\n");
+    errorSpy.mockRestore();
+    expect(reported).toContain("/api/invitations/:token");
+    expect(reported).toContain("lookup failed for");
+    expect(reported).not.toContain(invitationToken);
+  });
+
   it("falls back to null user/session when getSession throws (stale/corrupt cookie)", async () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 
@@ -143,16 +164,13 @@ describe("authSessionMiddleware", () => {
     const app = createApp();
     const res = await app.request(requestWithCookie("/test"));
 
-    // If next() wasn't called, we'd get a 404
     expect(res.status).toBe(200);
   });
 
   it("calls next() when early-exiting due to missing credentials", async () => {
     const app = createApp();
-    // No cookie, no authorization header — early exit path
     const res = await app.request("/test");
 
-    // If next() wasn't called, we'd get a 404
     expect(res.status).toBe(200);
   });
 
@@ -182,17 +200,6 @@ describe("authSessionMiddleware", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// PAT authentication
-//
-// These tests run the middleware end-to-end against a real in-memory D1 (via
-// Miniflare) so the verifyToken JOIN, revocation/expiry checks, and downstream
-// context-setting are all exercised against actual SQL. Bugs in this branch
-// either let attackers authenticate (silent allow on bad input) or break
-// legitimate integrations (silent 401 on valid input), so the cases below pin
-// down both directions.
-// ---------------------------------------------------------------------------
-
 describe("authSessionMiddleware — PAT authentication", () => {
   let d1: D1Database;
   let dispose: () => Promise<void>;
@@ -212,22 +219,16 @@ describe("authSessionMiddleware — PAT authentication", () => {
   });
 
   beforeEach(() => {
-    // Same reset cadence as the outer describe — every PAT test starts with
-    // a clean mock so "createAuth must not have been called" assertions are
-    // not poisoned by an earlier test's call.
     vi.mocked(resetAuthCache).mockClear();
     mockCreateAuth.mockReset();
   });
 
-  /**
-   * Insert a token row into the live D1 with sane defaults so each test
-   * only has to specify what it cares about (expiry, revocation, hash).
-   */
   async function insertToken(opts: {
     hash: string;
     prefix: string;
     expiresAt?: Date | null;
     revokedAt?: Date | null;
+    revokeAt?: Date | null;
   }): Promise<string> {
     const db = createDb(d1);
     const id = newApiTokenId();
@@ -243,28 +244,20 @@ describe("authSessionMiddleware — PAT authentication", () => {
       projectIds: null,
       expiresAt: opts.expiresAt ?? null,
       revokedAt: opts.revokedAt ?? null,
-      revokeAt: null,
+      revokeAt: opts.revokeAt ?? null,
       createdAt: new Date(),
     });
     return id;
   }
 
-  /**
-   * Builds a fresh app that injects the real D1 binding into `c.env.DB` and
-   * `c.get("db")` BEFORE the auth middleware runs (matching the production
-   * middleware chain in src/api/index.ts) and exposes every context key we
-   * want to assert on.
-   */
   function createPatApp() {
     const app = new Hono<AppEnv>();
 
-    // Stand-in for the request-id middleware so errorResponse can read it.
     app.use("*", async (c, next) => {
       c.set("requestId", "test-request-id");
       await next();
     });
 
-    // Stand-in for the production db-injection middleware (src/api/index.ts:44).
     app.use("*", async (c, next) => {
       if (!c.env) {
         (c as unknown as { env: Record<string, unknown> }).env = {};
@@ -316,7 +309,6 @@ describe("authSessionMiddleware — PAT authentication", () => {
     expect(body.apiToken).not.toBeNull();
     expect(body.apiToken?.tokenHash).toBe(hash);
 
-    // createAuth must NOT have been invoked — PAT branch bypasses better-auth.
     expect(mockCreateAuth).not.toHaveBeenCalled();
   });
 
@@ -345,7 +337,6 @@ describe("authSessionMiddleware — PAT authentication", () => {
     const { plaintext, hash, prefix } = await generateApiToken(TEST_TOKEN_HASH_PEPPER);
     const tokenId = await insertToken({ hash, prefix });
 
-    // Confirm starting state — no lastUsedAt yet.
     const db = createDb(d1);
     const [before] = await db.select().from(apiToken).where(eq(apiToken.id, tokenId));
     expect(before.lastUsedAt).toBeNull();
@@ -354,9 +345,6 @@ describe("authSessionMiddleware — PAT authentication", () => {
     const res = await app.request(patRequest(plaintext));
     expect(res.status).toBe(200);
 
-    // deferWork runs inline in the test env (no ExecutionContext), but the
-    // Hono `.request()` call resolves as soon as the handler returns. Give the
-    // inline promise a tick to settle.
     await new Promise((r) => setTimeout(r, 10));
 
     const [after] = await db.select().from(apiToken).where(eq(apiToken.id, tokenId));
@@ -380,7 +368,6 @@ describe("authSessionMiddleware — PAT authentication", () => {
     expect(body.error).toBe("Invalid API token");
     expect(body.requestId).toBe("test-request-id");
 
-    // Must not have fallen through to better-auth.
     expect(mockCreateAuth).not.toHaveBeenCalled();
   });
 
@@ -401,10 +388,23 @@ describe("authSessionMiddleware — PAT authentication", () => {
     expect(mockCreateAuth).not.toHaveBeenCalled();
   });
 
+  it("answers a PAT past its revokeAt exactly as it answers a revoked one, with no sweep run", async () => {
+    const past = new Date(Date.now() - 60_000);
+    const answers = await Promise.all(
+      [{ revokedAt: past }, { revokeAt: past }].map(async (state) => {
+        const { plaintext, hash, prefix } = await generateApiToken(TEST_TOKEN_HASH_PEPPER);
+        await insertToken({ hash, prefix, ...state });
+        const res = await createPatApp().request(patRequest(plaintext));
+        return { status: res.status, body: await res.json() };
+      })
+    );
+
+    expect(answers[0].status).toBe(401);
+    expect(answers[1]).toEqual(answers[0]);
+    expect(mockCreateAuth).not.toHaveBeenCalled();
+  });
+
   it("rejects a malformed PAT (correct prefix but no matching row) with 401 — does NOT fall through to cookie auth", async () => {
-    // Looks like a PAT, will hash to something nothing matches → 401.
-    // This is the critical downgrade-attack test: even if a stale cookie were
-    // sent alongside a bogus PAT, the PAT branch must own the request.
     mockCreateAuth.mockReturnValue({
       api: {
         getSession: vi.fn().mockResolvedValue({
@@ -429,12 +429,10 @@ describe("authSessionMiddleware — PAT authentication", () => {
     const body = await res.json<{ error: string }>();
     expect(body.error).toBe("Invalid API token");
 
-    // The cookie path must have been skipped entirely.
     expect(mockCreateAuth).not.toHaveBeenCalled();
   });
 
   it("falls through to better-auth for non-PAT bearers (e.g. session bearer plugin)", async () => {
-    // Authorization is a bearer but NOT a cdn_pat_ — better-auth gets first look.
     const fakeUser = { id: "fb", email: "fb@example.com", name: "Fallback" };
     const fakeSession = { id: "sfb", expiresAt: new Date() };
     mockCreateAuth.mockReturnValue({
@@ -498,5 +496,195 @@ describe("authSessionMiddleware — PAT authentication", () => {
     expect(body.user).toBeNull();
     expect(body.session).toBeNull();
     expect(body.apiToken).toBeNull();
+  });
+});
+
+describe("a request meant for one account, sent with another account's session", () => {
+  const BASE_URL = "http://localhost:8787";
+  const PASSWORD = "correct-horse-battery";
+  const [accountA, accountB] = [TEST_USER, TEST_USER_2];
+  let env: AppBindings;
+  let d1: D1Database;
+  let dispose: () => Promise<void>;
+  let sessionOfB: string;
+  let clientIp: string;
+
+  const send = (method: string, path: string, headers: Record<string, string>, body?: unknown) =>
+    worker.fetch(
+      new Request(`${BASE_URL}${path}`, {
+        method,
+        headers: {
+          "Content-Type": "application/json",
+          Origin: BASE_URL,
+          "cf-connecting-ip": clientIp,
+          ...headers,
+        },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+      env
+    );
+
+  const signedInUser = async () => {
+    const res = await send("GET", "/api/auth/get-session?disableCookieCache=true", {
+      Cookie: sessionOfB,
+    });
+    return (await res.json<{ user: { id: string } } | null>())?.user.id;
+  };
+
+  const signInAsB = (headers: Record<string, string> = {}) =>
+    send("POST", "/api/auth/sign-in/email", headers, {
+      email: accountB.email,
+      password: PASSWORD,
+    });
+
+  beforeEach(async () => {
+    const actual = await vi.importActual<typeof import("../lib/auth")>("../lib/auth");
+    actual.resetAuthCache();
+    clientIp = `rate-limited-alone-${crypto.randomUUID()}`;
+    mockCreateAuth.mockReset().mockImplementation(actual.createAuth);
+    ({ d1, dispose } = await createTestD1());
+    env = {
+      DB: d1,
+      BETTER_AUTH_URL: BASE_URL,
+      BETTER_AUTH_SECRET: "test-secret-that-is-long-enough-to-use",
+      TOKEN_HASH_PEPPER: TEST_TOKEN_HASH_PEPPER,
+    } as unknown as AppBindings;
+    await seedUser(d1, accountA);
+    await seedUser(d1, { ...accountB, emailVerified: true });
+    const now = new Date();
+    await createDb(d1)
+      .insert(account)
+      .values({
+        id: "credential-b",
+        accountId: accountB.id,
+        providerId: "credential",
+        userId: accountB.id,
+        password: await hashPassword(PASSWORD),
+        createdAt: now,
+        updatedAt: now,
+      });
+    const res = await signInAsB();
+    expect(res.status).toBe(200);
+    sessionOfB = res.headers
+      .getSetCookie()
+      .map((cookie) => cookie.split(";")[0])
+      .join("; ");
+    expect(await signedInUser()).toBe(accountB.id);
+  });
+
+  afterEach(async () => {
+    await dispose();
+  });
+
+  const userIds = async () => (await createDb(d1).select().from(user)).map(({ id }) => id).sort();
+
+  it.each(["/api/auth/delete-user", "/api/auth/sign-out"])(
+    "%s is refused, and the signed-in account and its session survive",
+    async (path) => {
+      const res = await send(
+        "POST",
+        path,
+        { Cookie: sessionOfB, [ACCOUNT_HEADER]: accountA.id },
+        {}
+      );
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ code: WRITE_ERROR_CODES.accountMismatch });
+      expect(await userIds()).toEqual([accountB.id, accountA.id].sort());
+      expect(await createDb(d1).select().from(session)).toHaveLength(1);
+      expect(await signedInUser()).toBe(accountB.id);
+    }
+  );
+
+  it.each([
+    ["without the header", {}],
+    ["naming the signed-in account", { [ACCOUNT_HEADER]: accountB.id }],
+  ])("deletes the signed-in account when asked %s", async (_name, headers) => {
+    const res = await send("POST", "/api/auth/delete-user", { Cookie: sessionOfB, ...headers }, {});
+    expect(res.status).toBe(200);
+    expect(await userIds()).toEqual([accountA.id]);
+  });
+
+  describe("when the session lookup fails once", () => {
+    async function sendWithFailedLookup(path: string, headers: Record<string, string>) {
+      const { createAuth: actualCreateAuth } =
+        await vi.importActual<typeof import("../lib/auth")>("../lib/auth");
+      const auth = actualCreateAuth(env);
+      const handler = vi.spyOn(auth, "handler");
+      vi.spyOn(auth.api, "getSession").mockRejectedValueOnce(new Error("D1_ERROR: network lost"));
+      vi.spyOn(console, "error").mockImplementation(() => {});
+      const res = await send("POST", path, { Cookie: sessionOfB, ...headers }, {});
+      return { res, handler };
+    }
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it.each(["/api/auth/delete-user", "/api/auth/sign-out"])(
+      "%s naming an account is refused before Better Auth sees it",
+      async (path) => {
+        const { res, handler } = await sendWithFailedLookup(path, {
+          [ACCOUNT_HEADER]: accountA.id,
+        });
+
+        expect(res.status).toBe(503);
+        expect(handler).not.toHaveBeenCalled();
+        expect(await userIds()).toEqual([accountB.id, accountA.id].sort());
+        expect(await createDb(d1).select().from(session)).toHaveLength(1);
+      }
+    );
+
+    it("delete-user without the header goes ahead as before", async () => {
+      const { res, handler } = await sendWithFailedLookup("/api/auth/delete-user", {});
+
+      expect(res.status).toBe(200);
+      expect(handler).toHaveBeenCalledOnce();
+      expect(await userIds()).toEqual([accountA.id]);
+    });
+
+    it("sign-out without the header goes ahead as before", async () => {
+      const { res, handler } = await sendWithFailedLookup("/api/auth/sign-out", {});
+
+      expect(res.status).toBe(200);
+      expect(handler).toHaveBeenCalledOnce();
+      expect(await createDb(d1).select().from(session)).toEqual([]);
+    });
+  });
+
+  const createWorkspace = (headers: Record<string, string>) =>
+    send(
+      "POST",
+      "/api/workspaces",
+      { Cookie: sessionOfB, [IDEMPOTENCY_KEY_HEADER]: "key-1", ...headers },
+      { name: "Meant for A", slug: "meant-for-a" }
+    );
+
+  it("applies no write and keeps no idempotency key", async () => {
+    const res = await createWorkspace({ [ACCOUNT_HEADER]: accountA.id });
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: WRITE_ERROR_CODES.accountMismatch });
+    expect(await createDb(d1).select().from(workspace)).toEqual([]);
+    expect(await createDb(d1).select().from(idempotencyKey)).toEqual([]);
+  });
+
+  it("applies the same write when the header is absent or names the signed-in account", async () => {
+    expect((await createWorkspace({})).status).toBe(201);
+    const replay = await createWorkspace({ [ACCOUNT_HEADER]: accountB.id });
+    expect(replay.status).toBe(201);
+    expect(await createDb(d1).select().from(workspace)).toHaveLength(1);
+  });
+
+  it("refuses reads", async () => {
+    const read = (headers: Record<string, string>) =>
+      send("GET", "/api/workspaces", { Cookie: sessionOfB, ...headers });
+    expect((await read({ [ACCOUNT_HEADER]: accountA.id })).status).toBe(409);
+    expect((await read({})).status).toBe(200);
+  });
+
+  it("answers as before when nobody is signed in: 401, and signing in works", async () => {
+    const forA = { [ACCOUNT_HEADER]: accountA.id };
+    expect((await send("GET", "/api/workspaces", forA)).status).toBe(401);
+    expect((await signInAsB(forA)).status).toBe(200);
   });
 });

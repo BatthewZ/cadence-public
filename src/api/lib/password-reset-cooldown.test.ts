@@ -1,13 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for password reset cooldown.
- *
- * Uses a real in-memory D1 database (via Miniflare) so the cooldown query
- * logic — including the LIKE pattern match, timestamp comparisons, and
- * buffer window — is exercised against actual SQL. This guard is the only
- * distributed defense against reset-email spam (in-memory rate limiting is
- * per-isolate), so regressions here directly expose Resend credit burn.
- */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -69,7 +60,6 @@ describe("isResetCooldownActive", () => {
       expiresAt: new Date(now.getTime() + 3600_000),
     });
 
-    // With default 5s buffer, a token created "now" should be excluded
     const result = await isResetCooldownActive(db, TEST_USER.id);
     expect(result).toBe(false);
   });
@@ -90,7 +80,6 @@ describe("isResetCooldownActive", () => {
 
   it("returns false when the most recent token was created 6 minutes ago (outside cooldown)", async () => {
     const db = createDb(d1);
-    // Use a different user so prior test tokens don't interfere
     const sixMinAgo = new Date(Date.now() - 360_000);
     await insertVerification({
       identifier: `reset-password:token-6min-ago`,
@@ -114,7 +103,6 @@ describe("isResetCooldownActive", () => {
       expiresAt: new Date(twoMinAgo.getTime() + 3600_000),
     });
 
-    // Should not affect TEST_USER_2's cooldown
     const result = await isResetCooldownActive(db, TEST_USER_2.id);
     expect(result).toBe(false);
   });

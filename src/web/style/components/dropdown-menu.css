@@ -59,8 +59,6 @@
   flex-shrink: 0;
   color: var(--C-TEXT-SECONDARY);
 }
-
-/* Danger variant — used for destructive actions (delete, remove, revoke) */
 .dropdown-menu-item--danger {
   color: var(--C-STATUS-ERROR);
 }
@@ -88,8 +86,6 @@
   color: var(--C-TEXT-MUTED);
   font-weight: 600;
 }
-
-/* Sub-menu trigger stays highlighted while its flyout is open */
 .dropdown-menu-sub-trigger--open {
   background: var(--C-SURFACE-1);
 }

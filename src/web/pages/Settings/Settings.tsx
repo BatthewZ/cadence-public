@@ -1,4 +1,5 @@
-import { AuthenticatedLayout, Container, Divider, Stack } from "@/web/components/layout";
+import { Container, Divider, Stack } from "@/web/components/layout";
+import { AuthenticatedLayout } from "@/web/components/shell/AuthenticatedLayout";
 import { Text } from "@/web/components/ui";
 import { Breadcrumbs } from "@/web/components/ui/Breadcrumbs";
 import { useOptionalWorkspace } from "@/web/contexts/WorkspaceContext";
@@ -33,10 +34,6 @@ export function Settings() {
         <Divider />
         <SessionsSection />
         <Divider />
-        {/* The calendar feed is scoped to a workspace (it serves the tasks
-            assigned to you *in that workspace*), so the section only renders
-            when Settings is mounted inside a workspace route — standalone
-            /settings has no workspace to mint a feed for. */}
         {isInsideWorkspace && workspaceCtx && (
           <>
             <CalendarFeedSection workspaceId={workspaceCtx.workspace.id} />
@@ -48,12 +45,10 @@ export function Settings() {
     </Container>
   );
 
-  // When rendered inside WorkspaceLayout, skip the AuthenticatedLayout wrapper
   if (isInsideWorkspace) {
     return content;
   }
 
-  // Standalone mode: render with its own layout
   return <AuthenticatedLayout>{content}</AuthenticatedLayout>;
 }
 

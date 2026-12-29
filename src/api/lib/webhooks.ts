@@ -1,4 +1,4 @@
-export { deliverWebhook, dispatchWebhookEvent, processWebhookRetries } from "./webhooks/delivery";
+export { deliverWebhook, processWebhookRetries } from "./webhooks/delivery";
 export { scheduleWebhookCreatedEmail } from "./webhooks/notify";
 export type { WebhookRow } from "./webhooks/utils";
 export {

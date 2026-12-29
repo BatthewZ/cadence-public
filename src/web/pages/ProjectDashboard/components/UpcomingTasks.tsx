@@ -1,5 +1,6 @@
 import { useNavigate } from "react-router-dom";
 
+import { daysBetween, localToday, toCalendarDay } from "@/shared/lib/calendar-day";
 import { Stack } from "@/web/components/layout";
 import {
   Badge,
@@ -10,22 +11,24 @@ import {
   Text,
 } from "@/web/components/ui";
 import type { ProjectDashboardData } from "@/web/hooks/use-project-dashboard";
-import { formatDueDate, startOfDay } from "@/web/util/date";
+import { formatDueDate, isOverdue } from "@/web/util/date";
 import { getPriorityBadgeVariant } from "@/web/util/task-display";
 
 const MAX_UPCOMING_DISPLAY = 10;
 
+type UpcomingTask = Pick<
+  ProjectDashboardData["upcomingTasks"][number],
+  "id" | "title" | "priority" | "dueDate" | "taskGroupName"
+> & { completed?: boolean; assigneeId?: string | null; taskGroupId?: string };
 type DueDateUrgency = "overdue" | "urgent" | "soon" | "normal";
 
-function getDueDateUrgency(dateStr: string): DueDateUrgency {
-  const today = startOfDay(new Date());
-  const target = startOfDay(new Date(dateStr));
-  const diffMs = target.getTime() - today.getTime();
-  const diffDays = Math.round(diffMs / (1000 * 60 * 60 * 24));
-
-  if (diffDays < 0) return "overdue";
-  if (diffDays <= 3) return "urgent";
-  if (diffDays <= 7) return "soon";
+function getDueDateUrgency(task: UpcomingTask): DueDateUrgency {
+  const due = toCalendarDay(task.dueDate);
+  if (!due || task.completed) return "normal";
+  if (isOverdue(task)) return "overdue";
+  const days = daysBetween(localToday(), due);
+  if (days <= 3) return "urgent";
+  if (days <= 7) return "soon";
   return "normal";
 }
 
@@ -42,7 +45,7 @@ export function UpcomingTasksSection({
   projectId,
   workspaceSlug,
 }: {
-  upcomingTasks: ProjectDashboardData["upcomingTasks"];
+  upcomingTasks: UpcomingTask[];
   onTaskClick: (taskId: string) => void;
   projectId: string;
   workspaceSlug: string;
@@ -65,7 +68,7 @@ export function UpcomingTasksSection({
         ) : (
           <Stack gap="r6">
             {displayTasks.map((task) => {
-              const urgency = getDueDateUrgency(task.dueDate);
+              const urgency = getDueDateUrgency(task);
               return (
                 <button
                   key={task.id}
@@ -86,7 +89,7 @@ export function UpcomingTasksSection({
                     {task.taskGroupName}
                   </Badge>
                   <Text variant="body-3" className={`shrink-0 ${urgencyTextClass[urgency]}`}>
-                    {formatDueDate(task.dueDate)}
+                    {formatDueDate(task)}
                   </Text>
                 </button>
               );

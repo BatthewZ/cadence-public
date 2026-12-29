@@ -2,20 +2,22 @@ import { Check, Plus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { LABEL_COLORS } from "@/shared/schemas/label";
+import type { LabelWithCount } from "@/shared/types/api";
 import { FormActions } from "@/web/components/form";
 import { Stack } from "@/web/components/layout";
 import { Button } from "@/web/components/ui/Button";
 import { ConfirmDialog } from "@/web/components/ui/ConfirmDialog";
 import { Dialog } from "@/web/components/ui/Dialog";
 import { Text } from "@/web/components/ui/Text";
-import { useToast } from "@/web/components/ui/ToastContext";
-import { type Label, useCreateLabel, useDeleteLabel, useUpdateLabel } from "@/web/hooks/use-labels";
+import { useWorkspace } from "@/web/contexts/WorkspaceContext";
+import { createLabel, deleteLabel, editLabel, type LabelEdit } from "@/web/lib/writes/labels";
+import { useWrite } from "@/web/lib/writes/use-write";
 
 interface LabelManagementDialogProps {
   open: boolean;
   onClose: () => void;
   projectId: string;
-  labels: Label[];
+  labels: LabelWithCount[];
 }
 
 export function LabelManagementDialog({
@@ -24,37 +26,38 @@ export function LabelManagementDialog({
   projectId,
   labels,
 }: LabelManagementDialogProps) {
-  const { toast } = useToast();
-  const createLabel = useCreateLabel(projectId);
-  const updateLabel = useUpdateLabel(projectId);
-  const deleteLabel = useDeleteLabel(projectId);
+  const { workspace } = useWorkspace();
+  const workspaceId = workspace.id;
+  const create = useWrite(createLabel);
+  const edit = useWrite(editLabel);
+  const remove = useWrite(deleteLabel);
+  const [creating, setCreating] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const [newName, setNewName] = useState("");
-  const [newColor, setNewColor] = useState<string>(LABEL_COLORS[5]); // default blue
-  const [deleteTarget, setDeleteTarget] = useState<Label | null>(null);
+  const [newColor, setNewColor] = useState<string>(LABEL_COLORS[5]);
+  const [deleteTarget, setDeleteTarget] = useState<LabelWithCount | null>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
   async function handleCreate() {
     const name = newName.trim();
     if (!name) return;
-    try {
-      await createLabel.mutateAsync({ name, color: newColor });
-      setNewName("");
-      setNewColor(LABEL_COLORS[5]);
-      nameInputRef.current?.focus();
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Failed to create label", { variant: "error" });
-    }
+    const id = crypto.randomUUID();
+    setCreating(true);
+    const outcome = await create({ projectId, workspaceId, id, name, color: newColor });
+    setCreating(false);
+    if (outcome.status === "refused") return;
+    setNewName("");
+    setNewColor(LABEL_COLORS[5]);
+    nameInputRef.current?.focus();
   }
 
   async function handleDelete() {
     if (!deleteTarget) return;
-    try {
-      await deleteLabel.mutateAsync(deleteTarget.id);
-      setDeleteTarget(null);
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Failed to delete label", { variant: "error" });
-    }
+    setDeleting(true);
+    const outcome = await remove({ label: deleteTarget, workspaceId });
+    setDeleting(false);
+    if (outcome.status !== "refused") setDeleteTarget(null);
   }
 
   return (
@@ -75,7 +78,7 @@ export function LabelManagementDialog({
               <LabelRow
                 key={lbl.id}
                 label={lbl}
-                onUpdate={updateLabel.mutate}
+                onUpdate={(fields) => void edit({ label: lbl, workspaceId, fields })}
                 onDelete={() => setDeleteTarget(lbl)}
               />
             ))}
@@ -108,7 +111,7 @@ export function LabelManagementDialog({
               type="submit"
               size="sm"
               variant="primary"
-              disabled={!newName.trim() || createLabel.isPending}
+              disabled={!newName.trim() || creating}
               className="shrink-0"
             >
               <Plus size={14} />
@@ -131,7 +134,7 @@ export function LabelManagementDialog({
         title="Delete label?"
         confirmLabel="Delete"
         confirmingLabel="Deleting..."
-        confirming={deleteLabel.isPending}
+        confirming={deleting}
       >
         {deleteTarget && deleteTarget.taskCount > 0
           ? `This will remove the label "${deleteTarget.name}" from ${deleteTarget.taskCount} task${deleteTarget.taskCount === 1 ? "" : "s"}.`
@@ -141,38 +144,34 @@ export function LabelManagementDialog({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Label Row (inline editable)
-// ---------------------------------------------------------------------------
-
 function LabelRow({
   label: lbl,
   onUpdate,
   onDelete,
 }: {
-  label: Label;
-  onUpdate: (vars: { labelId: string; name?: string; color?: string }) => void;
+  label: LabelWithCount;
+  onUpdate: (fields: LabelEdit) => void;
   onDelete: () => void;
 }) {
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(lbl.name);
 
+  function startEditing() {
+    setEditName(lbl.name);
+    setEditing(true);
+  }
+
   function commitName() {
     const trimmed = editName.trim();
     if (trimmed && trimmed !== lbl.name) {
-      onUpdate({ labelId: lbl.id, name: trimmed });
-    } else {
-      setEditName(lbl.name);
+      onUpdate({ name: trimmed });
     }
     setEditing(false);
   }
 
   return (
     <div className="label-mgmt__row">
-      <ColorPickerButton
-        color={lbl.color}
-        onChange={(color) => onUpdate({ labelId: lbl.id, color })}
-      />
+      <ColorPickerButton color={lbl.color} onChange={(color) => onUpdate({ color })} />
 
       {editing ? (
         <input
@@ -183,10 +182,7 @@ function LabelRow({
           onBlur={commitName}
           onKeyDown={(e) => {
             if (e.key === "Enter") commitName();
-            if (e.key === "Escape") {
-              setEditName(lbl.name);
-              setEditing(false);
-            }
+            if (e.key === "Escape") setEditing(false);
           }}
           maxLength={30}
           autoFocus
@@ -195,7 +191,7 @@ function LabelRow({
         <button
           type="button"
           className="label-mgmt__name-display"
-          onClick={() => setEditing(true)}
+          onClick={startEditing}
           title="Click to edit"
         >
           {lbl.name}
@@ -220,15 +216,6 @@ function LabelRow({
   );
 }
 
-// ---------------------------------------------------------------------------
-// Color Picker Button
-// ---------------------------------------------------------------------------
-
-/**
- * Simple CSS-positioned color picker that works reliably inside native
- * `<dialog>` elements. Uses relative/absolute positioning instead of
- * floating-ui to avoid top-layer positioning issues.
- */
 function ColorPickerButton({
   color,
   onChange,

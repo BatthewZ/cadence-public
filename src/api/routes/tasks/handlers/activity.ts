@@ -13,10 +13,6 @@ import {
 } from "../../../lib/pagination";
 import { requireParam } from "../../../lib/params";
 
-// ---------------------------------------------------------------------------
-// Activity Handlers
-// ---------------------------------------------------------------------------
-
 export async function getTaskActivity(c: Context<AppEnv>) {
   const db = c.get("db");
   const taskId = requireParam(c, "taskId");
@@ -31,9 +27,6 @@ export async function getTaskActivity(c: Context<AppEnv>) {
     );
   }
 
-  // LEFT JOIN api_token so activity without a token (cookie auth, or a
-  // token deleted and its apiTokenId set null) still returns a row,
-  // with a null tokenName. Revoked tokens keep their row and name.
   const activities = await db
     .select({
       id: taskActivity.id,

@@ -34,7 +34,6 @@ describe("buildUnsplashDisplayUrl", () => {
     expect(parsed.searchParams.get("q")).toBe("80");
     expect(parsed.searchParams.get("auto")).toBe("format");
     expect(parsed.searchParams.get("fit")).toBe("max");
-    // Preserves the original ixid param that Unsplash uses for tracking.
     expect(parsed.searchParams.get("ixid")).toBe("abc");
   });
 
@@ -48,10 +47,6 @@ describe("buildUnsplashDisplayUrl", () => {
   });
 
   it("falls back to `url` for the cover preset when rawUrl is absent (legacy row)", () => {
-    // A row that pre-dates rawUrl — at runtime drizzle returns `undefined`
-    // for columns not present in the JSON. `StoredUnsplashCoverPayload` (the
-    // lenient persistence/read shape) expresses this honestly, so no cast is
-    // needed to construct the legacy fixture.
     const legacy: StoredUnsplashCoverPayload = { ...makePayload(), rawUrl: undefined };
     const url = buildUnsplashDisplayUrl(legacy, "cover");
     expect(url).toBe("https://images.unsplash.com/photo-1-regular");
@@ -81,12 +76,6 @@ describe("buildUnsplashDisplayUrl", () => {
 });
 
 describe("buildUnsplashDisplaySrcSet", () => {
-  /**
-   * The srcset drives responsive cover delivery: modern browsers pick the
-   * smallest listed width that satisfies the display (viewport × DPR), so
-   * mobile gets 800w and a 4K retina monitor gets 2400w from the same <img>.
-   * Breaking this contract regresses either quality or bandwidth.
-   */
   it("emits 800 / 1600 / 2400 width descriptors composed from rawUrl", () => {
     const srcset = buildUnsplashDisplaySrcSet(makePayload());
     expect(srcset).not.toBeNull();
@@ -96,7 +85,6 @@ describe("buildUnsplashDisplaySrcSet", () => {
     expect(entries[1].endsWith(" 1600w")).toBe(true);
     expect(entries[2].endsWith(" 2400w")).toBe(true);
 
-    // Each URL carries q/auto/fit cover params and the right width.
     for (const entry of entries) {
       const [url, widthDescriptor] = entry.split(" ");
       const parsed = new URL(url);
@@ -116,10 +104,8 @@ describe("buildUnsplashDisplaySrcSet", () => {
     for (const entry of srcset!.split(", ")) {
       const url = entry.split(" ")[0];
       const parsed = new URL(url);
-      // Exactly one `w` param, not the stale 42.
       expect(parsed.searchParams.getAll("w")).toHaveLength(1);
       expect(parsed.searchParams.get("w")).not.toBe("42");
-      // Preserves ixid (Unsplash's tracking param).
       expect(parsed.searchParams.get("ixid")).toBe("abc");
     }
   });

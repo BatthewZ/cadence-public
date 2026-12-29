@@ -43,10 +43,6 @@ const FEATURES = [
   },
 ];
 
-/**
- * Curated subset of themes featured on the Landing page.
- * These are selected for visual variety in the theme showcase strip.
- */
 const FEATURED_THEME_IDS: Theme[] = [
   "default",
   "noir",
@@ -58,19 +54,11 @@ const FEATURED_THEME_IDS: Theme[] = [
   "luxe",
 ];
 
-/**
- * Landing-page theme cards derived from the canonical THEME_LABELS and THEME_PALETTES.
- * Each entry contains the human-readable name and the key palette colors
- * (canvas, primary, accent, surface) for the color-strip preview.
- */
 const THEMES = FEATURED_THEME_IDS.map((id) => ({
   name: THEME_LABELS[id],
   colors: [...THEME_PALETTES[id]],
 }));
 
-/**
- * Themes not featured in the showcase — used for the "+N more" footer text.
- */
 const REMAINING_THEMES = ALL_THEME_IDS.filter((id) => !FEATURED_THEME_IDS.includes(id)).map(
   (id) => THEME_LABELS[id]
 );

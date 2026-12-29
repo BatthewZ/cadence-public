@@ -1,11 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for the workspace search handler.
- *
- * Uses a real in-memory D1 database (via Miniflare) so the LIKE-based search
- * logic, role-scoped visibility, and metacharacter escaping are all exercised
- * against actual SQL. This catches query-shape regressions that mocks would miss.
- */
 
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -29,10 +22,6 @@ import {
 } from "../../test-utils";
 import { workspaceSearch } from "./search.handlers";
 
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
-
 let d1: D1Database;
 let dispose: () => Promise<void>;
 let workspaceId: string;
@@ -49,17 +38,13 @@ beforeAll(async () => {
   d1 = result.d1;
   dispose = result.dispose;
 
-  // Seed users
   await seedUser(d1);
   await seedUser(d1, TEST_USER_2);
 
-  // Workspace owned by TEST_USER
   workspaceId = await seedWorkspace(d1, TEST_USER.id);
 
-  // TEST_USER_2 is a regular member of the workspace
   await seedWorkspaceMember(d1, workspaceId, TEST_USER_2.id, "member");
 
-  // Project 1: "Alpha Project" - TEST_USER_2 is a member
   project1Id = await seedProject(d1, workspaceId, {
     id: "proj-1",
     name: "Alpha Project",
@@ -71,7 +56,6 @@ beforeAll(async () => {
   await d1.prepare("UPDATE project SET icon = ? WHERE id = ?").bind("rocket", project1Id).run();
   await seedProjectMember(d1, project1Id, TEST_USER_2.id, "member");
 
-  // Project 2: "Beta Project" - TEST_USER_2 is NOT a member
   project2Id = await seedProject(d1, workspaceId, {
     id: "proj-2",
     name: "Beta Project",
@@ -82,11 +66,9 @@ beforeAll(async () => {
     .run();
   await d1.prepare("UPDATE project SET icon = ? WHERE id = ?").bind("star", project2Id).run();
 
-  // Task groups
   taskGroup1Id = await seedTaskGroup(d1, project1Id);
   taskGroup2Id = await seedTaskGroup(d1, project2Id);
 
-  // Tasks in project 1
   task1Id = await seedTask(d1, project1Id, taskGroup1Id, {
     id: "task-1",
     title: "Fix alpha bug",
@@ -101,7 +83,6 @@ beforeAll(async () => {
     title: "Implement feature",
   });
 
-  // Task in project 2
   task3Id = await seedTask(d1, project2Id, taskGroup2Id, {
     id: "task-3",
     title: "Fix beta bug",
@@ -116,10 +97,6 @@ afterAll(async () => {
   await dispose();
 });
 
-// ---------------------------------------------------------------------------
-// Auth helpers
-// ---------------------------------------------------------------------------
-
 const ownerAuth = () =>
   fakeAuth(d1, TEST_USER, {
     workspaceMembership: { id: "wm-1", role: "owner" },
@@ -129,10 +106,6 @@ const memberAuth = () =>
   fakeAuth(d1, TEST_USER_2, {
     workspaceMembership: { id: "wm-2", role: "member" },
   });
-
-// ---------------------------------------------------------------------------
-// App factory
-// ---------------------------------------------------------------------------
 
 function buildApp(auth: ReturnType<typeof ownerAuth>) {
   const app = new Hono<AppEnv>();
@@ -144,10 +117,6 @@ function buildApp(auth: ReturnType<typeof ownerAuth>) {
   );
   return app;
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 describe("workspaceSearch", () => {
   it("owner can search and see results from ALL projects", async () => {
@@ -163,7 +132,6 @@ describe("workspaceSearch", () => {
       tasks: { id: string }[];
     }>();
 
-    // "bug" matches tasks in both projects
     const taskIds = body.tasks.map((t) => t.id);
     expect(taskIds).toContain(task1Id);
     expect(taskIds).toContain(task3Id);
@@ -182,7 +150,6 @@ describe("workspaceSearch", () => {
       tasks: { id: string }[];
     }>();
 
-    // Member should only see task1 from project1
     const taskIds = body.tasks.map((t) => t.id);
     expect(taskIds).toContain(task1Id);
     expect(taskIds).not.toContain(task3Id);
@@ -273,7 +240,6 @@ describe("workspaceSearch", () => {
       tasks: { id: string }[];
     }>();
 
-    // There are 2 tasks matching "bug" but limit=1 should cap the results
     expect(body.tasks.length).toBeLessThanOrEqual(1);
   });
 
@@ -295,16 +261,12 @@ describe("workspaceSearch", () => {
   });
 
   it("does not error when query contains LIKE metacharacters (%, _)", async () => {
-    // Seed a project whose name literally contains '%' and '_'
     await seedProject(d1, workspaceId, {
       name: "100% done_task",
     });
 
     const app = buildApp(ownerAuth());
 
-    // The escapeLike function escapes %, _, and \ with a backslash prefix.
-    // Verify the handler does not throw or produce a SQL error when these
-    // characters appear in the query string.
     const res = await app.request(
       `/workspaces/${workspaceId}/search?q=${encodeURIComponent("100%")}`,
       jsonRequest("GET", `/workspaces/${workspaceId}/search?q=${encodeURIComponent("100%")}`)
@@ -316,11 +278,9 @@ describe("workspaceSearch", () => {
       tasks: { id: string }[];
     }>();
 
-    // Verify the response shape is valid (no SQL error)
     expect(Array.isArray(body.projects)).toBe(true);
     expect(Array.isArray(body.tasks)).toBe(true);
 
-    // Searching with underscores should also not error
     const res2 = await app.request(
       `/workspaces/${workspaceId}/search?q=done_task`,
       jsonRequest("GET", `/workspaces/${workspaceId}/search?q=done_task`)
@@ -372,8 +332,33 @@ describe("workspaceSearch", () => {
       tasks: { id: string }[];
     }>();
 
-    // "Beta Project" should not appear for the member
     const projectIds = body.projects.map((p) => p.id);
     expect(projectIds).not.toContain(project2Id);
+  });
+
+  it("keeps the most recently changed matches when there are more than the limit", async () => {
+    const day = (n: number) => Math.floor(Date.UTC(2030, 0, n) / 1000);
+    for (const [id, changed] of [
+      ["ordered-b", 2],
+      ["ordered-old", 1],
+      ["ordered-c", 2],
+      ["ordered-a", 2],
+    ] as const) {
+      await seedTask(d1, project1Id, taskGroup1Id, { id, title: "Orderly chaos" });
+      await d1.prepare("UPDATE task SET updatedAt = ? WHERE id = ?").bind(day(changed), id).run();
+      await seedProject(d1, workspaceId, { id: `p-${id}`, name: "Orderly chaos" });
+      await d1
+        .prepare("UPDATE project SET updatedAt = ? WHERE id = ?")
+        .bind(day(changed), `p-${id}`)
+        .run();
+    }
+
+    const res = await buildApp(ownerAuth()).request(
+      `/workspaces/${workspaceId}/search?q=orderly&limit=3`
+    );
+    const body = await res.json<{ projects: { id: string }[]; tasks: { id: string }[] }>();
+
+    expect(body.tasks.map((t) => t.id)).toEqual(["ordered-a", "ordered-b", "ordered-c"]);
+    expect(body.projects.map((p) => p.id)).toEqual(["p-ordered-a", "p-ordered-b", "p-ordered-c"]);
   });
 });

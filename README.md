@@ -1,6 +1,6 @@
 # Cadence
 
-A project management application built on Cloudflare Workers. Organize work with workspaces, projects, kanban boards, and task management. Features team collaboration with invitations, role-based access control, drag-and-drop task boards, multiple project views (board, list, timeline), and outbound webhooks for integrating with external systems.
+A project management application built on Cloudflare Workers. Organize work with workspaces, projects, kanban boards, and task management. Features team collaboration with invitations, role-based access control, drag-and-drop task boards, multiple project views (board, list, timeline, calendar), and outbound webhooks for integrating with external systems.
 
 **Check out the live site:** [Cadence](https://cadence-project.com/)
 
@@ -73,18 +73,19 @@ For more on Cloudflare Workers and D1, see the official docs:
 
 ## Documentation
 
-| Topic                                                | Description                                                       |
-| ---------------------------------------------------- | ----------------------------------------------------------------- |
-| [Architecture](docs/architecture/architecture.md)    | Worker architecture, request flow, folder structure, routing      |
-| [API](docs/api/api.md)                               | Endpoints, middleware, error handling, validation                 |
-| [Webhooks](docs/api/webhooks.md)                     | Event types, payload format, HMAC signing, retries, dev mode      |
-| [Auth](docs/auth/auth.md)                            | Better Auth setup, auth flows, middleware, route guards, schemas  |
-| [Database](docs/database/database.md)                | D1 + Drizzle ORM setup, schema, migrations, query examples        |
-| [Design System](docs/design-system/design-system.md) | Tokens, colors, typography, spacing, theming, motion              |
-| [UI Components](docs/ui/ui.md)                       | Layout, UI primitives, display components, forms, animations      |
-| [User Guide](docs/guides/user-guide.md)              | Features, navigation, tasks, projects, teams, webhooks, shortcuts |
-| [Testing](docs/guides/tests.md)                      | Writing and running tests, important rules, visual testing        |
-| [Deployment](docs/deployment/deployment.md)          | Prerequisites, step-by-step guide, environment, custom domains    |
+| Topic                                                | Description                                                         |
+| ---------------------------------------------------- | ------------------------------------------------------------------- |
+| [Architecture](docs/architecture/architecture.md)    | Worker architecture, request flow, folder structure, routing        |
+| [API](docs/api/api.md)                               | Endpoints, middleware, error handling, validation                   |
+| [Webhooks](docs/api/webhooks.md)                     | Event types, payload format, HMAC signing, retries, dev mode        |
+| [Auth](docs/auth/auth.md)                            | Better Auth setup, auth flows, middleware, route guards, schemas    |
+| [Authorization](docs/auth/authorization.md)          | How access is decided for people and API tokens, and why            |
+| [Database](docs/database/database.md)                | D1 + Drizzle ORM setup, schema, migrations, query examples          |
+| [Design System](docs/design-system/design-system.md) | Tokens, colors, typography, spacing, theming, motion                |
+| [UI Components](docs/ui/ui.md)                       | Layout, UI primitives, display components, forms, animations        |
+| [User Guide](docs/guides/user-guide.md)              | Features, navigation, tasks, projects, members, webhooks, shortcuts |
+| [Testing](docs/guides/tests.md)                      | Writing and running tests, important rules, visual testing          |
+| [Deployment](docs/deployment/deployment.md)          | Prerequisites, step-by-step guide, environment, custom domains      |
 
 ## License
 

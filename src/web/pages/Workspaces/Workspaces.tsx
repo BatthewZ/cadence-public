@@ -4,7 +4,7 @@ import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import { Center, Container, Row } from "@/web/components/layout";
-import { UserMenu } from "@/web/components/layout/UserMenu";
+import { UserMenu } from "@/web/components/shell/UserMenu";
 import { OfflineUnavailable } from "@/web/components/sync/OfflineUnavailable";
 import { isUnavailableOffline, useOnlineOnly } from "@/web/components/sync/use-online-only";
 import {
@@ -18,11 +18,10 @@ import {
   Spinner,
   Text,
 } from "@/web/components/ui";
-import { type WorkspacesResponse } from "@/web/contexts/WorkspaceContext";
 import { useDocumentTitle } from "@/web/hooks/use-document-title";
 import { useThemeApplication } from "@/web/hooks/use-theme";
-import { api } from "@/web/lib/api/client";
 import { useSession } from "@/web/lib/auth/auth-client";
+import { workspacesQuery } from "@/web/lib/queries";
 import { queryKeys } from "@/web/lib/query-keys";
 
 import { CreateWorkspaceDialog } from "./components/CreateWorkspaceDialog";
@@ -31,17 +30,15 @@ import { PendingInvitations } from "./components/PendingInvitations";
 
 export default function Workspaces() {
   useDocumentTitle("Workspaces");
-  // Reset theme to default when on workspace list (outside any workspace context)
   useThemeApplication(null, null);
 
   const navigate = useNavigate();
   const qc = useQueryClient();
   const { data: session } = useSession();
-  const workspacesQuery = useQuery({
-    queryKey: queryKeys.workspaces.all,
-    queryFn: () => api.get<WorkspacesResponse>("/api/workspaces"),
+  const workspacesResult = useQuery({
+    ...workspacesQuery(),
   });
-  const { data, isLoading: loading, error } = workspacesQuery;
+  const { data, isLoading: loading, error } = workspacesResult;
   const [dialogOpen, setDialogOpen] = useState(false);
   const onlineOnly = useOnlineOnly();
 
@@ -53,7 +50,7 @@ export default function Workspaces() {
     void navigate(`/w/${slug}/dashboard`);
   }
 
-  if (isUnavailableOffline(workspacesQuery)) {
+  if (isUnavailableOffline(workspacesResult)) {
     return <OfflineUnavailable what="Your workspace list" className="min-h-screen" />;
   }
 
@@ -67,7 +64,6 @@ export default function Workspaces() {
 
   return (
     <div className="min-h-screen bg-surface-1 flex flex-col">
-      {/* Top bar */}
       <div className="bg-surface-0 border-b border-border-default">
         <Container size="lg">
           <Row justify="between" align="center" className="h-14">
@@ -83,7 +79,6 @@ export default function Workspaces() {
       </div>
 
       <Container size="lg" className="flex-1 flex flex-col justify-center pt-r1 pb-r2">
-        {/* Greeting */}
         <div className="pt-r2 pb-r3">
           <Text variant="h3" className="tracking-tight">
             {getGreeting()}
@@ -105,7 +100,6 @@ export default function Workspaces() {
         <PendingInvitations />
 
         {workspaces.length === 0 && !error ? (
-          /* ── Empty state ── */
           <EmptyState size="lg">
             <EmptyStateIcon>
               <Layers size={36} />
@@ -128,7 +122,6 @@ export default function Workspaces() {
             </EmptyStateActions>
           </EmptyState>
         ) : (
-          /* ── Workspace grid ── */
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
             {workspaces.map((ws, i) => (
               <button
@@ -169,7 +162,6 @@ export default function Workspaces() {
               </button>
             ))}
 
-            {/* Create new workspace card */}
             <button
               type="button"
               className="text-left rounded-xl border-2 border-dashed border-border-default p-5 transition-all duration-fast hover:border-accent/40 hover:bg-accent-subtle focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-border-default disabled:hover:bg-transparent"

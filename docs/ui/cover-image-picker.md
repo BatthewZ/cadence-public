@@ -2,17 +2,7 @@
 
 Modal picker that lets the user choose a cover image from either a local upload or the Unsplash library. Built on top of `Dialog` and `Tabs`. The Unsplash tab is feature-gated behind the server-side `features.unsplash` flag — when the integration is disabled the picker collapses to a single upload panel with no visible tab bar.
 
-**Source:** `src/web/components/ui/CoverImagePicker.tsx`
-
-## Props
-
-| Prop | Type | Description |
-| --- | --- | --- |
-| `open` | `boolean` | Controls dialog visibility. |
-| `onClose` | `() => void` | Called when the dialog should close (close button or successful selection). |
-| `onUploadFile` | `(file: File) => void` | Called with the (optimized) file when the user picks a local image. Parent wires the actual upload. |
-| `onSelectUnsplash` | `(payload: UnsplashCoverPayload) => void` | Called when the user picks an Unsplash photo. Parent wires the apply call. |
-| `initialTab` | `"upload" \| "unsplash"` (optional) | Override the default active tab. When omitted the picker opens on the Unsplash tab if the feature flag is on, otherwise on Upload. |
+**Source:** `src/web/components/cover/CoverImagePicker.tsx`
 
 ## Behavior
 
@@ -35,7 +25,7 @@ Modal picker that lets the user choose a cover image from either a local upload 
 ## Usage
 
 ```tsx
-import { CoverImagePicker } from "@/web/components/ui/CoverImagePicker";
+import { CoverImagePicker } from "@/web/components/cover/CoverImagePicker";
 import { useProjectCover } from "@/web/hooks/use-project-cover";
 
 const cover = useProjectCover(projectId);
@@ -43,9 +33,9 @@ const cover = useProjectCover(projectId);
 <CoverImagePicker
   open={pickerOpen}
   onClose={() => setPickerOpen(false)}
-  onUploadFile={cover.handleUpload}
-  onSelectUnsplash={cover.handleApplyUnsplash}
-/>
+  onUploadFile={(file) => void cover.handleCoverUpload(file)}
+  onSelectUnsplash={(photo) => void cover.handleCoverApplyUnsplash(photo)}
+/>;
 ```
 
 ## Dependencies

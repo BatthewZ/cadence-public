@@ -5,7 +5,11 @@ import { useState } from "react";
 import { Toggle } from "@/web/components/form";
 import { Row, Stack } from "@/web/components/layout";
 import { OfflineUnavailable } from "@/web/components/sync/OfflineUnavailable";
-import { isUnavailableOffline, useOnlineOnly } from "@/web/components/sync/use-online-only";
+import {
+  isUnavailableOffline,
+  loadStatus,
+  useOnlineOnly,
+} from "@/web/components/sync/use-online-only";
 import {
   Alert,
   Button,
@@ -34,31 +38,6 @@ import {
   type ListApiTokensResponse,
 } from "./api-tokens/types";
 
-/* ------------------------------------------------------------------ */
-/*  ApiTokensTab                                                       */
-/*                                                                     */
-/*  Top-level orchestrator for the workspace's API tokens settings.    */
-/*  Owns the React Query data layer, list/dialog state, and routes     */
-/*  mutation results into the one-time reveal panel.                   */
-/*                                                                     */
-/*  Mirrors the WebhooksTab pattern (same React Query shape, same      */
-/*  Dialog/Alert/EmptyState primitives) so visual rhythm matches the   */
-/*  rest of the settings surface.                                      */
-/*                                                                     */
-/*  Direct imports for ui/ primitives (QueryErrorRetry) — see the      */
-/*  Barrel Import Rule in CLAUDE.md.                                   */
-/* ------------------------------------------------------------------ */
-
-/**
- * Query keys for the API tokens tab.
- *
- * The list key encodes `includeRevoked` because the backend filter changes
- * the response shape — toggling the "Show revoked" checkbox must trigger a
- * refetch rather than reuse a stale cached entry that omitted revoked rows.
- * Caching both states independently is intentional: users typically flip the
- * toggle, glance, and flip back, so keeping both responses hot avoids a
- * round-trip on every toggle.
- */
 const apiTokenKeys = {
   list: (workspaceId: string, includeRevoked: boolean) =>
     ["workspaces", workspaceId, "api-tokens", { includeRevoked }] as const,
@@ -71,40 +50,22 @@ interface ApiTokensTabProps {
 export function ApiTokensTab({ workspaceId }: ApiTokensTabProps) {
   const qc = useQueryClient();
   const { toast } = useToast();
-  // Mirrors `tokenIssuanceMiddleware` on the API: minting and rotating are
-  // owner/admin-only, while listing and revoking stay open so a member can
-  // still audit and retire tokens they already hold.
   const { canManageWorkspace, isResolved } = useWorkspacePermissions();
-  // Controls gate on `canManageWorkspace` alone (fail closed); copy that tells
-  // the caller they may not mint has to wait for the role, or an admin whose
-  // roster is still in flight reads an accusation we then retract.
   const issuanceDenied = isResolved && !canManageWorkspace;
   const onlineOnly = useOnlineOnly();
 
-  /* ------- Dialog state -------------------------------------------- */
   const [createOpen, setCreateOpen] = useState(false);
   const [createdPlaintext, setCreatedPlaintext] = useState<string | null>(null);
   const [rotateTarget, setRotateTarget] = useState<ApiTokenRow | null>(null);
   const [rotatedPlaintext, setRotatedPlaintext] = useState<string | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<ApiTokenRow | null>(null);
 
-  /* ------- Filter state -------------------------------------------- */
-  // Default off — the API contract hides revoked tokens unless explicitly
-  // requested, and the UI mirrors that so the common case (managing live
-  // tokens) is not cluttered by historical tombstones. We keep this in
-  // component state rather than URL state because the toggle is a per-
-  // session UX preference, not a deep-linkable view.
   const [showRevoked, setShowRevoked] = useState(false);
 
-  /* ------- Queries ------------------------------------------------- */
   const tokensQuery = useQuery({
     queryKey: apiTokenKeys.list(workspaceId, showRevoked),
     queryFn: () =>
       api.get<ListApiTokensResponse>(
-        // Only attach the query param when we want revoked rows — sending
-        // `?includeRevoked=false` works (enum accepts it) but a clean URL
-        // is easier to read in dev tools and matches the API's default
-        // semantics.
         showRevoked
           ? `/api/workspaces/${workspaceId}/api-tokens?includeRevoked=true`
           : `/api/workspaces/${workspaceId}/api-tokens`
@@ -114,20 +75,9 @@ export function ApiTokensTab({ workspaceId }: ApiTokensTabProps) {
   });
 
   const projectsQuery = useWorkspaceProjects(workspaceId, {
-    // Eagerly load projects so the create dialog's project picker has data
-    // ready by the time the user selects "Selected projects".
     enabled: !!workspaceId,
   });
 
-  /* ------- Mutations ----------------------------------------------- */
-  /**
-   * Single helper invalidates every cached variant of the list (currently
-   * `showRevoked: true` and `showRevoked: false`). Passing the workspace
-   * prefix without the `{ includeRevoked }` segment relies on React Query's
-   * partial-match semantics so we never have to enumerate the variants
-   * here — adding a new filter dimension later won't require touching every
-   * mutation.
-   */
   function invalidateTokenList() {
     void qc.invalidateQueries({
       queryKey: ["workspaces", workspaceId, "api-tokens"] as const,
@@ -168,7 +118,6 @@ export function ApiTokensTab({ workspaceId }: ApiTokensTabProps) {
     },
   });
 
-  /* ------- Handlers ----------------------------------------------- */
   function handleOpenCreate() {
     createMutation.reset();
     setCreatedPlaintext(null);
@@ -235,23 +184,14 @@ export function ApiTokensTab({ workspaceId }: ApiTokensTabProps) {
     revokeMutation.mutate(revokeTarget.id);
   }
 
-  /* ------- Render ------------------------------------------------- */
   const tokens = tokensQuery.data?.tokens ?? [];
   const projects = projectsQuery.data?.projects ?? [];
   const showEmpty = !tokensQuery.isLoading && !tokensQuery.error && tokens.length === 0;
-  // The toggle is meaningful even when no active tokens exist (a workspace
-  // with only revoked tokens still has history to inspect), so it lives
-  // outside the `showEmpty` branch. We keep it adjacent to "New Token" so
-  // the entire list-control row reads as one cluster.
   const showRevokedToggleId = "api-tokens-show-revoked";
 
   return (
     <>
       <Stack gap="r4">
-        {/* Heading + description — full-width header block. Kept separate
-            from the action bar below so the toggle and button align to the
-            edges of the content column rather than wrapping under the
-            heading on narrow viewports. */}
         <Stack gap="r6" className="min-w-0">
           <Text variant="h5" weight="semibold">
             API Tokens
@@ -276,12 +216,6 @@ export function ApiTokensTab({ workspaceId }: ApiTokensTabProps) {
           you need a token for an integration.
         </AdminOnlyNotice>
 
-        {/* Action bar: "New Token" pinned to the far left, "Show revoked"
-            pinned to the far right. `ml-auto` on the toggle label keeps it
-            anchored right even when "New Token" is suppressed in the empty
-            state — otherwise a single child under `justify-between` would
-            jump to the left and the toggle's position would feel unstable
-            between renders. */}
         <Row align="center" className="flex-wrap gap-r4">
           {!showEmpty && canManageWorkspace && (
             <Button
@@ -376,7 +310,8 @@ export function ApiTokensTab({ workspaceId }: ApiTokensTabProps) {
             errorMessage={createMutation.error?.message}
             plaintext={createdPlaintext}
             projects={projects}
-            projectsLoading={projectsQuery.isLoading}
+            projectsStatus={loadStatus(projectsQuery)}
+            retryProjects={() => void projectsQuery.refetch()}
             onRevealDismissed={handleCreateRevealDismissed}
           />
 

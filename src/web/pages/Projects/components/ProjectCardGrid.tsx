@@ -13,13 +13,14 @@ import {
   Trash2,
 } from "lucide-react";
 
+import type { ProjectStatus } from "@/shared/types/roles";
 import { Row, Stack } from "@/web/components/layout";
 import { Badge, Card, IconButton, Text } from "@/web/components/ui";
 import { DropdownMenu } from "@/web/components/ui/DropdownMenu";
 import { IconDisplay } from "@/web/components/ui/IconDisplay";
 import type { WorkspaceProject } from "@/web/contexts/WorkspaceContext";
 
-const statusBadgeVariant: Record<WorkspaceProject["status"], "default" | "warning" | "success"> = {
+const statusBadgeVariant: Record<ProjectStatus, "default" | "warning" | "success"> = {
   active: "success",
   archived: "default",
   completed: "success",
@@ -38,13 +39,13 @@ export function ProjectCardGrid({
   toggleFavorite,
 }: {
   projects: WorkspaceProject[];
-  tab: "active" | "completed" | "archived";
+  tab: ProjectStatus;
   onOpenProject: (projectId: string) => void;
   onOpenRenameDialog: (project: WorkspaceProject) => void;
   onNavigateToSettings: (projectId: string) => void;
   onChangeProjectStatus: (
-    projectId: string,
-    status: "active" | "completed" | "archived",
+    project: WorkspaceProject,
+    status: ProjectStatus,
     successMessage: string,
     failureMessage: string
   ) => void;
@@ -132,7 +133,7 @@ export function ProjectCardGrid({
                       icon={<CheckCircle2 size={14} />}
                       onSelect={() =>
                         void onChangeProjectStatus(
-                          project.id,
+                          project,
                           "completed",
                           "Project marked as completed",
                           "Failed to complete project"
@@ -146,7 +147,7 @@ export function ProjectCardGrid({
                       icon={<Archive size={14} />}
                       onSelect={() =>
                         void onChangeProjectStatus(
-                          project.id,
+                          project,
                           "archived",
                           "Project archived",
                           "Failed to archive project"
@@ -164,7 +165,7 @@ export function ProjectCardGrid({
                       icon={<RotateCcw size={14} />}
                       onSelect={() =>
                         void onChangeProjectStatus(
-                          project.id,
+                          project,
                           "active",
                           "Project restored",
                           "Failed to restore project"
@@ -178,7 +179,7 @@ export function ProjectCardGrid({
                       icon={<Archive size={14} />}
                       onSelect={() =>
                         void onChangeProjectStatus(
-                          project.id,
+                          project,
                           "archived",
                           "Project archived",
                           "Failed to archive project"
@@ -195,7 +196,7 @@ export function ProjectCardGrid({
                     icon={<ArchiveRestore size={14} />}
                     onSelect={() =>
                       void onChangeProjectStatus(
-                        project.id,
+                        project,
                         "active",
                         "Project restored",
                         "Failed to restore project"
@@ -226,7 +227,6 @@ export function ProjectCardGrid({
                   {project.name}
                 </Text>
                 <Text variant="body-3" color="muted">
-                  {project.taskCount} {project.taskCount === 1 ? "task" : "tasks"} &middot;{" "}
                   {project.memberCount} {project.memberCount === 1 ? "member" : "members"}
                 </Text>
               </Stack>

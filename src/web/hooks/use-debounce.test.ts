@@ -47,7 +47,6 @@ describe("useDebounce", () => {
     act(() => {
       vi.advanceTimersByTime(200);
     });
-    // Still "a" because the timer was reset
     expect(result.current).toBe("a");
 
     act(() => {
@@ -63,8 +62,6 @@ describe("useDebounce", () => {
 
     rerender({ value: "ab" });
 
-    // With delay 0, the setState happens synchronously in useEffect
-    // but we need to flush the effect
     act(() => {
       vi.advanceTimersByTime(0);
     });

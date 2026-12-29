@@ -5,19 +5,12 @@ import { Text } from "@/web/components/ui";
 import { useDocumentTitle } from "@/web/hooks/use-document-title";
 import { useForceDefaultTheme } from "@/web/hooks/use-force-default-theme";
 
-/**
- * Public-facing Privacy Policy page.
- *
- * Uses the same centered prose layout as the Terms of Service page so
- * legal/policy pages share a consistent reading experience. No auth required.
- */
 export function Privacy() {
   useDocumentTitle("Privacy Policy");
   useForceDefaultTheme();
 
   return (
     <div className="min-h-screen bg-surface-1">
-      {/* Sticky header bar */}
       <header className="sticky top-0 z-10 border-b border-border-default bg-surface-0/80 backdrop-blur-sm">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-6 py-4 sm:px-8">
           <Link
@@ -30,7 +23,6 @@ export function Privacy() {
         </div>
       </header>
 
-      {/* Content */}
       <article className="mx-auto max-w-3xl px-6 py-12 sm:px-8 sm:py-16">
         <Text variant="h2" as="h1" className="mb-2">
           Privacy Policy
@@ -40,7 +32,6 @@ export function Privacy() {
         </Text>
 
         <div className="space-y-10">
-          {/* Intro */}
           <section>
             <Text variant="body-1" color="secondary">
               Cadence is an open-source project management tool built as a passion project. This
@@ -49,7 +40,6 @@ export function Privacy() {
             </Text>
           </section>
 
-          {/* 1. Information We Collect */}
           <section className="space-y-4">
             <Text variant="h4" as="h2">
               1. Information We Collect
@@ -98,7 +88,6 @@ export function Privacy() {
             </div>
           </section>
 
-          {/* 2. How We Use Your Information */}
           <section className="space-y-4">
             <Text variant="h4" as="h2">
               2. How We Use Your Information
@@ -131,7 +120,6 @@ export function Privacy() {
             </Text>
           </section>
 
-          {/* 3. Data Storage & Security */}
           <section className="space-y-4">
             <Text variant="h4" as="h2">
               3. Data Storage &amp; Security
@@ -168,7 +156,6 @@ export function Privacy() {
             </Text>
           </section>
 
-          {/* 4. Third-Party Services */}
           <section className="space-y-4">
             <Text variant="h4" as="h2">
               4. Third-Party Services
@@ -195,7 +182,6 @@ export function Privacy() {
             </Text>
           </section>
 
-          {/* 5. Data Retention & Deletion */}
           <section className="space-y-4">
             <Text variant="h4" as="h2">
               5. Data Retention &amp; Deletion
@@ -212,7 +198,6 @@ export function Privacy() {
             </Text>
           </section>
 
-          {/* 6. Your Rights */}
           <section className="space-y-4">
             <Text variant="h4" as="h2">
               6. Your Rights
@@ -239,7 +224,6 @@ export function Privacy() {
             </ul>
           </section>
 
-          {/* 7. Children's Privacy */}
           <section className="space-y-4">
             <Text variant="h4" as="h2">
               7. Children's Privacy
@@ -251,7 +235,6 @@ export function Privacy() {
             </Text>
           </section>
 
-          {/* 8. Changes to This Policy */}
           <section className="space-y-4">
             <Text variant="h4" as="h2">
               8. Changes to This Policy
@@ -263,7 +246,6 @@ export function Privacy() {
             </Text>
           </section>
 
-          {/* 9. Contact */}
           <section className="space-y-4">
             <Text variant="h4" as="h2">
               9. Contact
@@ -284,7 +266,6 @@ export function Privacy() {
           </section>
         </div>
 
-        {/* Footer nav */}
         <div className="mt-16 flex items-center justify-between border-t border-border-default pt-8">
           <Link
             to="/"

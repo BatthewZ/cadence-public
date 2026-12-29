@@ -5,29 +5,27 @@ import type { TaskLabelInfo } from "@/shared/schemas/label";
 import { SearchInput } from "@/web/components/form/SearchInput";
 import { Popover } from "@/web/components/ui/Popover";
 import { Text } from "@/web/components/ui/Text";
-import { useToast } from "@/web/components/ui/ToastContext";
-import { useAssignLabel, useLabels, useUnassignLabel } from "@/web/hooks/use-labels";
+import { useWorkspace } from "@/web/contexts/WorkspaceContext";
+import { useLabels } from "@/web/hooks/use-labels";
+import { assignLabel, type TaskLabelInput, unassignLabel } from "@/web/lib/writes/labels";
+import { useWrite } from "@/web/lib/writes/use-write";
 
 import { LabelChip } from "./LabelChip";
 import { LabelManagementDialog } from "./LabelManagementDialog";
 
 interface TaskLabelPickerProps {
-  taskId: string;
-  projectId: string;
-  labels: TaskLabelInfo[];
+  task: TaskLabelInput["task"] & { labels?: TaskLabelInfo[] };
   readOnly?: boolean;
 }
 
-export function TaskLabelPicker({
-  taskId,
-  projectId,
-  labels: assignedLabels,
-  readOnly = false,
-}: TaskLabelPickerProps) {
-  const { toast } = useToast();
+export function TaskLabelPicker({ task, readOnly = false }: TaskLabelPickerProps) {
+  const { projectId } = task;
+  const assignedLabels = task.labels ?? [];
+  const { workspace } = useWorkspace();
   const { data: labelsData } = useLabels(projectId);
-  const assignLabel = useAssignLabel(taskId, projectId);
-  const unassignLabel = useUnassignLabel(taskId, projectId);
+  const assign = useWrite(assignLabel);
+  const unassign = useWrite(unassignLabel);
+  const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
   const [managementOpen, setManagementOpen] = useState(false);
 
@@ -40,16 +38,11 @@ export function TaskLabelPicker({
     return allLabels.filter((l) => l.name.toLowerCase().includes(q));
   }, [allLabels, search]);
 
-  async function toggle(labelId: string) {
-    try {
-      if (assignedIds.has(labelId)) {
-        await unassignLabel.mutateAsync(labelId);
-      } else {
-        await assignLabel.mutateAsync(labelId);
-      }
-    } catch (err) {
-      toast(err instanceof Error ? err.message : "Failed to update label", { variant: "error" });
-    }
+  async function toggle(label: TaskLabelInfo) {
+    const change = assignedIds.has(label.id) ? unassign : assign;
+    setSaving(true);
+    await change({ task, workspaceId: workspace.id, label });
+    setSaving(false);
   }
 
   if (readOnly) {
@@ -103,8 +96,8 @@ export function TaskLabelPicker({
                   key={lbl.id}
                   type="button"
                   className={`task-label-picker__option ${isAssigned ? "task-label-picker__option--active" : ""}`}
-                  onClick={() => void toggle(lbl.id)}
-                  disabled={assignLabel.isPending || unassignLabel.isPending}
+                  onClick={() => void toggle(lbl)}
+                  disabled={saving}
                 >
                   <span
                     className="task-label-picker__swatch"

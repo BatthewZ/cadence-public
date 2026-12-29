@@ -5,12 +5,6 @@
   --SHADOW-LG: 0 10px 15px -3px oklch(0 0 0 / 0.1), 0 4px 6px -4px oklch(0 0 0 / 0.1);
 }
 
-/*
-* ------------
-*   Tailwind
-* ------------
-*/
-
 @theme inline {
   --shadow-xs: var(--SHADOW-XS);
   --shadow-sm: var(--SHADOW-SM);

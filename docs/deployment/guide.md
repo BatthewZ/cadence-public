@@ -13,7 +13,7 @@ This runs `vite build` and outputs the React SPA to the `dist/` directory. The W
 If you have not yet created a D1 database for this project:
 
 ```bash
-wrangler d1 create cadence-db
+wrangler d1 create cadence_au
 ```
 
 This outputs a `database_id`. Copy it.
@@ -36,7 +36,7 @@ run_worker_first = true
 
 [[d1_databases]]
 binding = "DB"
-database_name = "cadence-db"
+database_name = "cadence_au"
 database_id = "placeholder"
 ```
 
@@ -94,7 +94,7 @@ Enter a comma-separated list of origins (e.g. `https://other-domain.com,https://
 bun run db:migrate:remote
 ```
 
-This runs `wrangler d1 migrations apply cadence-db --remote` and applies all pending migration files from the `migrations/` directory to the production D1 database.
+This runs `wrangler d1 migrations apply cadence_au --remote` and applies all pending migration files from the `migrations/` directory to the production D1 database.
 
 ### 6. Deploy
 

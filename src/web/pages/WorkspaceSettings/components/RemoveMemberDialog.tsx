@@ -14,15 +14,6 @@ export function RemoveMemberDialog({
   onConfirm: () => void;
   removing: boolean;
   memberName: string;
-  /**
-   * Shown alongside the name because display names are not unique and this
-   * action is destructive and unlogged from the actor's side: removal deletes
-   * the member's project and team grants outright, and undoing it means a fresh
-   * invitation plus re-adding every one of those grants by hand. A roster with
-   * two people called the same thing — common enough in any real company, and
-   * visible immediately in our own dev data — otherwise gives the admin nothing
-   * to tell the rows apart at the moment of confirming.
-   */
   memberEmail: string;
   workspaceName: string;
 }) {

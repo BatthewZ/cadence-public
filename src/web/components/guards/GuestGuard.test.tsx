@@ -64,21 +64,10 @@ describe("GuestGuard", () => {
       </GuestGuard>
     );
     expect(screen.queryByText("Guest Content")).not.toBeInTheDocument();
-    // Should render Spinner inside Center
     expect(container.querySelector("[role='status']")).toBeTruthy();
   });
 
   it("keeps the guest page mounted across a later session refetch", () => {
-    // Regression guard. `isPending` goes true again on every background
-    // session refetch, and `signUp.email()` triggers one. Swapping the page
-    // for a spinner at that moment unmounts it, destroying its React state:
-    // the Register page's "check your email for a verification link"
-    // confirmation vanished the instant it was set, leaving a blank form and
-    // no sign the account had been created.
-    //
-    // The assertion is DOM-node identity, not presence: a remount would still
-    // render "Guest Content", so a text check alone would pass while the bug
-    // was live. Same node ⇒ React reused the subtree ⇒ its state survived.
     mockUseSession.mockReturnValue({ data: null, isPending: false });
     const { rerender, container } = render(
       <GuestGuard>
@@ -87,7 +76,6 @@ describe("GuestGuard", () => {
     );
     const firstNode = screen.getByText("Guest Content");
 
-    // …now a refetch starts.
     mockUseSession.mockReturnValue({ data: null, isPending: true });
     rerender(
       <GuestGuard>
@@ -100,8 +88,6 @@ describe("GuestGuard", () => {
   });
 
   it("still redirects if a session appears during a refetch", () => {
-    // Tolerating the refetch must not tolerate an authenticated user sitting
-    // on a guest page: the moment a session resolves, the redirect fires.
     mockUseSession.mockReturnValue({ data: null, isPending: false });
     const { rerender } = render(
       <GuestGuard>

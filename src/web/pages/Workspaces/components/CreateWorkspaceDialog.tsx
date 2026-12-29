@@ -100,7 +100,7 @@ export function CreateWorkspaceDialog({
       resetForm();
       onCreated(result.workspace.slug);
     } catch {
-      // error is set via useMutation state
+      // the mutation holds the error, and the form shows it.
     }
   }
 

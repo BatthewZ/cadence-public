@@ -3,10 +3,11 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { CommentsPage } from "./use-task-comments";
-import { optimisticAddComment, useTaskComments } from "./use-task-comments";
+import type { CommentsPage } from "@/web/lib/writes/comments";
+import { commentFixture } from "@/web/test-fixtures";
 
-// Mock the api client module following the use-file-upload.test.tsx pattern
+import { useTaskComments } from "./use-task-comments";
+
 vi.mock("@/web/lib/api/client", async () => {
   const actual =
     await vi.importActual<typeof import("@/web/lib/api/client")>("@/web/lib/api/client");
@@ -23,12 +24,6 @@ vi.mock("@/web/lib/api/client", async () => {
 
 import { api } from "@/web/lib/api/client";
 const mockGet = api.get as ReturnType<typeof vi.fn>;
-
-/**
- * Tests for the useTaskComments hook which provides cursor-based infinite
- * scrolling for task comments. This hook is shared between TaskDetailPanel
- * and TaskDetailDialog — a regression here breaks comment loading in both.
- */
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -54,7 +49,7 @@ describe("useTaskComments", () => {
   });
 
   it("returns empty comments array initially before data loads", () => {
-    mockGet.mockReturnValue(new Promise(() => {})); // never resolves
+    mockGet.mockReturnValue(new Promise(() => {}));
     const { result } = renderHook(() => useTaskComments("task-1"), {
       wrapper: createWrapper(),
     });
@@ -64,22 +59,18 @@ describe("useTaskComments", () => {
   it("flattens pages of comments into a single array", async () => {
     const page1: CommentsPage = {
       comments: [
-        {
+        commentFixture({
           id: "c1",
           body: "First",
-          authorId: "u1",
-          authorName: "Alice",
           createdAt: "2025-01-01T00:00:00.000Z",
           updatedAt: "2025-01-01T00:00:00.000Z",
-        },
-        {
+        }),
+        commentFixture({
           id: "c2",
           body: "Second",
-          authorId: "u1",
-          authorName: "Alice",
           createdAt: "2025-01-01T01:00:00.000Z",
           updatedAt: "2025-01-01T01:00:00.000Z",
-        },
+        }),
       ],
       nextCursor: "2025-01-01T01:00:00.000Z",
     };
@@ -101,14 +92,12 @@ describe("useTaskComments", () => {
   it("computes hasNextPage from nextCursor presence", async () => {
     const pageWithMore: CommentsPage = {
       comments: [
-        {
+        commentFixture({
           id: "c1",
           body: "First",
-          authorId: "u1",
-          authorName: "Alice",
           createdAt: "2025-01-01T00:00:00.000Z",
           updatedAt: "2025-01-01T00:00:00.000Z",
-        },
+        }),
       ],
       nextCursor: "2025-01-01T00:00:00.000Z",
     };
@@ -129,14 +118,12 @@ describe("useTaskComments", () => {
   it("returns hasNextPage false when nextCursor is null (end of data)", async () => {
     const lastPage: CommentsPage = {
       comments: [
-        {
+        commentFixture({
           id: "c1",
           body: "Only one",
-          authorId: "u1",
-          authorName: "Alice",
           createdAt: "2025-01-01T00:00:00.000Z",
           updatedAt: "2025-01-01T00:00:00.000Z",
-        },
+        }),
       ],
       nextCursor: null,
     };
@@ -157,27 +144,23 @@ describe("useTaskComments", () => {
   it("loads multiple pages when fetchNextPage is called", async () => {
     const page1: CommentsPage = {
       comments: [
-        {
+        commentFixture({
           id: "c1",
           body: "Page 1",
-          authorId: "u1",
-          authorName: "Alice",
           createdAt: "2025-01-01T00:00:00.000Z",
           updatedAt: "2025-01-01T00:00:00.000Z",
-        },
+        }),
       ],
       nextCursor: "2025-01-01T00:00:00.000Z",
     };
     const page2: CommentsPage = {
       comments: [
-        {
+        commentFixture({
           id: "c2",
           body: "Page 2",
-          authorId: "u1",
-          authorName: "Alice",
           createdAt: "2025-01-02T00:00:00.000Z",
           updatedAt: "2025-01-02T00:00:00.000Z",
-        },
+        }),
       ],
       nextCursor: null,
     };
@@ -203,40 +186,5 @@ describe("useTaskComments", () => {
     expect(result.current.comments[0].id).toBe("c1");
     expect(result.current.comments[1].id).toBe("c2");
     expect(result.current.hasNextPage).toBe(false);
-  });
-});
-
-describe("optimisticAddComment", () => {
-  const key = ["tasks", "t1", "comments"];
-  const comment = { id: "c-new", body: "Hello", authorId: "u1", authorName: "Ann" };
-
-  it("shows a comment on a task whose comments were never loaded, and leaves the list stale", () => {
-    const qc = new QueryClient();
-    optimisticAddComment(qc, "t1", comment);
-
-    const data = qc.getQueryData<{ pages: CommentsPage[] }>(key);
-    expect(data?.pages.flatMap((p) => p.comments).map((c) => c.id)).toEqual(["c-new"]);
-    // Stale, so the real list (other people's comments) is fetched once the connection allows.
-    expect(qc.getQueryState(key)?.dataUpdatedAt).toBe(0);
-  });
-
-  it("appends to the last loaded page otherwise", () => {
-    const qc = new QueryClient();
-    const existing = {
-      id: "c1",
-      body: "First",
-      authorId: "u2",
-      authorName: "Bo",
-      createdAt: "2026-01-01T00:00:00.000Z",
-    };
-    qc.setQueryData(key, {
-      pages: [{ comments: [existing], nextCursor: null }],
-      pageParams: [undefined],
-    });
-    optimisticAddComment(qc, "t1", comment);
-
-    const data = qc.getQueryData<{ pages: CommentsPage[] }>(key);
-    expect(data?.pages.flatMap((p) => p.comments).map((c) => c.id)).toEqual(["c1", "c-new"]);
-    expect(qc.getQueryState(key)?.dataUpdatedAt).toBeGreaterThan(0);
   });
 });

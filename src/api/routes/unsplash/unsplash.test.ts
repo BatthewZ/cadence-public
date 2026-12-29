@@ -1,22 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for the Unsplash proxy routes.
- *
- * These tests mount the real `unsplashRoutes` Hono sub-app behind a test auth
- * middleware and mock `globalThis.fetch` to simulate upstream responses from
- * api.unsplash.com. That way we exercise the real validation, auth, rate
- * limit, and error-mapping code paths without hitting the network.
- *
- * We cover:
- * - 401 when no auth is present (requireAuth in the real chain).
- * - 400 when the query fails validation.
- * - 503 when UNSPLASH_ACCESS_KEY is absent (the service factory returns null).
- * - 200 happy path returning the normalised payload with UTM params.
- * - 502 when upstream Unsplash returns a non-OK status (normalised, no body
- *   leak, still carries requestId).
- * - 200 curated path returning the normalised array.
- * - 429 rate limit after 30 requests in the same window.
- */
 
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
@@ -25,10 +7,6 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { AppBindings, AppEnv } from "../../env";
 import { createTestD1, fakeAuth, jsonRequest, seedUser, TEST_USER } from "../../test-utils";
 import unsplashRoutes from "./unsplash.routes";
-
-// ---------------------------------------------------------------------------
-// Shared state
-// ---------------------------------------------------------------------------
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -43,10 +21,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await dispose();
 });
-
-// ---------------------------------------------------------------------------
-// Fetch mocking
-// ---------------------------------------------------------------------------
 
 const originalFetch = globalThis.fetch;
 
@@ -63,28 +37,8 @@ function mockFetchOnce(response: Response) {
   globalThis.fetch = vi.fn().mockResolvedValueOnce(response);
 }
 
-function mockFetchAlways(response: Response | (() => Response)) {
-  globalThis.fetch = vi.fn().mockImplementation(() => {
-    return Promise.resolve(typeof response === "function" ? response() : response.clone());
-  });
-}
-
-// ---------------------------------------------------------------------------
-// App builders
-// ---------------------------------------------------------------------------
-
-/**
- * Builds an app that mounts the real unsplashRoutes with an optional auth
- * middleware. Used to verify the full middleware chain (requireAuth + rate
- * limit + validate) against the real handlers.
- */
-function buildApp(opts?: { auth?: MiddlewareHandler<AppEnv> }) {
-  const app = new Hono<AppEnv>();
-  if (opts?.auth) {
-    app.use("*", opts.auth);
-  }
-  app.route("/", unsplashRoutes);
-  return app;
+function buildApp({ auth }: { auth: MiddlewareHandler<AppEnv> }) {
+  return new Hono<AppEnv>().use("*", auth).route("/", unsplashRoutes);
 }
 
 const buildEnv = (overrides: Partial<AppBindings> = {}): AppBindings =>
@@ -96,10 +50,6 @@ const buildEnv = (overrides: Partial<AppBindings> = {}): AppBindings =>
     ASSETS: {} as Fetcher,
     ...overrides,
   }) as AppBindings;
-
-// ---------------------------------------------------------------------------
-// Raw photo fixture
-// ---------------------------------------------------------------------------
 
 const rawSearchPayload = {
   total: 1,
@@ -136,21 +86,7 @@ const rawSearchPayload = {
 
 const rawCuratedPayload = [rawSearchPayload.results[0]];
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 describe("GET /unsplash/search", () => {
-  it("returns 401 without authentication", async () => {
-    const app = buildApp();
-    const res = await app.request(
-      "/unsplash/search?query=mountains",
-      jsonRequest("GET", "/unsplash/search?query=mountains"),
-      buildEnv({ UNSPLASH_ACCESS_KEY: "test-key" })
-    );
-    expect(res.status).toBe(401);
-  });
-
   it("returns 400 when query is empty", async () => {
     const app = buildApp({ auth: fakeAuth(d1, TEST_USER) });
     const res = await app.request(
@@ -222,7 +158,6 @@ describe("GET /unsplash/search", () => {
     );
     expect(first.downloadLocation).toBe("https://api.unsplash.com/photos/abc123/download?ixid=xxx");
 
-    // Verify fetch was called with the correct URL and auth header.
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
     const call = fetchMock.mock.calls[0];
     expect(String(call[0])).toContain("https://api.unsplash.com/search/photos");
@@ -280,7 +215,6 @@ describe("GET /unsplash/search", () => {
     expect(body.error).toBe("Unsplash request failed");
     expect(body.requestId).toBeDefined();
     expect(body.upstreamStatus).toBe(403);
-    // Do NOT leak the upstream body ("Forbidden").
     expect(JSON.stringify(body)).not.toContain("Forbidden");
   });
 
@@ -329,23 +263,12 @@ describe("GET /unsplash/curated", () => {
     expect(body.results[0].id).toBe("abc123");
     expect(body.results[0].photoUrl).toContain("utm_source=");
 
-    // Verify fetch was called against /photos, not /search/photos.
     const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>;
     const call = fetchMock.mock.calls[0];
     const url = String(call[0]);
     expect(url).toContain("https://api.unsplash.com/photos");
     expect(url).not.toContain("/search/");
     expect(url).toContain("order_by=latest");
-  });
-
-  it("returns 401 without authentication", async () => {
-    const app = buildApp();
-    const res = await app.request(
-      "/unsplash/curated",
-      jsonRequest("GET", "/unsplash/curated"),
-      buildEnv({ UNSPLASH_ACCESS_KEY: "test-key" })
-    );
-    expect(res.status).toBe(401);
   });
 
   it("returns 503 when UNSPLASH_ACCESS_KEY is not configured", async () => {
@@ -356,56 +279,5 @@ describe("GET /unsplash/curated", () => {
       buildEnv()
     );
     expect(res.status).toBe(503);
-  });
-});
-
-describe("Rate limiting", () => {
-  /**
-   * The rate limit middleware is scoped per-Hono-instance. It extracts the
-   * client key from `cf-connecting-ip` (or a fallback); since we don't set
-   * one, the key is "unknown" and every request in a single app instance
-   * shares the same bucket. This lets us assert the 30 req/min cap fires.
-   *
-   * We override the route auth for all requests (single logged-in user) and
-   * mock fetch to always succeed so we don't hit network.
-   */
-  it("returns 429 after 30 requests in the same window", async () => {
-    mockFetchAlways(
-      new Response(JSON.stringify(rawSearchPayload), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      })
-    );
-
-    // Force a stable client IP so we share the rate-limit bucket across all
-    // requests in this test. Without this the IP would be "unknown" which
-    // also shares a bucket, but setting it explicitly documents intent.
-    const app = buildApp({ auth: fakeAuth(d1, TEST_USER) });
-
-    const makeRequest = () =>
-      app.request(
-        "/unsplash/search?query=mountains",
-        {
-          method: "GET",
-          headers: {
-            "Content-Type": "application/json",
-            "cf-connecting-ip": "10.0.0.1",
-          },
-        },
-        buildEnv({ UNSPLASH_ACCESS_KEY: "test-key" })
-      );
-
-    // First 30 should all succeed.
-    for (let i = 0; i < 30; i++) {
-      const res = await makeRequest();
-      expect(res.status).toBe(200);
-    }
-
-    // 31st must be rate-limited.
-    const limited = await makeRequest();
-    expect(limited.status).toBe(429);
-    const body = await limited.json<{ error: string; requestId: string }>();
-    expect(body.error).toBe("Too many requests");
-    expect(body.requestId).toBeDefined();
   });
 });

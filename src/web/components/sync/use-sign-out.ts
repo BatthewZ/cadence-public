@@ -1,8 +1,10 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useState } from "react";
 
+import { forgetTaskDrafts } from "@/web/components/task/detail/task-drafts";
 import { STORAGE_KEY } from "@/web/hooks/use-theme";
-import { signOut, useSession } from "@/web/lib/auth/auth-client";
+import { deviceChanges } from "@/web/lib/api/client-writes";
+import { forgetSession, signOut, useSession } from "@/web/lib/auth/auth-client";
 import { clearCachedSession } from "@/web/lib/auth/session-cache";
 import { pendingWriteCount, wipeOfflineData } from "@/web/lib/offline/runtime";
 
@@ -10,11 +12,6 @@ import { useOnlineOnly } from "./use-online-only";
 
 export const SIGN_OUT_NEEDS_CONNECTION = "Sign out needs a connection";
 
-/**
- * Deletes what this device holds for the account — saved reads, unsent writes, the cached
- * session and the in-memory cache. Only after the server has ended the session: a failed
- * sign-out must leave everything in place.
- */
 export async function forgetThisDevice(userId: string, queryClient: QueryClient): Promise<void> {
   try {
     await wipeOfflineData(userId);
@@ -22,14 +19,16 @@ export async function forgetThisDevice(userId: string, queryClient: QueryClient)
     console.error("[offline] couldn't delete this device's saved data", err);
   }
   clearCachedSession();
+  forgetTaskDrafts();
   queryClient.clear();
+  forgetSession();
 }
 
+export type UnsyncedChanges = number | "unknown";
+
 export interface SignOutFlow {
-  /** Starts sign-out, first asking to confirm when unsynced changes would be deleted. */
   request: () => void;
-  /** Unsynced changes the open confirmation is about; 0 when it is closed. */
-  unsynced: number;
+  confirming: UnsyncedChanges | null;
   confirm: () => void;
   cancel: () => void;
   signingOut: boolean;
@@ -42,11 +41,11 @@ export function useSignOut(onSignedOut: () => void): SignOutFlow {
   const { data: session } = useSession();
   const userId = session?.user.id;
   const { online, title } = useOnlineOnly(SIGN_OUT_NEEDS_CONNECTION);
-  const [unsynced, setUnsynced] = useState(0);
+  const [confirming, setConfirming] = useState<UnsyncedChanges | null>(null);
   const [signingOut, setSigningOut] = useState(false);
 
   const signOutNow = useCallback(async () => {
-    setUnsynced(0);
+    setConfirming(null);
     setSigningOut(true);
     try {
       const { error } = await signOut();
@@ -59,28 +58,32 @@ export function useSignOut(onSignedOut: () => void): SignOutFlow {
       return;
     }
     if (userId) await forgetThisDevice(userId, queryClient);
-    else queryClient.clear();
+    else {
+      forgetTaskDrafts();
+      queryClient.clear();
+    }
     document.documentElement.removeAttribute("data-theme");
     try {
       localStorage.removeItem(STORAGE_KEY);
     } catch {
-      // Private browsing.
+      // localStorage throws in private browsing.
     }
     onSignedOut();
   }, [onSignedOut, queryClient, userId]);
 
   const request = useCallback(() => {
     if (!online) return;
-    const count = pendingWriteCount();
-    if (count > 0) setUnsynced(count);
-    else void signOutNow();
+    const isSaving = deviceChanges.inProgress() > 0;
+    const unsynced = isSaving ? "unknown" : (pendingWriteCount() ?? "unknown");
+    if (unsynced === 0) void signOutNow();
+    else setConfirming(unsynced);
   }, [online, signOutNow]);
 
   return {
     request,
-    unsynced,
+    confirming,
     confirm: () => void signOutNow(),
-    cancel: () => setUnsynced(0),
+    cancel: () => setConfirming(null),
     signingOut,
     disabled: !online || signingOut,
     title,

@@ -1,38 +1,9 @@
 import { X } from "lucide-react";
 
-import type { ProjectMember } from "@/web/contexts/ProjectContext";
-import { type Label } from "@/web/hooks/use-labels";
+import type { LabelWithCount, ProjectMember } from "@/shared/types/api";
 import { FILTER_NONE, type UseTaskFiltersReturn } from "@/web/hooks/use-task-filters";
 import { getPriorityLabel } from "@/web/util/task-display";
 
-/**
- * Renders one removable chip per active filter value, grouped by dimension.
- *
- * Absence filters get dedicated chips with carefully scoped removers:
- *
- * - The {@link FILTER_NONE} sentinel inside `assigneeIds`/`labelIds` is
- *   excluded from the id→name `.map()` lookups before they run. Letting it
- *   fall through would render a bogus "Unknown" chip (the sentinel matches no
- *   member/label), so "Unassigned"/"No label" are rendered as explicit chips
- *   instead. Their removers strip ONLY the sentinel from the array — real ids
- *   selected alongside it must survive, because absence composes into its
- *   dimension with OR (e.g. "assigned to Alice OR unassigned").
- *
- * - The "No due date" chip's remover uses `clearFilter("noDueDate")`, which
- *   deletes only that one URL param. It must NOT touch
- *   `dueDateFrom`/`dueDateTo`: the range is an independent OR sub-filter of
- *   the same dimension with its own chip, and removing "no due date" while a
- *   range is set should narrow the view to the range — not silently drop the
- *   whole due-date filter.
- *
- * - The date-range chip's remover clears `dueDateFrom` AND `dueDateTo` in ONE
- *   batched `setFilters` call. Two back-to-back `setFilter` calls would NOT
- *   work: react-router's functional `setSearchParams` updater closes over the
- *   render-time params, so the second call would start from the same stale
- *   URL as the first and resurrect the param the first one deleted (here:
- *   removing the chip would leave `dueDateFrom` behind as a half-active
- *   range). See `setFilters` in `use-task-filters` for the full rationale.
- */
 export function FilterChips({
   filters,
   members,
@@ -41,7 +12,7 @@ export function FilterChips({
 }: {
   filters: UseTaskFiltersReturn["filters"];
   members: ProjectMember[];
-  labels: Label[];
+  labels: LabelWithCount[];
   filtersReturn: UseTaskFiltersReturn;
 }) {
   const { clearFilter } = filtersReturn;
@@ -72,7 +43,7 @@ export function FilterChips({
           const member = members.find((m) => m.userId === id);
           return (
             <span key={`assignee-${id}`} className="task-filter-bar__chip">
-              {member?.name ?? "Unknown"}
+              {member?.user.name ?? "Unknown"}
               <button
                 type="button"
                 onClick={() =>
@@ -81,7 +52,7 @@ export function FilterChips({
                     filters.assigneeIds.filter((a) => a !== id)
                   )
                 }
-                aria-label={`Remove filter for ${member?.name ?? id}`}
+                aria-label={`Remove filter for ${member?.user.name ?? id}`}
               >
                 <X size={12} />
               </button>

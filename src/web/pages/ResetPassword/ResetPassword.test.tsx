@@ -3,10 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
-// Mocks
-// ---------------------------------------------------------------------------
-
 const mockResetPassword = vi.fn();
 
 vi.mock("@/web/lib/auth/auth-client", () => ({
@@ -22,10 +18,6 @@ vi.mock("@/web/hooks/use-document-title", () => ({
 
 import ResetPassword from "./ResetPassword";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function renderResetPassword(searchParams = "?token=valid-token-123") {
   const user = userEvent.setup();
   render(
@@ -36,13 +28,6 @@ function renderResetPassword(searchParams = "?token=valid-token-123") {
   return { user };
 }
 
-/**
- * Tests for the ResetPassword page which lets users set a new password
- * using a token from a password-reset email link.
- *
- * Regressions here would block users mid-recovery flow, leaving them
- * unable to regain access to their account after requesting a reset.
- */
 describe("ResetPassword", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -52,10 +37,6 @@ describe("ResetPassword", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
-
-  // -----------------------------------------------------------------------
-  // 1. Initial render with valid token
-  // -----------------------------------------------------------------------
 
   it("renders new password and confirm password fields with a submit button", () => {
     renderResetPassword();
@@ -74,10 +55,6 @@ describe("ResetPassword", () => {
     expect(link).toHaveAttribute("href", "/login");
   });
 
-  // -----------------------------------------------------------------------
-  // 2. Missing token renders error state
-  // -----------------------------------------------------------------------
-
   it("shows invalid/expired link alert when token is missing", () => {
     renderResetPassword("");
 
@@ -90,10 +67,6 @@ describe("ResetPassword", () => {
     });
     expect(link).toHaveAttribute("href", "/forgot-password");
   });
-
-  // -----------------------------------------------------------------------
-  // 3. PasswordRequirements component
-  // -----------------------------------------------------------------------
 
   it("shows password requirements when user starts typing in password field", async () => {
     const { user } = renderResetPassword();
@@ -111,10 +84,6 @@ describe("ResetPassword", () => {
     expect(screen.getByText("Contains a lowercase letter")).toBeInTheDocument();
     expect(screen.getByText("Contains a number")).toBeInTheDocument();
   });
-
-  // -----------------------------------------------------------------------
-  // 4. Validation
-  // -----------------------------------------------------------------------
 
   it("shows validation error for empty passwords on submit", async () => {
     const { user } = renderResetPassword();
@@ -159,10 +128,6 @@ describe("ResetPassword", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // 5. Successful reset
-  // -----------------------------------------------------------------------
-
   it("calls resetPassword with token and new password, shows success", async () => {
     const { user } = renderResetPassword();
 
@@ -186,10 +151,6 @@ describe("ResetPassword", () => {
     });
     expect(link).toHaveAttribute("href", "/login");
   });
-
-  // -----------------------------------------------------------------------
-  // 6. Error handling
-  // -----------------------------------------------------------------------
 
   it("displays server-side error from resetPassword response", async () => {
     mockResetPassword.mockResolvedValue({
@@ -233,10 +194,6 @@ describe("ResetPassword", () => {
       expect(screen.getByText("Network error. Please try again.")).toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 7. Loading state
-  // -----------------------------------------------------------------------
 
   it("disables submit button and shows loading text during submission", async () => {
     let resolveReset!: (value: { error: null }) => void;

@@ -4,22 +4,6 @@ Surface container with configurable padding, border radius, and shadow elevation
 
 **Source:** `src/web/components/ui/Card.tsx`
 
-## Props
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `padding` | `"r1" \| "r2" \| "r3" \| "r4" \| "r5" \| "r6"` | `"r3"` | Responsive padding using the spacing token scale. |
-| `shadow` | `"sm" \| "md" \| "lg"` | `"md"` | Shadow elevation level. |
-| `className` | `string` | -- | Additional CSS classes merged via `cn()`. |
-| `ref` | `Ref<HTMLDivElement>` | -- | Forwarded ref to the root `<div>`. |
-| `...rest` | -- | -- | All remaining `<div>` props are spread onto the root element. |
-
-### Base Classes
-
-```
-bg-surface-0 rounded-lg shadow-{sm|md|lg} p-{r1..r6}
-```
-
 ## Usage
 
 ### Basic Card
@@ -29,7 +13,7 @@ import { Card } from "@/web/components/ui/Card";
 
 <Card>
   <p>Card content goes here.</p>
-</Card>
+</Card>;
 ```
 
 ### Custom Padding
@@ -77,11 +61,15 @@ import { Button } from "@/web/components/ui/Button";
 
     {/* Footer */}
     <Row justify="end" gap="r5">
-      <Button variant="ghost" size="sm">Cancel</Button>
-      <Button variant="primary" size="sm">Save</Button>
+      <Button variant="ghost" size="sm">
+        Cancel
+      </Button>
+      <Button variant="primary" size="sm">
+        Save
+      </Button>
     </Row>
   </Stack>
-</Card>
+</Card>;
 ```
 
 ### Card with Custom Class Overrides

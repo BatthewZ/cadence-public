@@ -59,7 +59,6 @@ type CreateCase = {
   path: () => string;
   body: () => Record<string, unknown>;
   responseKey: string;
-  /** A path in a different project, to prove the id check is global. */
   otherPath?: () => string;
 };
 

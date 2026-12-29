@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { logError } from "../log-path";
 import { DEFAULT_EMAIL_FROM } from "./from";
 import { ResendEmailService } from "./resend";
 
@@ -139,6 +140,26 @@ describe("ResendEmailService", () => {
     ).rejects.toThrow('Resend API error (403 Forbidden): {"message":"Invalid API key"}');
   });
 
+  it("is logged with Resend's reason but not the recipient it quotes", async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(
+        { name: "validation_error", message: "Invalid `to` field: Ann <ann@example.com>" },
+        422,
+        "Unprocessable Entity"
+      )
+    );
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    await service
+      .send({ to: "ann@example.com", subject: "Hi", html: "<p>Hi</p>" })
+      .catch((error: unknown) => logError("Failed to send", { userId: "u1" }, error));
+
+    const [[line]] = errorSpy.mock.calls as [[string]];
+    expect(line).toContain("Resend API error (422 Unprocessable Entity)");
+    expect(line).toContain("Invalid `to` field: Ann <[email]>");
+    expect(line).not.toContain("ann@example.com");
+  });
+
   it("throws on network error", async () => {
     fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
 
@@ -152,11 +173,6 @@ describe("ResendEmailService", () => {
   });
 
   it("supplies the default sender when a message omits 'from'", async () => {
-    // The Resend API rejects a request whose `from` is absent, and on the
-    // invitation path that rejection is swallowed into a log line — so a
-    // message reaching this transport without a sender used to mean "the
-    // invitation silently never arrives". The transport now refuses to
-    // construct that request at all.
     fetchMock.mockResolvedValueOnce(jsonResponse({ id: "msg_default_from" }));
 
     await service.send({
@@ -171,8 +187,6 @@ describe("ResendEmailService", () => {
   });
 
   it("prefers an explicit 'from' over the injected default", async () => {
-    // The default is a floor, not an override: a deployment that configured
-    // EMAIL_FROM must still send as itself.
     fetchMock.mockResolvedValueOnce(jsonResponse({ id: "msg_explicit_from" }));
     const configured = new ResendEmailService(apiKey, "ops@cadence.app");
 

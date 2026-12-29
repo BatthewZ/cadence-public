@@ -22,7 +22,6 @@ interface Sent {
   body: unknown;
 }
 
-/** A fetch that answers from a script, one reply per call; the last reply repeats. */
 function scriptedFetch(replies: Reply[]) {
   const sent: Sent[] = [];
   const impl = vi.fn((path: string, init?: RequestInit) => {
@@ -52,6 +51,8 @@ const write = (n: number): WriteRequest => ({
   label: `Rename task ${n}`,
 });
 
+const newWrite = (n: number) => ({ request: write(n), key: `k${n}` });
+
 let db: OfflineDb;
 let online: boolean;
 
@@ -62,6 +63,8 @@ function makeOutbox(fetchImpl: typeof fetch, overrides: Partial<OutboxDeps> = {}
     isOnline: () => online,
     onDrained: vi.fn(),
     onUnauthorized: vi.fn(),
+    onOtherAccount: vi.fn(),
+    onStorageFailed: vi.fn(),
     fetch: fetchImpl,
     channel: null,
     lock: (_name, run) => run(),
@@ -70,7 +73,6 @@ function makeOutbox(fetchImpl: typeof fetch, overrides: Partial<OutboxDeps> = {}
 }
 
 async function settle(outbox: Outbox) {
-  // A drain may hand over to a second one (`flushAgain`); wait until none is running.
   for (let i = 0; i < 10; i++) {
     await outbox.whenSettled();
     await new Promise((r) => setTimeout(r, 0));
@@ -94,9 +96,9 @@ describe("Outbox", () => {
     online = false;
     const outbox = makeOutbox(impl);
     await outbox.start();
-    await outbox.enqueue(write(2), 20, "k2");
-    await outbox.enqueue(write(1), 10, "k1");
-    await outbox.enqueue(write(3), 30, "k3");
+    await outbox.enqueueBatch([newWrite(2)], 20);
+    await outbox.enqueueBatch([newWrite(1)], 10);
+    await outbox.enqueueBatch([newWrite(3)], 30);
     expect(outbox.getStatus().pending).toBe(3);
     expect(sent).toHaveLength(0);
 
@@ -116,8 +118,7 @@ describe("Outbox", () => {
     const { impl, sent } = scriptedFetch(["network", { status: 200, body: {} }]);
     const outbox = makeOutbox(impl);
     await outbox.start();
-    await outbox.enqueue(write(1), 1, "same-key");
-    outbox.kick();
+    await outbox.enqueueBatch([newWrite(1)], 1);
     await settle(outbox);
 
     expect(outbox.getStatus()).toMatchObject({ state: "waiting", pending: 1 });
@@ -125,7 +126,7 @@ describe("Outbox", () => {
 
     outbox.setOnline(true);
     await settle(outbox);
-    expect(sent.map((s) => s.key)).toEqual(["same-key", "same-key"]);
+    expect(sent.map((s) => s.key)).toEqual(["k1", "k1"]);
     expect(outbox.getStatus().pending).toBe(0);
   });
 
@@ -138,9 +139,8 @@ describe("Outbox", () => {
     const refusals: Refusal[] = [];
     outbox.subscribeRefusals((r) => refusals.push(r));
     await outbox.start();
-    await outbox.enqueue(write(1), 1, "k1");
-    await outbox.enqueue(write(2), 2, "k2");
-    outbox.kick();
+    await outbox.enqueueBatch([newWrite(1)], 1);
+    await outbox.enqueueBatch([newWrite(2)], 2);
     await settle(outbox);
 
     expect(sent).toHaveLength(2);
@@ -158,8 +158,7 @@ describe("Outbox", () => {
     const refusals: Refusal[] = [];
     outbox.subscribeRefusals((r) => refusals.push(r));
     await outbox.start();
-    await outbox.enqueue(write(1), 1, "k1");
-    outbox.kick();
+    await outbox.enqueueBatch([newWrite(1)], 1);
     await settle(outbox);
 
     expect(refusals).toEqual([]);
@@ -171,9 +170,8 @@ describe("Outbox", () => {
     const onUnauthorized = vi.fn();
     const outbox = makeOutbox(impl, { onUnauthorized });
     await outbox.start();
-    await outbox.enqueue(write(1), 1, "k1");
-    await outbox.enqueue(write(2), 2, "k2");
-    outbox.kick();
+    await outbox.enqueueBatch([newWrite(1)], 1);
+    await outbox.enqueueBatch([newWrite(2)], 2);
     await settle(outbox);
 
     expect(sent).toHaveLength(1);
@@ -196,8 +194,7 @@ describe("Outbox", () => {
     const now = 1_000_000;
     const outbox = makeOutbox(impl, { now: () => now });
     await outbox.start();
-    await outbox.enqueue(write(1), 1, "k1");
-    outbox.kick();
+    await outbox.enqueueBatch([newWrite(1)], 1);
     await settle(outbox);
 
     expect(outbox.getStatus()).toMatchObject({
@@ -216,8 +213,7 @@ describe("Outbox", () => {
     const outbox = makeOutbox(impl);
     outbox.subscribeRefusals((r) => refusals.push(r));
     await outbox.start();
-    await outbox.enqueue(write(1), 1, "k1");
-    outbox.kick();
+    await outbox.enqueueBatch([newWrite(1)], 1);
     await settle(outbox);
 
     expect(refusals).toEqual([]);
@@ -231,8 +227,8 @@ describe("Outbox", () => {
     ]);
     const outbox = makeOutbox(impl);
     await outbox.start();
-    await outbox.enqueue(write(1), 1, "k1");
-    await outbox.enqueue(write(2), 2, "k2");
+    await outbox.enqueueBatch([newWrite(1)], 1);
+    await outbox.enqueueBatch([newWrite(2)], 2);
     for (let i = 0; i < MAX_SERVER_ERROR_ATTEMPTS; i++) {
       outbox.setOnline(true);
       await settle(outbox);
@@ -266,7 +262,7 @@ describe("Outbox", () => {
     online = false;
     const first = makeOutbox(scriptedFetch([{ status: 200 }]).impl);
     await first.start();
-    await first.enqueue(write(1), 1, "k1");
+    await first.enqueueBatch([newWrite(1)], 1);
     first.stop();
 
     online = true;
@@ -287,8 +283,7 @@ describe("Outbox", () => {
     await outbox.start();
     await expect(outbox.whenSettled()).resolves.toBeUndefined();
 
-    await outbox.enqueue(write(1), 1, "k1");
-    outbox.kick();
+    await outbox.enqueueBatch([newWrite(1)], 1);
     let settled = false;
     void outbox.whenSettled().then(() => (settled = true));
     await new Promise((r) => setTimeout(r, 10));
@@ -311,9 +306,9 @@ describe("Outbox", () => {
     const tabB = makeOutbox(impl, { lock: sharedLock });
     await tabA.start();
     await tabB.start();
-    await tabA.enqueue(write(1), 1, "k1");
-    await tabB.enqueue(write(2), 2, "k2");
-    await tabA.enqueue(write(3), 3, "k3");
+    await tabA.enqueueBatch([newWrite(1)], 1);
+    await tabB.enqueueBatch([newWrite(2)], 2);
+    await tabA.enqueueBatch([newWrite(3)], 3);
     tabA.kick();
     tabB.kick();
     await settle(tabA);
@@ -323,7 +318,6 @@ describe("Outbox", () => {
   });
 });
 
-/** A fetch whose replies the test releases one request at a time, by path. */
 function heldFetch() {
   const held = new Map<string, (reply: Response) => void>();
   const sent: string[] = [];
@@ -347,8 +341,6 @@ function heldFetch() {
   return { impl, sent, reply };
 }
 
-const newWrite = (n: number) => ({ request: write(n), key: `k${n}` });
-
 describe("Outbox.send (writes made online)", () => {
   it("holds a write made while an earlier one is in flight until that one is answered", async () => {
     const { impl, sent, reply } = heldFetch();
@@ -370,7 +362,6 @@ describe("Outbox.send (writes made online)", () => {
 
     await settle(outbox);
     expect(outbox.getStatus()).toMatchObject({ pending: 0, sending: 0, state: "idle" });
-    // Each caller applied its own reply: no refetch of everything after every online edit.
     expect((outbox as unknown as { deps: OutboxDeps }).deps.onDrained).not.toHaveBeenCalled();
   });
 
@@ -496,7 +487,7 @@ describe("Outbox.send (writes made online)", () => {
     online = true;
     outbox.setOnline(true);
     expect(outbox.canSendNow()).toBe(true);
-    await outbox.enqueue(write(1), 1, "k1");
+    await outbox.enqueueBatch([newWrite(1)], 1);
     expect(outbox.canSendNow()).toBe(false);
   });
 
@@ -509,7 +500,6 @@ describe("Outbox.send (writes made online)", () => {
 
     const [stalled] = await outbox.send([newWrite(1)], 1);
     await expect(stalled).resolves.toEqual({ kind: "queued" });
-    // Now shown as waiting to sync, and the next write no longer waits on the stalled one.
     expect(queuedCount(outbox.getStatus())).toBe(1);
     expect(outbox.canSendNow()).toBe(false);
 
@@ -528,5 +518,192 @@ describe("Outbox.send (writes made online)", () => {
     await vi.waitFor(() => expect(impl).toHaveBeenCalled());
     outbox.stop();
     await expect(answer).resolves.toEqual({ kind: "queued" });
+  });
+});
+
+const allWrites = async () => {
+  const reader = await openOfflineDb("u1");
+  const rows = await reader.getAll<{ key: string }>("outbox");
+  reader.close();
+  return rows.map(({ key }) => key);
+};
+
+describe("stopping while a write is being sent", () => {
+  const unhandled = vi.fn();
+
+  beforeEach(() => {
+    unhandled.mockReset();
+    process.on("unhandledRejection", unhandled);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  });
+
+  afterEach(() => {
+    process.off("unhandledRejection", unhandled);
+    vi.useRealTimers();
+  });
+
+  const later = async () => {
+    for (let i = 0; i < 20; i++) await new Promise((r) => setImmediate(r));
+  };
+
+  function stoppable() {
+    let answer!: (reply: Response | Error) => void;
+    const keys: (string | null)[] = [];
+    const impl = ((_path: string, init?: RequestInit) => {
+      keys.push(new Headers(init?.headers).get(IDEMPOTENCY_KEY_HEADER));
+      return new Promise<Response>((resolve, reject) => {
+        answer = (reply) => (reply instanceof Error ? reject(reply) : resolve(reply));
+      });
+    }) as typeof fetch;
+    return { impl, keys, answer: (reply: Response | Error) => answer(reply) };
+  }
+
+  const replies: [string, () => Response | Error][] = [
+    ["accepted", () => Response.json({})],
+    ["refused", () => Response.json({ error: "Gone" }, { status: 404 })],
+    ["unauthorized", () => Response.json({ error: "Unauthorized" }, { status: 401 })],
+    ["rate limited", () => Response.json({ error: "Slow down" }, { status: 429 })],
+    ["failed on the server", () => Response.json({ error: "Broken" }, { status: 500 })],
+    ["unanswered", () => new TypeError("Failed to fetch")],
+    [
+      "sent under another account's session",
+      () => Response.json({ code: WRITE_ERROR_CODES.accountMismatch }, { status: 409 }),
+    ],
+  ];
+
+  describe.each(["awaited", "replayed"])("a write that is %s", (kind) => {
+    it.each(replies)(
+      "leaves nothing running and the write stored when it turns out %s",
+      async (_name, reply) => {
+        const { impl, keys, answer } = stoppable();
+        const onUnauthorized = vi.fn();
+        const onDrained = vi.fn();
+        const outbox = makeOutbox(impl, { onUnauthorized, onDrained });
+        await outbox.start();
+        const answers =
+          kind === "awaited"
+            ? await outbox.send([newWrite(1)], 1)
+            : await outbox.enqueueBatch([newWrite(1)], 1).then(() => []);
+        outbox.kick();
+        await later();
+        expect(keys).toEqual(["k1"]);
+
+        outbox.stop();
+        db.close();
+        expect(vi.getTimerCount()).toBe(0);
+        answer(reply());
+        await later();
+
+        expect(vi.getTimerCount()).toBe(0);
+        expect(unhandled).not.toHaveBeenCalled();
+        expect(onUnauthorized).not.toHaveBeenCalled();
+        expect(onDrained).not.toHaveBeenCalled();
+        expect(await Promise.all(answers)).toEqual(answers.map(() => ({ kind: "queued" })));
+        expect(await allWrites()).toEqual(["k1"]);
+      }
+    );
+  });
+
+  it("aborts the request, so no send outlives the account", async () => {
+    let signal: AbortSignal | null | undefined;
+    const outbox = makeOutbox(((_path: string, init?: RequestInit) => {
+      signal = init?.signal;
+      return new Promise<Response>(() => undefined);
+    }) as typeof fetch);
+    await outbox.start();
+    const [answer] = await outbox.send([newWrite(1)], 1);
+    await later();
+    expect(signal?.aborted).toBe(false);
+    outbox.stop();
+    await expect(answer).resolves.toEqual({ kind: "queued" });
+    expect(signal?.aborted).toBe(true);
+  });
+
+  it("answers `queued`, not the late reply, when stopped while the reply is being recorded", async () => {
+    let stop = () => undefined as void;
+    const removing: OfflineDb = {
+      ...db,
+      delete: async (store, key) => {
+        await db.delete(store, key);
+        stop();
+      },
+    };
+    const outbox = makeOutbox(scriptedFetch([{ status: 200, body: { id: "t1" } }]).impl, {
+      db: removing,
+    });
+    stop = () => outbox.stop();
+    await outbox.start();
+    const [answer] = await outbox.send([newWrite(1)], 1);
+    await expect(answer).resolves.toEqual({ kind: "queued" });
+    expect(await allWrites()).toEqual([]);
+  });
+
+  it("schedules no retry when stopped while a rate-limited write is being recorded", async () => {
+    let stop = () => undefined as void;
+    const removing: OfflineDb = {
+      ...db,
+      delete: async (store, key) => {
+        await db.delete(store, key);
+        stop();
+      },
+    };
+    const outbox = makeOutbox(scriptedFetch([{ status: 429, body: {} }]).impl, { db: removing });
+    stop = () => outbox.stop();
+    await outbox.start();
+    const [answer] = await outbox.send([newWrite(1)], 1);
+    await expect(answer).resolves.toEqual({ kind: "queued" });
+    await later();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("doesn't leave a caller waiting when the write can't be removed after its reply", async () => {
+    const failing: OfflineDb = { ...db, delete: () => Promise.reject(new Error("disk error")) };
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const outbox = makeOutbox(scriptedFetch([{ status: 200, body: {} }]).impl, { db: failing });
+    await outbox.start();
+    const [answer] = await outbox.send([newWrite(1)], 1);
+    await expect(answer).resolves.toEqual({ kind: "queued" });
+    await later();
+    expect(unhandled).not.toHaveBeenCalled();
+    outbox.stop();
+    vi.mocked(console.error).mockRestore();
+  });
+});
+
+describe("starting the queue", () => {
+  it.each(["count", "getAll"] as const)(
+    "fails to start when %s fails, sending nothing",
+    async (step) => {
+      const before = makeOutbox(scriptedFetch([{ status: 200 }]).impl);
+      await before.enqueueBatch([newWrite(1)], 1);
+      before.stop();
+      const broken: OfflineDb = { ...db, [step]: () => Promise.reject(new Error("disk error")) };
+      const { impl, sent } = scriptedFetch([{ status: 200, body: {} }]);
+      const outbox = makeOutbox(impl, { db: broken });
+
+      await expect(outbox.start()).rejects.toThrow("disk error");
+      await settle(outbox);
+      expect(sent).toEqual([]);
+      outbox.stop();
+    }
+  );
+
+  it("runs without the channel to other tabs when it can't be opened", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        constructor() {
+          throw new Error("channel failed");
+        }
+      }
+    );
+    const { impl } = scriptedFetch([{ status: 200, body: {} }]);
+    const outbox = makeOutbox(impl, { channel: undefined });
+    vi.unstubAllGlobals();
+    await outbox.start();
+    const [answer] = await outbox.send([newWrite(1)], 1);
+    await expect(answer).resolves.toMatchObject({ kind: "ok" });
+    vi.mocked(console.warn).mockRestore();
   });
 });

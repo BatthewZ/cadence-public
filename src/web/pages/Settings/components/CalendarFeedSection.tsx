@@ -12,38 +12,6 @@ import { api } from "@/web/lib/api/client";
 import { queryKeys } from "@/web/lib/query-keys";
 import { formatRelativeTime } from "@/web/util/activity";
 
-/* ------------------------------------------------------------------ */
-/*  CalendarFeedSection                                                */
-/*                                                                     */
-/*  Account-settings section for the per-user workspace calendar feed  */
-/*  (iCalendar subscription of the user's assigned tasks).             */
-/*                                                                     */
-/*  Security posture — this matters, do not weaken it:                 */
-/*  - The feed URL is a *capability URL*: possession alone grants read */
-/*    access to the user's assigned task titles and dates, with no     */
-/*    further auth. The server therefore returns it exactly once, from */
-/*    the POST that mints it.                                          */
-/*  - The plaintext URL is held in component state only. It is never   */
-/*    written into the React Query cache (the status query holds bare  */
-/*    `{ exists, createdAt, lastUsedAt }` metadata), and the mutation  */
-/*    that produced it is `.reset()` on dismissal so the response does */
-/*    not linger in the mutation cache either. After "Done", the URL   */
-/*    exists nowhere in the client.                                    */
-/*  - Regenerating mints a new URL and kills the old one instantly;    */
-/*    revoking kills it with no replacement. Both are destructive to   */
-/*    existing calendar subscriptions, so both are gated behind        */
-/*    ConfirmDialog.                                                   */
-/*                                                                     */
-/*  The reveal interaction mirrors the PAT RevealTokenPanel            */
-/*  (WorkspaceSettings/components/api-tokens) rather than reusing it:  */
-/*  that panel hardcodes PAT-specific copy ("Personal Access Token",   */
-/*  scope language, a token .txt download) that would be wrong and     */
-/*  misleading for a calendar URL. The lower stakes here (losing the   */
-/*  URL is fixed by one regenerate click, affecting only your own      */
-/*  subscriptions) also mean we skip its acknowledgement checkbox.     */
-/* ------------------------------------------------------------------ */
-
-/** Shape of `GET /api/workspaces/:id/calendar-feed` (status metadata only). */
 interface CalendarFeedStatus {
   exists: boolean;
   createdAt: string | null;
@@ -60,14 +28,11 @@ export function CalendarFeedSection({ workspaceId }: CalendarFeedSectionProps) {
   const qc = useQueryClient();
   const { toast } = useToast();
 
-  /* ------- Reveal-once state --------------------------------------- */
-  // The ONLY client-side home for the plaintext URL. Cleared on "Done".
   const [mintedUrl, setMintedUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null);
   const onlineOnly = useOnlineOnly();
 
-  /* ------- Status query --------------------------------------------- */
   const statusQuery = useQuery({
     queryKey: queryKeys.workspaces.calendarFeed(workspaceId),
     queryFn: () => api.get<CalendarFeedStatus>(`/api/workspaces/${workspaceId}/calendar-feed`),
@@ -76,10 +41,6 @@ export function CalendarFeedSection({ workspaceId }: CalendarFeedSectionProps) {
   });
   const status = statusQuery.data ?? null;
 
-  /* ------- Mutations ------------------------------------------------ */
-  // POST both creates and regenerates: the server replaces any existing
-  // feed token, so one mutation serves both flows. Invalidate the status
-  // query so the metadata view reflects the new createdAt after dismissal.
   const generateMutation = useMutation({
     mutationFn: () => api.post<{ url: string }>(`/api/workspaces/${workspaceId}/calendar-feed`, {}),
     onSuccess: (result) => {
@@ -101,14 +62,12 @@ export function CalendarFeedSection({ workspaceId }: CalendarFeedSectionProps) {
     },
   });
 
-  /* ------- Handlers -------------------------------------------------- */
   function handleGenerate() {
     revokeMutation.reset();
     generateMutation.mutate();
   }
 
   function openConfirm(action: ConfirmAction) {
-    // Clear stale errors so an old failure Alert doesn't outlive its context.
     generateMutation.reset();
     revokeMutation.reset();
     setConfirmAction(action);
@@ -116,9 +75,6 @@ export function CalendarFeedSection({ workspaceId }: CalendarFeedSectionProps) {
 
   function handleConfirmRegenerate() {
     generateMutation.mutate(undefined, {
-      // Close on success AND failure: the reveal panel (success) or the
-      // inline error Alert (failure) renders behind the modal, so leaving
-      // the dialog open would hide the very feedback the user needs.
       onSettled: () => setConfirmAction(null),
     });
   }
@@ -129,12 +85,6 @@ export function CalendarFeedSection({ workspaceId }: CalendarFeedSectionProps) {
     });
   }
 
-  /**
-   * Dismiss the reveal panel. Resetting the mutation is part of the
-   * reveal-once contract: `mutation.data` retains the POST response until
-   * reset, and purging it here guarantees the plaintext URL has exactly one
-   * owner (this component's state) and zero owners after dismissal.
-   */
   function handleRevealDone() {
     setMintedUrl(null);
     setCopied(false);
@@ -146,11 +96,8 @@ export function CalendarFeedSection({ workspaceId }: CalendarFeedSectionProps) {
     try {
       await navigator.clipboard.writeText(mintedUrl);
       setCopied(true);
-      // Reset the "Copied!" indicator so a second copy gives visible feedback.
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard API can fail in non-secure contexts or when permission is
-      // denied; the URL stays select-all-able for manual copying.
       setCopied(false);
     }
   }
@@ -160,7 +107,6 @@ export function CalendarFeedSection({ workspaceId }: CalendarFeedSectionProps) {
     setConfirmAction(null);
   }
 
-  /* ------- Render ----------------------------------------------------- */
   const mutationError = generateMutation.error ?? revokeMutation.error;
 
   return (
@@ -325,8 +271,6 @@ export function CalendarFeedSection({ workspaceId }: CalendarFeedSectionProps) {
         </Stack>
       </Card>
 
-      {/* Conditionally mounted (not just `open`-toggled) so jsdom tests and
-          screen readers never see two competing dialog bodies at once. */}
       {confirmAction === "regenerate" && (
         <ConfirmDialog
           open

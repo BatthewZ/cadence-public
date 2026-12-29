@@ -6,7 +6,6 @@ export const FieldContext = createContext<FieldContextValue | null>(null);
 
 export const useFieldContext = () => useContext(FieldContext);
 
-/** Returns aria-invalid and aria-describedby props for a form control inside a Field. */
 export function useFieldErrorProps(error: boolean | undefined) {
   const field = useFieldContext();
   return {

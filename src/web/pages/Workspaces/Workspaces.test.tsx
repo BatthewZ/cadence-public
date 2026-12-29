@@ -9,10 +9,6 @@ import type { Workspace } from "@/web/contexts/WorkspaceContext";
 
 import Workspaces from "./Workspaces";
 
-// ---------------------------------------------------------------------------
-// jsdom polyfills for HTMLDialogElement
-// ---------------------------------------------------------------------------
-
 beforeAll(() => {
   if (!HTMLDialogElement.prototype.showModal) {
     HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
@@ -25,10 +21,6 @@ beforeAll(() => {
     };
   }
 });
-
-// ---------------------------------------------------------------------------
-// Mocks
-// ---------------------------------------------------------------------------
 
 const mockNavigate = vi.fn();
 
@@ -107,10 +99,6 @@ type ApiMock = ReturnType<typeof vi.fn> & {
 const mockGet = api.get as ApiMock;
 const mockPost = api.post as ApiMock;
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function makeWorkspace(overrides: Partial<Workspace> & { id: string }): Workspace {
   return {
     name: "Default Workspace",
@@ -147,12 +135,6 @@ function renderWorkspaces() {
   return { user };
 }
 
-/**
- * Helper to open the create workspace dialog by clicking a trigger button
- * and waiting for the dialog form to appear. Uses fireEvent for interactions
- * inside the native <dialog> element because jsdom's showModal polyfill
- * does not make the dialog content pass userEvent's pointer-event checks.
- */
 async function openCreateDialog(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: /Create Workspace/i }));
   await waitFor(() => {
@@ -160,23 +142,13 @@ async function openCreateDialog(user: ReturnType<typeof userEvent.setup>) {
   });
 }
 
-/**
- * Tests for the Workspaces page which serves as the authenticated landing page.
- *
- * This page is the first thing users see after login when they have no
- * workspace context. Regressions here can prevent users from accessing
- * any workspace or creating new ones, effectively locking them out of
- * the application.
- */
 describe("Workspaces", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Default: no pending invitations
     mockGet.mockImplementation((path: string) => {
       if (path === "/api/invitations/pending") {
         return Promise.resolve({ invitations: [] });
       }
-      // Default: return empty workspaces
       if (path === "/api/workspaces") {
         return Promise.resolve({ workspaces: [] });
       }
@@ -187,10 +159,6 @@ describe("Workspaces", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
-
-  // -------------------------------------------------------------------------
-  // 1. Renders workspace cards with name, member count, description
-  // -------------------------------------------------------------------------
 
   it("renders workspace cards with name, member count, and description", async () => {
     const workspaces = [
@@ -230,10 +198,6 @@ describe("Workspaces", () => {
     expect(screen.getByText("5 members")).toBeInTheDocument();
   });
 
-  // -------------------------------------------------------------------------
-  // 2. Shows empty state when user has no workspaces
-  // -------------------------------------------------------------------------
-
   it("shows empty state when user has no workspaces", async () => {
     renderWorkspaces();
 
@@ -247,10 +211,6 @@ describe("Workspaces", () => {
     expect(screen.getByText("Get started by creating your first workspace.")).toBeInTheDocument();
   });
 
-  // -------------------------------------------------------------------------
-  // 3. "Create Workspace" button opens create dialog
-  // -------------------------------------------------------------------------
-
   it("Create Workspace button in empty state opens the dialog", async () => {
     const { user } = renderWorkspaces();
 
@@ -260,7 +220,6 @@ describe("Workspaces", () => {
 
     await openCreateDialog(user);
 
-    // Dialog form fields should be visible
     expect(screen.getByLabelText("Name")).toBeInTheDocument();
     expect(screen.getByLabelText("URL")).toBeInTheDocument();
     expect(screen.getByLabelText("Description")).toBeInTheDocument();
@@ -290,10 +249,6 @@ describe("Workspaces", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // 4. Create workspace form validates required fields (name, slug)
-  // -------------------------------------------------------------------------
-
   it("shows validation errors when submitting empty create workspace form", async () => {
     const { user } = renderWorkspaces();
 
@@ -303,16 +258,12 @@ describe("Workspaces", () => {
 
     await openCreateDialog(user);
 
-    // Submit the empty form using fireEvent (dialog elements in jsdom
-    // do not pass userEvent pointer-event checks after showModal polyfill)
     fireEvent.click(screen.getByRole("button", { name: "Create" }));
 
     await waitFor(() => {
       expect(screen.getByText("Name is required")).toBeInTheDocument();
     });
 
-    // Zod validates all constraints: for an empty slug the regex check is the
-    // last error recorded by useFieldErrors (which keeps the final error per field)
     expect(
       screen.getByText("URL must contain only lowercase letters, numbers, and hyphens")
     ).toBeInTheDocument();
@@ -328,7 +279,6 @@ describe("Workspaces", () => {
 
     await openCreateDialog(user);
 
-    // Use fireEvent.change to set the name value since the input is inside a dialog
     fireEvent.change(screen.getByLabelText("Name"), { target: { value: "My Cool Workspace" } });
 
     await waitFor(() => {
@@ -368,10 +318,6 @@ describe("Workspaces", () => {
       expect(mockNavigate).toHaveBeenCalledWith("/w/my-team/dashboard");
     });
   });
-
-  // -------------------------------------------------------------------------
-  // 5. Clicking a workspace card navigates to that workspace
-  // -------------------------------------------------------------------------
 
   it("navigates to the workspace dashboard when a card is clicked", async () => {
     const workspaces = [
@@ -417,10 +363,6 @@ describe("Workspaces", () => {
     expect(localStorage.getItem("lastWorkspaceSlug")).toBe("design");
   });
 
-  // -------------------------------------------------------------------------
-  // 6. UserMenu is rendered and opens on avatar click
-  // -------------------------------------------------------------------------
-
   it("renders the UserMenu with account menu trigger", async () => {
     const workspaces = [makeWorkspace({ id: "ws-1", name: "Test", slug: "test", memberCount: 1 })];
 
@@ -436,7 +378,6 @@ describe("Workspaces", () => {
       expect(screen.getByText("Test")).toBeInTheDocument();
     });
 
-    // UserMenu renders an "Account menu" button trigger
     expect(screen.getByRole("button", { name: "Account menu" })).toBeInTheDocument();
   });
 
@@ -457,15 +398,9 @@ describe("Workspaces", () => {
 
     await user.click(screen.getByRole("button", { name: "Account menu" }));
 
-    // Account Settings is only shown when inside a workspace context;
-    // the Workspaces page has no active workspace, so only Sign Out appears
     expect(await screen.findByText("Sign Out")).toBeInTheDocument();
     expect(screen.queryByText("Account Settings")).not.toBeInTheDocument();
   });
-
-  // -------------------------------------------------------------------------
-  // 7. Member count displays correctly
-  // -------------------------------------------------------------------------
 
   it("displays singular 'member' for count of 1", async () => {
     const workspaces = [makeWorkspace({ id: "ws-1", name: "Solo", slug: "solo", memberCount: 1 })];
@@ -523,10 +458,6 @@ describe("Workspaces", () => {
     expect(screen.getByText("0 members")).toBeInTheDocument();
   });
 
-  // -------------------------------------------------------------------------
-  // Greeting includes first name
-  // -------------------------------------------------------------------------
-
   it("displays greeting with user first name", async () => {
     renderWorkspaces();
 
@@ -534,18 +465,11 @@ describe("Workspaces", () => {
       expect(screen.getByText("Create your first workspace")).toBeInTheDocument();
     });
 
-    // The greeting heading contains the first name extracted from "Alice Smith"
-    // Use a more specific matcher to avoid matching the UserMenu trigger name
     const greetingHeading = screen.getByRole("heading", { level: 3 });
     expect(greetingHeading.textContent).toContain("Alice");
   });
 
-  // -------------------------------------------------------------------------
-  // Loading state
-  // -------------------------------------------------------------------------
-
   it("shows a loading spinner while workspaces are being fetched", () => {
-    // Make the API hang so we can observe loading state
     mockGet.mockImplementation((path: string) => {
       if (path === "/api/workspaces") return new Promise(() => {});
       if (path === "/api/invitations/pending") return Promise.resolve({ invitations: [] });
@@ -554,13 +478,8 @@ describe("Workspaces", () => {
 
     renderWorkspaces();
 
-    // Spinner has role="status"
     expect(screen.getByRole("status")).toBeInTheDocument();
   });
-
-  // -------------------------------------------------------------------------
-  // Error state
-  // -------------------------------------------------------------------------
 
   it("shows error alert when workspace fetch fails", async () => {
     mockGet.mockImplementation((path: string) => {
@@ -575,10 +494,6 @@ describe("Workspaces", () => {
       expect(screen.getByText("Network error")).toBeInTheDocument();
     });
   });
-
-  // -------------------------------------------------------------------------
-  // Multiple workspace cards show initial letters
-  // -------------------------------------------------------------------------
 
   it("shows workspace initial letter in the card avatar", async () => {
     const workspaces = [
@@ -598,7 +513,6 @@ describe("Workspaces", () => {
       expect(screen.getByText("Alpha")).toBeInTheDocument();
     });
 
-    // The initials "A" and "B" should appear in the card avatars
     const alphaCard = screen.getByText("Alpha").closest("button")!;
     expect(within(alphaCard).getByText("A")).toBeInTheDocument();
 

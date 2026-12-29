@@ -1,26 +1,5 @@
-/**
- * Unsplash service module.
- *
- * Wraps calls to the Unsplash REST API (search, curated listing, and download
- * tracking) behind a typed interface. A factory `createUnsplashService` returns
- * `null` when the `UNSPLASH_ACCESS_KEY` binding is missing, allowing callers to
- * treat the feature as a soft-configured add-on and return 503 to clients when
- * disabled.
- *
- * Why this exists as a module:
- * - Normalises raw Unsplash payloads into our stored/wire shape
- *   (`UnsplashCoverPayload`) in a single place.
- * - Applies the required Unsplash attribution UTM parameters
- *   (`?utm_source=<app>&utm_medium=referral`) to all user-visible outbound
- *   links so we comply with Unsplash API guidelines.
- * - Centralises the 8-second request timeout and `Authorization: Client-ID`
- *   header, so handlers do not need to repeat low-level fetch plumbing.
- * - `trackDownload` MUST be safe to call via `c.executionCtx.waitUntil(...)` —
- *   Cloudflare Workers crashes the enclosing request if a promise passed to
- *   `waitUntil` rejects, so this method swallows all errors.
- */
-
 import {
+  MAX_PHOTO_DESCRIPTION,
   UNSPLASH_DEFAULT_APP_NAME,
   UNSPLASH_UTM_MEDIUM,
   type UnsplashCoverPayload,
@@ -29,19 +8,12 @@ import {
   type UnsplashSearchResponse,
 } from "../../shared/schemas/unsplash";
 import type { AppBindings } from "../env";
+import { logError } from "./log-path";
 
 const UNSPLASH_API_BASE = "https://api.unsplash.com";
 const REQUEST_TIMEOUT_MS = 8_000;
 const CURATED_DEFAULT_TOTAL_PAGES = 50;
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-/**
- * Subset of the raw Unsplash photo shape we depend on. We only type the fields
- * we consume so we do not have to maintain a full mirror of their schema.
- */
 export type RawUnsplashPhoto = {
   id: string;
   width: number;
@@ -83,19 +55,10 @@ type RawUnsplashSearchResponse = {
 export type UnsplashService = {
   searchPhotos(input: UnsplashSearchInput): Promise<UnsplashSearchResponse>;
   listCurated(input: UnsplashCuratedInput): Promise<UnsplashSearchResponse>;
-  /**
-   * Fires a GET against an Unsplash `download_location` URL, as required by
-   * the API terms when a user "downloads" (applies) a photo. Best-effort —
-   * never throws; errors are logged.
-   */
+  // Unsplash's API terms require this request whenever someone applies a photo.
   trackDownload(downloadLocation: string): Promise<void>;
 };
 
-/**
- * Error thrown when the Unsplash API returns a non-OK status. `status` carries
- * the upstream HTTP code so handlers can map it to an appropriate client
- * response (without leaking upstream bodies).
- */
 export class UnsplashError extends Error {
   readonly status: number;
 
@@ -106,15 +69,6 @@ export class UnsplashError extends Error {
   }
 }
 
-// ---------------------------------------------------------------------------
-// UTM helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Appends Unsplash attribution UTM parameters to a URL. Uses the URL API so
- * we correctly handle the `?` vs `&` separator when the source URL already
- * carries query parameters.
- */
 export function appendUtm(url: string, appName: string): string {
   try {
     const u = new URL(url);
@@ -122,9 +76,6 @@ export function appendUtm(url: string, appName: string): string {
     u.searchParams.set("utm_medium", UNSPLASH_UTM_MEDIUM);
     return u.toString();
   } catch {
-    // Fall back to a manual append if the string is not a parseable absolute
-    // URL. In practice all Unsplash URLs are well-formed; this just guards
-    // against malformed upstream payloads.
     const separator = url.includes("?") ? "&" : "?";
     const utm = `utm_source=${encodeURIComponent(appName)}&utm_medium=${encodeURIComponent(
       UNSPLASH_UTM_MEDIUM
@@ -133,10 +84,12 @@ export function appendUtm(url: string, appName: string): string {
   }
 }
 
-/**
- * Normalises a raw Unsplash photo into our stored/wire shape, applying UTM
- * params to every user-visible outbound URL (profileUrl, photoUrl).
- */
+function shortened(description: string | null): string | null {
+  if (description === null || description.length <= MAX_PHOTO_DESCRIPTION) return description;
+  const cut = description.slice(0, MAX_PHOTO_DESCRIPTION - 1);
+  return `${cut.replace(/[\uD800-\uDBFF]$/, "")}…`;
+}
+
 export function toCoverPayload(photo: RawUnsplashPhoto, appName: string): UnsplashCoverPayload {
   const profileBase = `https://unsplash.com/@${photo.user.username}`;
   return {
@@ -146,7 +99,7 @@ export function toCoverPayload(photo: RawUnsplashPhoto, appName: string): Unspla
     thumbUrl: photo.urls.thumb,
     blurHash: photo.blur_hash ?? null,
     color: photo.color ?? null,
-    description: photo.description ?? photo.alt_description ?? null,
+    description: shortened(photo.description ?? photo.alt_description ?? null),
     width: photo.width,
     height: photo.height,
     photoUrl: appendUtm(photo.links.html, appName),
@@ -158,10 +111,6 @@ export function toCoverPayload(photo: RawUnsplashPhoto, appName: string): Unspla
     },
   };
 }
-
-// ---------------------------------------------------------------------------
-// HTTP plumbing
-// ---------------------------------------------------------------------------
 
 async function unsplashFetch(url: string, accessKey: string): Promise<Response> {
   const controller = new AbortController();
@@ -200,23 +149,13 @@ function buildCuratedUrl(input: UnsplashCuratedInput): string {
 }
 
 async function readError(res: Response, context: string): Promise<never> {
-  // We intentionally read (and discard after logging) the body so the upstream
-  // reason is available in server logs but never returned verbatim to clients.
-  let body = "";
-  try {
-    body = await res.text();
-  } catch {
-    // ignore
-  }
-  console.error(
-    `[Unsplash] ${context} failed: status=${res.status}${body ? ` body=${body.slice(0, 500)}` : ""}`
-  );
+  const body = await res.text().catch(() => "");
+  logError(`[Unsplash] ${context} failed`, {
+    status: res.status,
+    upstreamBody: body.slice(0, 500) || undefined,
+  });
   throw new UnsplashError(`Unsplash request failed (${context})`, res.status);
 }
-
-// ---------------------------------------------------------------------------
-// Factory
-// ---------------------------------------------------------------------------
 
 export function createUnsplashService(env: AppBindings): UnsplashService | null {
   const accessKey = env.UNSPLASH_ACCESS_KEY;
@@ -250,8 +189,6 @@ export function createUnsplashService(env: AppBindings): UnsplashService | null 
       }
       const raw: RawUnsplashPhoto[] = await res.json();
       const results = raw.map((p) => toCoverPayload(p, appName));
-      // The /photos endpoint doesn't report totals; use a bounded default so
-      // the response shape stays uniform with /search/photos.
       const totalPages = CURATED_DEFAULT_TOTAL_PAGES;
       return {
         page: input.page,
@@ -263,18 +200,16 @@ export function createUnsplashService(env: AppBindings): UnsplashService | null 
     },
 
     async trackDownload(downloadLocation) {
-      // CRITICAL: this is called via `c.executionCtx.waitUntil(...)` from the
-      // apply-cover handler. If this throws, it crashes the enclosing request
-      // on Cloudflare Workers. Swallow every error and only log.
       try {
         const res = await unsplashFetch(downloadLocation, accessKey);
         if (!res.ok) {
-          console.error(
-            `[Unsplash] trackDownload non-OK: status=${res.status} url=${downloadLocation}`
-          );
+          logError("[Unsplash] trackDownload non-OK", {
+            status: res.status,
+            url: downloadLocation,
+          });
         }
-      } catch (err) {
-        console.error("[Unsplash] trackDownload error:", err);
+      } catch (error) {
+        logError("[Unsplash] trackDownload error", { url: downloadLocation }, error);
       }
     },
   };

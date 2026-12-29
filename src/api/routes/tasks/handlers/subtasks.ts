@@ -5,7 +5,6 @@ import { subtask, task } from "../../../../db/schema/task";
 import { generateKeyBetween } from "../../../../shared/lib/fractional-index";
 import { createSubtaskSchema, updateSubtaskSchema } from "../../../../shared/schemas/subtask";
 import type { AppEnv } from "../../../env";
-import { resolveProjectAccess } from "../../../lib/access";
 import { clientIdConflict } from "../../../lib/client-id";
 import { errorResponse } from "../../../lib/error-response";
 import { requireParam } from "../../../lib/params";
@@ -15,11 +14,6 @@ import {
   writeClientPosition,
 } from "../../../lib/position-conflict";
 import { validJson } from "../../../lib/validated";
-import { enforceTokenProjectBinding } from "../../../middleware/authorize";
-
-// ---------------------------------------------------------------------------
-// Subtask Handlers
-// ---------------------------------------------------------------------------
 
 export async function createSubtask(c: Context<AppEnv>) {
   const db = c.get("db");
@@ -32,11 +26,6 @@ export async function createSubtask(c: Context<AppEnv>) {
   const id = body.id ?? crypto.randomUUID();
   const now = new Date();
 
-  // Read last position + insert inside a retry loop — concurrent subtask
-  // creates on the same task can race and produce identical positions.
-  // The UNIQUE index on (taskId, position) catches the race; we retry
-  // with a fresh read. The parent task's updatedAt bump is batched with
-  // the insert so both succeed atomically per attempt.
   const newSubtask = await retryOnPositionConflict(async () => {
     const [lastSubtask] = await db
       .select({ position: subtask.position })
@@ -69,49 +58,15 @@ export async function createSubtask(c: Context<AppEnv>) {
 
 export async function updateSubtask(c: Context<AppEnv>) {
   const db = c.get("db");
-  const user = c.get("user")!;
   const subtaskId = requireParam(c, "subtaskId");
   const body = validJson(c, updateSubtaskSchema);
 
-  // Look up the subtask and verify project access
-  const [found] = await db.select().from(subtask).where(eq(subtask.id, subtaskId)).limit(1);
-
-  if (!found) {
-    return errorResponse(c, "Subtask not found", 404);
-  }
-
-  // Look up the parent task to get projectId
-  const [parentTask] = await db
-    .select({ projectId: task.projectId })
-    .from(task)
-    .where(eq(task.id, found.taskId))
+  const [found] = await db
+    .select({ taskId: subtask.taskId })
+    .from(subtask)
+    .where(eq(subtask.id, subtaskId))
     .limit(1);
-
-  if (!parentTask) {
-    return errorResponse(c, "Parent task not found", 404);
-  }
-
-  // Verify project access
-  const accessResult = await resolveProjectAccess(db, parentTask.projectId, user.id);
-
-  if (!accessResult) {
-    return errorResponse(c, "Forbidden", 403);
-  }
-
-  // Viewers cannot modify subtasks
-  if (accessResult.role === "viewer") {
-    return errorResponse(c, "Forbidden", 403);
-  }
-
-  // PAT binding guard. This route is `/subtasks/:subtaskId` — it carries no
-  // projectId or taskId, so `requireProjectAccess` / `requireTaskAccess`
-  // cannot be mounted and their PAT checks never run. The check above proves
-  // only that the *human* can reach this project; without this line a token
-  // minted in another workspace, or narrowed to a different project, would
-  // still be honoured here purely because its owner is a member. Same shared
-  // policy and same generic 403 as the middleware.
-  const denied = enforceTokenProjectBinding(c, accessResult.project);
-  if (denied) return denied;
+  if (!found) return errorResponse(c, "Not found", 404);
 
   const updateData = {
     ...(body.title !== undefined && { title: body.title }),
@@ -143,43 +98,14 @@ export async function updateSubtask(c: Context<AppEnv>) {
 
 export async function deleteSubtask(c: Context<AppEnv>) {
   const db = c.get("db");
-  const user = c.get("user")!;
   const subtaskId = requireParam(c, "subtaskId");
 
-  // Look up the subtask
-  const [found] = await db.select().from(subtask).where(eq(subtask.id, subtaskId)).limit(1);
-
-  if (!found) {
-    return errorResponse(c, "Subtask not found", 404);
-  }
-
-  // Look up the parent task to get projectId
-  const [parentTask] = await db
-    .select({ projectId: task.projectId })
-    .from(task)
-    .where(eq(task.id, found.taskId))
+  const [found] = await db
+    .select({ taskId: subtask.taskId })
+    .from(subtask)
+    .where(eq(subtask.id, subtaskId))
     .limit(1);
-
-  if (!parentTask) {
-    return errorResponse(c, "Parent task not found", 404);
-  }
-
-  // Verify project access
-  const accessResult = await resolveProjectAccess(db, parentTask.projectId, user.id);
-
-  if (!accessResult) {
-    return errorResponse(c, "Forbidden", 403);
-  }
-
-  // Viewers cannot delete subtasks
-  if (accessResult.role === "viewer") {
-    return errorResponse(c, "Forbidden", 403);
-  }
-
-  // PAT binding guard — see `updateSubtask` for why this route needs it
-  // inline rather than via middleware.
-  const denied = enforceTokenProjectBinding(c, accessResult.project);
-  if (denied) return denied;
+  if (!found) return errorResponse(c, "Not found", 404);
 
   const now = new Date();
   await db.batch([

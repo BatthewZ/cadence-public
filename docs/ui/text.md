@@ -4,42 +4,6 @@ Typography primitive that wraps the responsive text scale. Automatically renders
 
 **Source:** `src/web/components/ui/Text.tsx`
 
-## Props
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `variant` | `"h1" \| "h2" \| "h3" \| "h4" \| "h5" \| "h6" \| "body-1" \| "body-2" \| "body-3"` | `"body-1"` | Typography scale variant. Controls font size and line height (responsive). |
-| `weight` | `"semibold" \| "bold"` | -- | Optional font weight override. Applies `font-semibold` or `font-bold`. |
-| `color` | `"primary" \| "secondary" \| "muted" \| "inverse" \| "on-primary"` | `"primary"` | Text color using semantic color tokens. |
-| `as` | `ElementType` | Auto from variant | Polymorphic element type. Overrides the default element for the variant. |
-| `className` | `string` | -- | Additional CSS classes merged via `cn()`. |
-| `ref` | `Ref<HTMLElement>` | -- | Forwarded ref to the root element. |
-| `...rest` | -- | -- | All remaining props are spread onto the rendered element. |
-
-### Default Element Mapping
-
-| Variant | Default Element |
-| --- | --- |
-| `h1` | `<h1>` |
-| `h2` | `<h2>` |
-| `h3` | `<h3>` |
-| `h4` | `<h4>` |
-| `h5` | `<h5>` |
-| `h6` | `<h6>` |
-| `body-1` | `<p>` |
-| `body-2` | `<p>` |
-| `body-3` | `<p>` |
-
-### Color Mapping
-
-| Color | Tailwind Class | Purpose |
-| --- | --- | --- |
-| `primary` | `text-fg-primary` | Headings, primary content |
-| `secondary` | `text-fg-secondary` | Body text, descriptions |
-| `muted` | `text-fg-muted` | Placeholders, hints |
-| `inverse` | `text-fg-inverse` | Text on dark backgrounds |
-| `on-primary` | `text-fg-on-primary` | Text on primary-colored surfaces |
-
 ## Usage
 
 ### Headings
@@ -100,7 +64,7 @@ Use a `className` override to truncate long text.
 
 ```tsx
 <Text variant="body-2" className="truncate max-w-xs">
-  This is a very long piece of text that will be truncated with an ellipsis when
-  it overflows its container.
+  This is a very long piece of text that will be truncated with an ellipsis when it overflows its
+  container.
 </Text>
 ```

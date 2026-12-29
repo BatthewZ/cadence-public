@@ -2,10 +2,6 @@ import { type ComponentPropsWithRef, createContext, forwardRef, useContext } fro
 
 import { cn } from "@/web/util/style/style";
 
-/* ------------------------------------------------------------------ */
-/*  Context                                                            */
-/* ------------------------------------------------------------------ */
-
 type Size = "sm" | "md" | "lg";
 
 type EmptyStateContextValue = { size: Size };
@@ -17,10 +13,6 @@ function useEmptyStateContext() {
   if (!ctx) throw new Error("EmptyState compound components must be used within <EmptyState>");
   return ctx;
 }
-
-/* ------------------------------------------------------------------ */
-/*  EmptyState (root)                                                  */
-/* ------------------------------------------------------------------ */
 
 type EmptyStateProps = {
   size?: Size;
@@ -39,10 +31,6 @@ const EmptyStateRoot = forwardRef<HTMLDivElement, EmptyStateProps>(function Empt
   );
 });
 
-/* ------------------------------------------------------------------ */
-/*  EmptyState.Icon                                                    */
-/* ------------------------------------------------------------------ */
-
 type EmptyStateIconProps = ComponentPropsWithRef<"div">;
 
 const EmptyStateIcon = forwardRef<HTMLDivElement, EmptyStateIconProps>(function EmptyStateIcon(
@@ -58,10 +46,6 @@ const EmptyStateIcon = forwardRef<HTMLDivElement, EmptyStateIconProps>(function 
   );
 });
 
-/* ------------------------------------------------------------------ */
-/*  EmptyState.Title                                                   */
-/* ------------------------------------------------------------------ */
-
 type EmptyStateTitleProps = ComponentPropsWithRef<"p">;
 
 const EmptyStateTitle = forwardRef<HTMLParagraphElement, EmptyStateTitleProps>(
@@ -75,10 +59,6 @@ const EmptyStateTitle = forwardRef<HTMLParagraphElement, EmptyStateTitleProps>(
     );
   }
 );
-
-/* ------------------------------------------------------------------ */
-/*  EmptyState.Description                                             */
-/* ------------------------------------------------------------------ */
 
 type EmptyStateDescriptionProps = ComponentPropsWithRef<"p">;
 
@@ -94,10 +74,6 @@ const EmptyStateDescription = forwardRef<HTMLParagraphElement, EmptyStateDescrip
   }
 );
 
-/* ------------------------------------------------------------------ */
-/*  EmptyState.Actions                                                 */
-/* ------------------------------------------------------------------ */
-
 type EmptyStateActionsProps = ComponentPropsWithRef<"div">;
 
 const EmptyStateActions = forwardRef<HTMLDivElement, EmptyStateActionsProps>(
@@ -111,10 +87,6 @@ const EmptyStateActions = forwardRef<HTMLDivElement, EmptyStateActionsProps>(
     );
   }
 );
-
-/* ------------------------------------------------------------------ */
-/*  Compound export                                                    */
-/* ------------------------------------------------------------------ */
 
 export {
   EmptyStateRoot as EmptyState,

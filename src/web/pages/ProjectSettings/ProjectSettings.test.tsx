@@ -1,25 +1,21 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { TaskGroup } from "@/shared/types/api";
+import type { ProjectRole } from "@/shared/types/roles";
 import { ToastProvider } from "@/web/components/ui/ToastContext";
-import type { TaskGroup } from "@/web/contexts/ProjectContext";
+import { deliveryFixture, webhookFixture } from "@/web/components/webhooks/webhook-fixtures";
+import type { RosterStatus } from "@/web/hooks/use-permissions";
+import { ApiError } from "@/web/lib/api/client";
+import { projectMemberFixture, taskGroupFixture } from "@/web/test-fixtures";
 
 import ProjectSettings from "./ProjectSettings";
 
-// This is the largest page in the app, and its tests drive heavy userEvent
-// interactions (typing + form submits) against a full jsdom render. When all
-// three vitest projects run concurrently the CPU is saturated, so the heaviest
-// interaction tests can briefly exceed vitest's 5s default. Give this file more
-// headroom — the work is real, not hung — to keep the suite deterministic.
 vi.setConfig({ testTimeout: 15000 });
-
-// ---------------------------------------------------------------------------
-// Mocks
-// ---------------------------------------------------------------------------
 
 const mockNavigate = vi.fn();
 
@@ -58,11 +54,6 @@ vi.mock("@/web/lib/auth/auth-client", () => ({
   }),
 }));
 
-const mockRefetch = vi.fn();
-const mockUpdateProject = vi.fn();
-const mockRefetchTaskGroups = vi.fn();
-const mockRefetchTasks = vi.fn();
-const mockUpdateTaskGroup = vi.fn();
 const mockUseProject = vi.fn();
 
 vi.mock("@/web/contexts/ProjectContext", () => ({
@@ -91,12 +82,12 @@ vi.mock("@/web/contexts/WorkspaceContext", () => ({
         user: { id: "user-2", name: "Bob", email: "bob@test.com" },
       },
     ],
-    teams: [],
     refetch: vi.fn(),
   }),
 }));
 
 const mockUseProjectPermissions = vi.fn();
+const mockRetryRoster = vi.fn();
 
 vi.mock("@/web/hooks/use-permissions", () => ({
   useProjectPermissions: (...args: unknown[]): unknown => mockUseProjectPermissions(...args),
@@ -105,21 +96,15 @@ vi.mock("@/web/hooks/use-permissions", () => ({
 vi.mock("@/web/hooks/use-project-cover", () => ({
   useProjectCover: () => ({
     coverUrl: null,
-    uploading: false,
-    handleUpload: vi.fn(),
-    handleRemove: vi.fn(),
+    coverUploading: false,
+    handleCoverUpload: vi.fn(),
+    handleCoverRemove: vi.fn(),
   }),
 }));
 
-// Skip tab-panel exit animations — jsdom does not fire CSS animationend events,
-// so without this the exiting panel blocks the incoming one from rendering.
 vi.mock("@/web/hooks/use-reduced-motion", () => ({
   usePrefersReducedMotion: () => true,
 }));
-
-// ---------------------------------------------------------------------------
-// Browser API polyfills for jsdom
-// ---------------------------------------------------------------------------
 
 class ResizeObserverStub {
   observe() {}
@@ -150,10 +135,6 @@ Object.defineProperty(window, "matchMedia", {
   })),
 });
 
-// ---------------------------------------------------------------------------
-// Test data factories
-// ---------------------------------------------------------------------------
-
 function makeProject(overrides: Record<string, unknown> = {}) {
   return {
     id: "proj-1",
@@ -176,15 +157,14 @@ function makeTaskGroup(
   position: string,
   overrides: Partial<TaskGroup> = {}
 ): TaskGroup {
-  return {
+  return taskGroupFixture({
     id,
     name,
     color: "oklch(0.6368 0.2078 25.33)",
-    isCompletionGroup: false,
     position,
     taskCount: 0,
     ...overrides,
-  };
+  });
 }
 
 function makeProjectMember(
@@ -192,14 +172,10 @@ function makeProjectMember(
   userId: string,
   name: string,
   email: string,
-  role: string = "member"
+  role: ProjectRole = "member"
 ) {
-  return { id, userId, name, email, image: null, role, joinedAt: "2024-01-01T00:00:00Z" };
+  return projectMemberFixture({ id, userId, role, user: { name, email } });
 }
-
-// ---------------------------------------------------------------------------
-// Default mock setup
-// ---------------------------------------------------------------------------
 
 function setupDefaultMocks(
   overrides: {
@@ -207,13 +183,8 @@ function setupDefaultMocks(
     members?: ReturnType<typeof makeProjectMember>[];
     taskGroups?: TaskGroup[];
     isProjectAdmin?: boolean;
-    /**
-     * Mirrors `ProjectPermissions.isResolved`. Defaults to `true` because every
-     * test below is about the settled page; pass `false` to exercise the
-     * roster-still-loading branch, where `isProjectAdmin: false` is the
-     * permissive placeholder rather than a refusal.
-     */
     isResolved?: boolean;
+    rosterStatus?: RosterStatus;
   } = {}
 ) {
   const project = makeProject(overrides.project);
@@ -231,16 +202,7 @@ function setupDefaultMocks(
     members,
     taskGroups,
     tasks: [],
-    refetchTasks: mockRefetchTasks,
-    refetchTaskGroups: mockRefetchTaskGroups,
-    refetch: mockRefetch,
-    updateProject: mockUpdateProject,
-    updateTask: vi.fn(),
-    removeTask: vi.fn(),
-    addTask: vi.fn(),
-    updateTaskGroup: mockUpdateTaskGroup,
-    removeTaskGroup: vi.fn(),
-    addTaskGroup: vi.fn(),
+    refetch: vi.fn(),
   });
 
   mockUseProjectPermissions.mockReturnValue({
@@ -254,12 +216,10 @@ function setupDefaultMocks(
     canEditTasks: true,
     canViewProject: true,
     isResolved: overrides.isResolved ?? true,
+    rosterStatus: overrides.rosterStatus ?? "ready",
+    retryRoster: mockRetryRoster,
   });
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -278,12 +238,6 @@ function createWrapper() {
 
 function renderPage() {
   const Wrapper = createWrapper();
-  // `delay: null` removes userEvent's per-keystroke setTimeout. Under heavy
-  // parallel test load a saturated event loop turns those delays into real
-  // wall-clock time, so typing the longer strings here (e.g. "  Trimmed Name  ")
-  // could blow the 5s test timeout; a timed-out test then leaked its in-flight
-  // mutation into the next test, corrupting `mockApiPatch` call counts. Skipping
-  // the delay makes typing resolve via microtasks — fast and deterministic.
   const user = userEvent.setup({ delay: null });
   render(
     <Wrapper>
@@ -293,23 +247,15 @@ function renderPage() {
   return { user };
 }
 
-// ---------------------------------------------------------------------------
-// Setup / teardown
-// ---------------------------------------------------------------------------
-
 beforeEach(() => {
   vi.clearAllMocks();
-  mockApiPatch.mockResolvedValue({});
+  mockApiPatch.mockImplementation((_path, body) =>
+    Promise.resolve({ project: { ...makeProject(), ...(body as object) } })
+  );
   mockApiPost.mockResolvedValue({});
   mockApiDelete.mockResolvedValue({});
   mockApiGet.mockResolvedValue({ members: [] });
 
-  // jsdom implements neither `showModal` nor `close`, and `Dialog` calls both
-  // directly in an effect. These stand in for them by toggling the `open`
-  // attribute the way the real methods do — inert `vi.fn()`s would leave every
-  // dialog on this page permanently `open`-less, and since a closed `<dialog>`
-  // keeps its children in the DOM, that attribute is the only signal a test has
-  // for whether a dialog is actually showing.
   HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
     this.setAttribute("open", "");
   };
@@ -322,22 +268,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-/**
- * Tests for the ProjectSettings page component, the largest page in the app.
- *
- * Covers: tab navigation, general settings form, members DataTable,
- * task groups management, and appearance/theme selection. Regressions here
- * can prevent project admins from configuring projects correctly.
- */
 describe("ProjectSettings", () => {
-  // -----------------------------------------------------------------------
-  // 1. Permission guard
-  // -----------------------------------------------------------------------
-
   describe("permission guard", () => {
     it("shows permission denied alert when user is not a project admin", () => {
       setupDefaultMocks({ isProjectAdmin: false });
@@ -355,36 +286,59 @@ describe("ProjectSettings", () => {
       expect(screen.queryByRole("tab", { name: "General" })).not.toBeInTheDocument();
     });
 
-    // The guard must distinguish "not an admin" from "we do not know yet".
-    // While the workspace/project rosters are in flight `useProjectPermissions`
-    // returns the permissive placeholder, whose `isProjectAdmin` is `false` —
-    // byte-identical to a real refusal. Denying on that alone showed a project
-    // admin who is not also a workspace admin the permission-denied alert on
-    // every hard refresh of this URL (a bookmark, a shared link), then swapped
-    // it for the settings page once the roster landed. These two tests pin
-    // both halves: no false accusation while unresolved, and no leak of the
-    // admin-only tabs to someone who may yet turn out to be a non-admin.
-    it("shows a loading state instead of the denial alert while permissions are unresolved", () => {
-      setupDefaultMocks({ isProjectAdmin: false, isResolved: false });
+    const DENIAL = "You do not have permission to manage project settings.";
+
+    it("asks for the permissions of the project it shows", () => {
+      setupDefaultMocks();
+      renderPage();
+
+      expect(mockUseProjectPermissions).toHaveBeenCalledWith("proj-1");
+    });
+
+    it("shows a spinner while the project roster is loading", () => {
+      setupDefaultMocks({ isProjectAdmin: false, isResolved: false, rosterStatus: "loading" });
       renderPage();
 
       expect(screen.getByRole("status")).toBeInTheDocument();
-      expect(
-        screen.queryByText("You do not have permission to manage project settings.")
-      ).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     });
 
-    it("does not render tabs while permissions are unresolved", () => {
-      setupDefaultMocks({ isProjectAdmin: false, isResolved: false });
+    it("offers a retry when the project roster failed to load", async () => {
+      setupDefaultMocks({ isProjectAdmin: false, isResolved: false, rosterStatus: "failed" });
+      const { user } = renderPage();
+
+      expect(screen.getByRole("alert")).toHaveTextContent("Your role in this project didn't load.");
+      expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+      await user.click(screen.getByRole("button", { name: "Retry" }));
+      expect(mockRetryRoster).toHaveBeenCalledTimes(1);
+    });
+
+    it("says it needs a connection when the project roster was never saved", () => {
+      setupDefaultMocks({ isProjectAdmin: false, isResolved: false, rosterStatus: "offline" });
       renderPage();
 
-      expect(screen.queryByRole("tab", { name: "General" })).not.toBeInTheDocument();
+      expect(screen.getByText("You’re offline")).toBeInTheDocument();
+    });
+
+    it.each(["loading", "failed", "offline"] as const)(
+      "neither refuses nor offers settings while the roster is %s",
+      (rosterStatus) => {
+        setupDefaultMocks({ isProjectAdmin: false, isResolved: false, rosterStatus });
+        renderPage();
+
+        expect(screen.queryByText(DENIAL)).not.toBeInTheDocument();
+        expect(screen.queryByRole("tab", { name: "General" })).not.toBeInTheDocument();
+      }
+    );
+
+    it("opens for a workspace admin even when the project roster failed", () => {
+      setupDefaultMocks({ rosterStatus: "failed" });
+      renderPage();
+
+      expect(screen.getByRole("tab", { name: "General" })).toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 2. Tab navigation
-  // -----------------------------------------------------------------------
 
   describe("tab navigation", () => {
     it("renders all four tabs for project admins", () => {
@@ -427,10 +381,6 @@ describe("ProjectSettings", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // 3. General tab
-  // -----------------------------------------------------------------------
-
   describe("General tab", () => {
     it("renders form fields with project data pre-populated", () => {
       setupDefaultMocks();
@@ -452,7 +402,6 @@ describe("ProjectSettings", () => {
       setupDefaultMocks({ project: { budget: 50000 } });
       renderPage();
 
-      // budget is stored as cents, displayed as dollars
       expect(screen.getByLabelText("Budget")).toHaveValue(500);
     });
 
@@ -535,7 +484,7 @@ describe("ProjectSettings", () => {
     });
 
     it("shows error alert when save fails", async () => {
-      mockApiPatch.mockRejectedValueOnce(new Error("Validation failed"));
+      mockApiPatch.mockRejectedValueOnce(new ApiError(400, "Validation failed"));
       setupDefaultMocks();
       const { user } = renderPage();
 
@@ -563,7 +512,7 @@ describe("ProjectSettings", () => {
         expect(screen.getByRole("button", { name: "Saving..." })).toBeDisabled();
       });
 
-      resolveApi({});
+      resolveApi({ project: makeProject() });
     });
 
     it("converts budget to cents before sending", async () => {
@@ -605,16 +554,11 @@ describe("ProjectSettings", () => {
       });
     });
 
-    // The export control must be a real anchor (not a fetch button): the API
-    // responds with Content-Disposition: attachment, so a native navigation is
-    // what makes the browser download the file. Pinning the href guards both
-    // the endpoint path contract and the anchor-based implementation.
-    it("renders an Export tasks (CSV) link pointing at the project export endpoint", () => {
+    it("offers to export the tasks as CSV", () => {
       setupDefaultMocks();
       renderPage();
 
-      const link = screen.getByRole("link", { name: /Export tasks \(CSV\)/ });
-      expect(link).toHaveAttribute("href", "/api/projects/proj-1/export/csv");
+      expect(screen.getByRole("button", { name: "Export tasks (CSV)" })).toBeEnabled();
     });
 
     it("renders Danger Zone with Delete Project button", () => {
@@ -632,10 +576,6 @@ describe("ProjectSettings", () => {
       expect(screen.getByRole("button", { name: "Choose icon" })).toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 4. Members tab
-  // -----------------------------------------------------------------------
 
   describe("Members tab", () => {
     it("renders member count and Add Member button", async () => {
@@ -667,14 +607,18 @@ describe("ProjectSettings", () => {
       });
     });
 
-    /**
-     * Two members with different relationships to the viewer, reused by every
-     * role-menu test below: Alice IS the signed-in user (`user-1`, per the
-     * `auth-client` mock at the top of this file) and Charlie is somebody else.
-     * The distinction is the whole subject of these tests — the server refuses
-     * to let anyone change their own project role, so the menu must not offer
-     * it on your own row.
-     */
+    it("says which people didn't load, instead of counting none", async () => {
+      setupDefaultMocks();
+      mockApiGet.mockRejectedValue(new Error("Broken"));
+      const { user } = renderPage();
+      await user.click(screen.getByRole("tab", { name: "Members" }));
+
+      expect(await screen.findByText("Members didn’t load.")).toBeInTheDocument();
+      expect(screen.queryByText("0 members")).not.toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Add Member" }));
+      expect(screen.getByText("Workspace members didn’t load.")).toBeInTheDocument();
+    });
+
     function seedTwoMembers() {
       mockApiGet.mockResolvedValue({
         members: [
@@ -696,17 +640,6 @@ describe("ProjectSettings", () => {
       });
     }
 
-    /**
-     * Find a button by label INSIDE the open dialog rather than through
-     * `getByRole`.
-     *
-     * The dropdown that opened this dialog leaves floating-ui's
-     * `aria-hidden`/`data-floating-ui-inert` wrapper on the app root, and
-     * role-based queries skip hidden subtrees — so the dialog's own buttons are
-     * unreachable by role even though they are rendered and clickable. Scoping
-     * to the `<dialog>` element is the same approach `WorkspaceMembers.test.tsx`
-     * takes for its confirm dialog.
-     */
     function dialogButton(dialog: HTMLElement, label: string) {
       const button = Array.from(dialog.querySelectorAll("button")).find(
         (b) => b.textContent?.trim() === label
@@ -734,18 +667,6 @@ describe("ProjectSettings", () => {
       expect(await screen.findByRole("menuitem", { name: "Change Role" })).toBeInTheDocument();
     });
 
-    /**
-     * The client mirror of the server's self-role-change refusal (see
-     * `updateMemberRole` in `projects.handlers.ts`). Without this the menu
-     * advertises an action that can only ever come back 403 — and the one row
-     * where it is offered wrongly is the row where acting on it would lock the
-     * admin out of the page they are standing on.
-     *
-     * "Remove" is asserted present in the same breath because the two items
-     * share an index space: `DropdownMenu.Item.index` drives roving focus and
-     * must stay 0-based and gapless, so dropping "Change Role" has to renumber
-     * "Remove" rather than leave a hole at slot 0.
-     */
     it("hides Change Role on the signed-in user's own row but keeps Remove", async () => {
       setupDefaultMocks();
       seedTwoMembers();
@@ -753,10 +674,6 @@ describe("ProjectSettings", () => {
 
       await user.click(screen.getByRole("button", { name: "Actions for Alice" }));
 
-      // Queried by role, not by text: the dialogs on this tab are native
-      // `<dialog>` elements whose children stay in the DOM while closed, so a
-      // bare text query would match the closed dialog's own "Change Role"
-      // heading and pass no matter what the menu rendered.
       expect(await screen.findByRole("menuitem", { name: "Remove" })).toBeInTheDocument();
       expect(screen.queryByRole("menuitem", { name: "Change Role" })).not.toBeInTheDocument();
     });
@@ -775,8 +692,6 @@ describe("ProjectSettings", () => {
         expect(el?.closest("dialog")).toHaveAttribute("open");
         return el as HTMLElement;
       });
-      // Pre-selected to the role Charlie already holds, so the admin is picking
-      // a destination rather than restating the whole assignment.
       expect(select).toHaveValue("member");
 
       await user.selectOptions(select, "admin");
@@ -792,13 +707,6 @@ describe("ProjectSettings", () => {
       });
     });
 
-    /**
-     * Every way this endpoint refuses — 403 for re-roling yourself, 404 for a
-     * member removed underneath you, 409 for a role that moved while the dialog
-     * was open — is a statement about the choice still on screen. Surfacing it
-     * as a toast would dismiss the reason and leave the stale form up, so the
-     * dialog must stay open with the server's own words inside it.
-     */
     it("keeps the dialog open and shows the server's reason when the change fails", async () => {
       setupDefaultMocks();
       seedTwoMembers();
@@ -822,10 +730,6 @@ describe("ProjectSettings", () => {
       expect(dialog).toHaveAttribute("open");
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 5. Task Groups tab
-  // -----------------------------------------------------------------------
 
   describe("Task Groups tab", () => {
     it("renders group count text", async () => {
@@ -946,10 +850,6 @@ describe("ProjectSettings", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // 6. Appearance tab
-  // -----------------------------------------------------------------------
-
   describe("Appearance tab", () => {
     it("renders Project Theme heading and description", async () => {
       setupDefaultMocks();
@@ -1016,7 +916,6 @@ describe("ProjectSettings", () => {
         expect(screen.getByText("Noir")).toBeInTheDocument();
       });
 
-      // The ThemeGrid renders buttons - find the one containing "Noir" text
       const noirButton = screen.getByText("Noir").closest("button");
       expect(noirButton).not.toBeNull();
       await user.click(noirButton!);
@@ -1024,6 +923,117 @@ describe("ProjectSettings", () => {
       await waitFor(() => {
         expect(mockApiPatch).toHaveBeenCalledWith("/api/projects/proj-1", { theme: "noir" });
       });
+    });
+  });
+
+  describe("Webhooks tab", () => {
+    const LIST_URL = "/api/projects/proj-1/webhooks";
+    const webhook = webhookFixture({ projectId: "proj-1" });
+
+    async function openWebhooksTab(webhooks = [webhook]) {
+      setupDefaultMocks();
+      mockApiGet.mockImplementation((path) => {
+        if (path === LIST_URL) return Promise.resolve({ webhooks });
+        if (path === `${LIST_URL}/wh-1`) {
+          return Promise.resolve({ webhook, deliveries: [deliveryFixture()] });
+        }
+        return Promise.resolve({ members: [] });
+      });
+      const { user } = renderPage();
+      await user.click(screen.getByRole("tab", { name: "Webhooks" }));
+      return user;
+    }
+
+    async function openDetail() {
+      const user = await openWebhooksTab();
+      await user.click(await screen.findByRole("button", { name: "View Build bot details" }));
+      await screen.findByRole("button", { name: "Send Test" });
+      return user;
+    }
+
+    it("tells the admin when the project has no webhooks", async () => {
+      await openWebhooksTab([]);
+      expect(
+        await screen.findByText(/start receiving event notifications for this project/)
+      ).toBeInTheDocument();
+    });
+
+    it("creates a webhook without offering a project choice and shows its secret once", async () => {
+      mockApiPost.mockResolvedValue({ webhook: { ...webhook, secret: "whsec_new" } });
+      const user = await openWebhooksTab();
+      await user.click(await screen.findByRole("button", { name: "Create Webhook" }));
+      const dialog = screen.getByRole("dialog");
+      expect(within(dialog).getByLabelText("Name")).toBeInTheDocument();
+      expect(within(dialog).queryByLabelText("Project scope")).not.toBeInTheDocument();
+      expect(
+        within(dialog).getByRole("checkbox", { name: "workspace.member_joined" })
+      ).toBeDisabled();
+
+      await user.type(within(dialog).getByLabelText("Name"), "Build bot");
+      await user.type(within(dialog).getByLabelText("URL"), "https://example.com/hook");
+      await user.click(within(dialog).getByRole("checkbox", { name: "task.created" }));
+      await user.click(within(dialog).getByRole("button", { name: "Create Webhook" }));
+
+      await user.click(await within(dialog).findByRole("button", { name: "Show secret" }));
+      expect(within(dialog).getByText("whsec_new")).toBeInTheDocument();
+      expect(mockApiPost).toHaveBeenCalledWith(LIST_URL, {
+        name: "Build bot",
+        url: "https://example.com/hook",
+        events: ["task.created"],
+      });
+      await user.click(within(dialog).getByRole("button", { name: "Done" }));
+      expect(screen.queryByText("whsec_new")).not.toBeInTheDocument();
+    });
+
+    it("shows deliveries without a scope, which is always this project", async () => {
+      await openDetail();
+      expect(screen.getByRole("cell", { name: "task.completed" })).toBeInTheDocument();
+      expect(screen.getByText("Subscribed Events")).toBeInTheDocument();
+      expect(screen.queryByText("Scope")).not.toBeInTheDocument();
+    });
+
+    it("disables a webhook without sending a project", async () => {
+      mockApiPatch.mockResolvedValue({ webhook: { ...webhook, active: false } });
+      const user = await openDetail();
+      await user.click(screen.getByRole("button", { name: "Edit" }));
+      const dialog = screen.getByRole("dialog");
+      await user.click(within(dialog).getByRole("checkbox", { name: "Active" }));
+      await user.click(within(dialog).getByRole("button", { name: "Save Changes" }));
+
+      await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+      expect(mockApiPatch.mock.calls).toStrictEqual([
+        [
+          `${LIST_URL}/wh-1`,
+          {
+            name: "Build bot",
+            url: "https://example.com/hook",
+            events: ["task.created", "task.updated"],
+            active: false,
+          },
+        ],
+      ]);
+    });
+
+    it("returns to the list after deleting", async () => {
+      const user = await openDetail();
+      await user.click(screen.getByRole("button", { name: "Delete" }));
+      await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
+      expect(await screen.findByRole("button", { name: "Create Webhook" })).toBeInTheDocument();
+      expect(mockApiDelete).toHaveBeenCalledWith(`${LIST_URL}/wh-1`);
+    });
+
+    it("disables every write while offline", async () => {
+      await openDetail();
+      act(() => onlineManager.setOnline(false));
+      try {
+        for (const name of ["Edit", "Send Test", "Delete"]) {
+          const button = screen.getByRole("button", { name });
+          expect(button).toBeDisabled();
+          expect(button).toHaveAttribute("title", "Needs a connection");
+        }
+      } finally {
+        act(() => onlineManager.setOnline(true));
+      }
     });
   });
 });

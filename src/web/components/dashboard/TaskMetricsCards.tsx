@@ -11,23 +11,10 @@ interface TaskCounts {
 
 interface TaskMetricsCardsProps {
   taskCounts: TaskCounts;
-  /**
-   * Additional stat cards rendered after the three core metric cards.
-   * The workspace dashboard uses this to append Active Projects and Total Cost cards.
-   */
   extraCards?: ReactNode;
-  /** CSS class name applied to the grid container for layout customization. */
   gridClassName?: string;
 }
 
-/**
- * Renders the three core task-metric stat cards shared by both the workspace
- * and project dashboards: Active Tasks, Completed, and Completion Rate.
- *
- * The `extraCards` slot lets the workspace dashboard append its additional
- * cards (Active Projects, Total Cost) while keeping the common cards
- * as a single source of truth.
- */
 function TaskMetricsCards({ taskCounts, extraCards, gridClassName }: TaskMetricsCardsProps) {
   const { activeCount, completedCount, totalCount } = taskCounts;
   const completionRate = totalCount > 0 ? Math.round((completedCount / totalCount) * 100) : 0;

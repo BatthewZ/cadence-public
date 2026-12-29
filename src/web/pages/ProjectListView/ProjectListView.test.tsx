@@ -1,17 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Task, TaskGroup } from "@/web/contexts/ProjectContext";
-
-// ---------------------------------------------------------------------------
-// Mocks
-// ---------------------------------------------------------------------------
+import type { ProjectMember, Task, TaskGroup } from "@/shared/types/api";
+import { DEFAULT_WORKSPACE_POLICY } from "@/shared/types/workspace-policy";
+import { projectMembersQuery } from "@/web/lib/queries";
+import { projectMemberFixture, taskFixture, taskGroupFixture } from "@/web/test-fixtures";
 
 const mockUseProject = vi.fn();
+const selfRole = vi.hoisted(() => ({ workspace: "owner" }));
+let roster: ProjectMember[] = [];
+let queryClient: QueryClient;
 
 vi.mock("@/web/contexts/ProjectContext", () => ({
   useProject: (): unknown => mockUseProject(),
@@ -19,37 +21,38 @@ vi.mock("@/web/contexts/ProjectContext", () => ({
 
 vi.mock("@/web/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({
-    workspace: { id: "ws-1", name: "Test Workspace", slug: "test" },
+    workspace: {
+      id: "ws-1",
+      name: "Test Workspace",
+      slug: "test",
+      policy: DEFAULT_WORKSPACE_POLICY,
+    },
+    role: selfRole.workspace,
     members: [
       {
         id: "member-1",
         userId: "user-1",
+        role: selfRole.workspace,
         user: { name: "Alice Smith", image: null },
       },
       {
         id: "member-2",
         userId: "user-2",
+        role: "member",
         user: { name: "Bob Jones", image: null },
       },
     ],
-    teams: [],
     refetch: vi.fn(),
   }),
 }));
 
-// `use-task-filters` is deliberately NOT mocked. The click-to-filter cells
-// write filter state to the URL via the real hook, and the URL is the single
-// source of truth shared with every other filter surface (TaskFilterBar,
-// FilterChips, board view). Mocking the hook would let a drift between the
-// mock and the real export surface (e.g. a missing `setFilter`) pass silently;
-// with the real hook, tests assert the actual URL contract end-to-end. The
-// hook only needs a router, which MemoryRouter in the wrapper provides, and
-// with no filter params in the URL it returns all tasks unfiltered — so the
-// pre-existing tests behave identically to when the hook was mocked.
+vi.mock("@/web/lib/auth/auth-client", () => ({
+  useSession: () => ({ data: { user: { id: "user-1" } } }),
+}));
 
 vi.mock("@/web/lib/api/client", () => ({
   api: Object.assign(vi.fn(), {
-    get: vi.fn(),
+    get: vi.fn(() => new Promise(() => {})),
     post: vi.fn(),
     put: vi.fn(),
     patch: vi.fn(),
@@ -61,7 +64,6 @@ vi.mock("@/web/components/ui/ToastContext", () => ({
   useToast: () => ({ toast: vi.fn() }),
 }));
 
-// Polyfill browser APIs missing in jsdom
 class ResizeObserverStub {
   observe() {}
   unobserve() {}
@@ -91,38 +93,29 @@ Object.defineProperty(window, "matchMedia", {
   })),
 });
 
-// Dynamic import so mocks are registered before the module loads
 const { default: ProjectListView } = await import("./ProjectListView");
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function makeTask(overrides: Partial<Task> & { id: string; title: string }): Task {
-  return {
+  return taskFixture({
     taskGroupId: "group-1",
-    priority: "none",
-    completed: false,
     position: "000001",
     ...overrides,
-  };
+  });
 }
 
 function makeTaskGroup(overrides: Partial<TaskGroup> & { id: string; name: string }): TaskGroup {
-  return {
-    isCompletionGroup: false,
-    position: "000001",
-    ...overrides,
-  };
+  return taskGroupFixture({ position: "000001", ...overrides });
 }
 
 function setupProjectMock(
   tasks: Task[],
-  taskGroups: TaskGroup[] = [makeTaskGroup({ id: "group-1", name: "To Do" })]
+  taskGroups: TaskGroup[] = [makeTaskGroup({ id: "group-1", name: "To Do" })],
+  members: ProjectMember[] = []
 ) {
+  roster = members;
   mockUseProject.mockReturnValue({
     project: { id: "proj-1", name: "Test Project", status: "active", workspaceId: "ws-1" },
-    members: [],
+    members,
     taskGroups,
     tasks,
     refetchTasks: vi.fn(),
@@ -130,20 +123,12 @@ function setupProjectMock(
     refetch: vi.fn(),
     updateProject: vi.fn(),
     updateTask: vi.fn(),
-    removeTask: vi.fn(),
-    addTask: vi.fn(),
     updateTaskGroup: vi.fn(),
     removeTaskGroup: vi.fn(),
     addTaskGroup: vi.fn(),
   });
 }
 
-/**
- * Renders the current router search string so tests can assert on the URL
- * filter state written by click-to-filter cells. Asserting on the URL (rather
- * than on mock call args) verifies the real contract: filters live in the URL
- * so they are shareable and stay in sync across all filter surfaces.
- */
 function LocationProbe() {
   const location = useLocation();
   return <div data-testid="location-search">{location.search}</div>;
@@ -154,13 +139,18 @@ function getSearchParams(): URLSearchParams {
   return new URLSearchParams(search);
 }
 
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
+function loadRoster() {
+  queryClient.setQueryData(projectMembersQuery("proj-1").queryKey, { members: roster });
+}
+
+function createWrapper(url: string) {
+  queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
   });
+  if (roster.length > 0) loadRoster();
   return function Wrapper({ children }: { children: ReactNode }) {
     return (
-      <MemoryRouter>
+      <MemoryRouter initialEntries={[url]}>
         <QueryClientProvider client={queryClient}>
           {children}
           <LocationProbe />
@@ -170,17 +160,13 @@ function createWrapper() {
   };
 }
 
-/**
- * Sets the search input value in one shot via fireEvent.change, avoiding
- * the per-keystroke overhead of userEvent.type which causes timeouts in jsdom.
- */
 function setSearchValue(value: string) {
   const searchInput = screen.getByRole("searchbox");
   fireEvent.change(searchInput, { target: { value } });
 }
 
-function renderComponent() {
-  const Wrapper = createWrapper();
+function renderComponent(url = "/") {
+  const Wrapper = createWrapper(url);
   return render(
     <Wrapper>
       <ProjectListView />
@@ -188,11 +174,8 @@ function renderComponent() {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 beforeEach(() => {
+  selfRole.workspace = "owner";
   vi.clearAllMocks();
 });
 
@@ -201,9 +184,6 @@ afterEach(() => {
 });
 
 describe("ProjectListView", () => {
-  // -------------------------------------------------------------------------
-  // 1. Renders DataTable with task columns (name, status, priority, due date)
-  // -------------------------------------------------------------------------
   describe("renders DataTable with task columns", () => {
     it("displays column headers for Title, Group, Assigned to, Priority, Status, Due Date", () => {
       setupProjectMock([makeTask({ id: "t-1", title: "First task" })]);
@@ -224,7 +204,7 @@ describe("ProjectListView", () => {
           title: "Design mockups",
           priority: "high",
           taskGroupId: "group-1",
-          dueDate: "2026-04-15",
+          dueDate: "2026-04-15T00:00:00.000Z",
         }),
       ];
       const groups = [makeTaskGroup({ id: "group-1", name: "In Progress" })];
@@ -234,8 +214,7 @@ describe("ProjectListView", () => {
       expect(screen.getByText("Design mockups")).toBeInTheDocument();
       expect(screen.getByText("High")).toBeInTheDocument();
       expect(screen.getByText("In Progress")).toBeInTheDocument();
-      // Due date gets formatted via toLocaleDateString — just check it's not "-"
-      const dateCell = screen.getByText(new Date("2026-04-15").toLocaleDateString());
+      const dateCell = screen.getByText(new Date(2026, 3, 15).toLocaleDateString());
       expect(dateCell).toBeInTheDocument();
     });
 
@@ -274,11 +253,8 @@ describe("ProjectListView", () => {
       setupProjectMock(tasks, []);
       renderComponent();
 
-      // Both group column and due date column render "-" when empty,
-      // so we verify at least one muted dash exists for the group column.
       const dashes = screen.getAllByText("-");
       expect(dashes.length).toBeGreaterThanOrEqual(1);
-      // The group dash has the text-fg-muted class
       const groupDash = dashes.find((el) => el.classList.contains("text-fg-muted"));
       expect(groupDash).toBeDefined();
     });
@@ -288,15 +264,11 @@ describe("ProjectListView", () => {
       setupProjectMock(tasks);
       renderComponent();
 
-      // formatDate returns "-" for null/undefined
       const dashes = screen.getAllByText("-");
       expect(dashes.length).toBeGreaterThanOrEqual(1);
     });
   });
 
-  // -------------------------------------------------------------------------
-  // 2. Shows empty state when project has no tasks
-  // -------------------------------------------------------------------------
   describe("empty state", () => {
     it('shows "No tasks yet" empty state when project has zero tasks', () => {
       setupProjectMock([]);
@@ -311,10 +283,8 @@ describe("ProjectListView", () => {
       setupProjectMock(tasks);
       renderComponent();
 
-      // Verify the task is initially visible
       expect(screen.getByText("Build feature")).toBeInTheDocument();
 
-      // Set a search query that matches nothing
       setSearchValue("zzzzz nonexistent");
 
       expect(screen.getByText("No matching tasks")).toBeInTheDocument();
@@ -322,9 +292,6 @@ describe("ProjectListView", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // 3. Search/filter input filters displayed tasks
-  // -------------------------------------------------------------------------
   describe("search filtering", () => {
     it("filters tasks by title when search value changes", () => {
       const tasks = [
@@ -335,7 +302,6 @@ describe("ProjectListView", () => {
       setupProjectMock(tasks);
       renderComponent();
 
-      // All tasks visible initially
       expect(screen.getByText("Design mockups")).toBeInTheDocument();
       expect(screen.getByText("Implement API")).toBeInTheDocument();
       expect(screen.getByText("Write tests")).toBeInTheDocument();
@@ -397,11 +363,9 @@ describe("ProjectListView", () => {
       setupProjectMock(tasks);
       renderComponent();
 
-      // Filter to only Alpha
       setSearchValue("Alpha");
       expect(screen.queryByText("Beta task")).not.toBeInTheDocument();
 
-      // Clear the search
       setSearchValue("");
 
       expect(screen.getByText("Alpha task")).toBeInTheDocument();
@@ -409,9 +373,6 @@ describe("ProjectListView", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // 4. Bulk action bar appears when tasks are selected
-  // -------------------------------------------------------------------------
   describe("bulk selection and action bar", () => {
     it("shows bulk action bar with selection count when tasks are selected via checkbox", async () => {
       const user = userEvent.setup();
@@ -422,7 +383,6 @@ describe("ProjectListView", () => {
       setupProjectMock(tasks);
       renderComponent();
 
-      // The DataTable renders checkboxes with aria-label "Select row <key>"
       const checkbox1 = screen.getByRole("checkbox", { name: "Select row t-1" });
       await user.click(checkbox1);
 
@@ -430,7 +390,6 @@ describe("ProjectListView", () => {
         expect(screen.getByText("1 selected")).toBeInTheDocument();
       });
 
-      // The bulk action toolbar should be visible
       const toolbar = screen.getByRole("toolbar", { name: "Bulk actions" });
       expect(toolbar).toBeInTheDocument();
     });
@@ -464,13 +423,11 @@ describe("ProjectListView", () => {
 
       const checkbox = screen.getByRole("checkbox", { name: "Select row t-1" });
 
-      // Select
       await user.click(checkbox);
       await waitFor(() => {
         expect(screen.getByText("1 selected")).toBeInTheDocument();
       });
 
-      // Deselect
       await user.click(checkbox);
       await waitFor(() => {
         expect(screen.queryByText(/selected/)).not.toBeInTheDocument();
@@ -496,9 +453,6 @@ describe("ProjectListView", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // 6. Status indicators show correct visual treatment
-  // -------------------------------------------------------------------------
   describe("status indicators", () => {
     it('shows "Done" status with success styling for completed tasks', () => {
       const tasks = [makeTask({ id: "t-1", title: "Completed task", completed: true })];
@@ -507,7 +461,6 @@ describe("ProjectListView", () => {
 
       const doneStatus = screen.getByText("Done");
       expect(doneStatus).toBeInTheDocument();
-      // Verify success color class on the parent span
       const statusSpan = doneStatus.closest("span");
       expect(statusSpan).toHaveClass("text-status-success");
     });
@@ -560,9 +513,6 @@ describe("ProjectListView", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // 7. Click-to-filter: priority badges and assignee cells toggle URL filters
-  // -------------------------------------------------------------------------
   describe("click-to-filter", () => {
     it("clicking the priority badge toggles the priority URL param (XOR)", async () => {
       const user = userEvent.setup();
@@ -576,11 +526,9 @@ describe("ProjectListView", () => {
       await user.click(screen.getByRole("button", { name: "Filter by priority: High" }));
 
       expect(getSearchParams().get("priority")).toBe("high");
-      // The real hook applies the filter, so only the high task remains.
       expect(screen.getByText("High task")).toBeInTheDocument();
       expect(screen.queryByText("Low task")).not.toBeInTheDocument();
 
-      // Second click XORs the value back out: param removed, list restored.
       await user.click(screen.getByRole("button", { name: "Filter by priority: High" }));
 
       expect(getSearchParams().get("priority")).toBeNull();
@@ -642,11 +590,9 @@ describe("ProjectListView", () => {
 
       const params = getSearchParams();
       expect(params.get("task")).toBeNull();
-      // Sanity: both filter dimensions did engage (clicks landed on real cells).
       expect(params.get("priority")).toBe("high");
       expect(params.get("assignee")).toBe("user-1");
 
-      // The title button remains the one and only way to open the detail panel.
       await user.click(screen.getByRole("button", { name: "High task" }));
       expect(getSearchParams().get("task")).toBe("t-1");
     });
@@ -664,10 +610,136 @@ describe("ProjectListView", () => {
 
       await user.click(screen.getByRole("button", { name: "Filter by priority: High" }));
 
-      // The filter engaged without toggling or clearing the row selection.
       expect(getSearchParams().get("priority")).toBe("high");
       expect(screen.getByText("1 selected")).toBeInTheDocument();
       expect(screen.getByRole("checkbox", { name: "Select row t-1" })).toBeChecked();
     });
+  });
+
+  describe("due dates", () => {
+    it.each(["America/New_York", "Australia/Sydney"])("shows the stored day in %s", (zone) => {
+      vi.stubEnv("TZ", zone);
+      setupProjectMock([
+        makeTask({ id: "t-1", title: "Saved", dueDate: "2026-04-15T00:00:00.000Z" }),
+        makeTask({ id: "t-2", title: "Unsent", dueDate: "2026-04-15" }),
+      ]);
+      renderComponent();
+
+      expect(screen.getAllByText(new Date(2026, 3, 15).toLocaleDateString())).toHaveLength(2);
+      vi.unstubAllEnvs();
+    });
+  });
+
+  describe("sorting", () => {
+    async function sortBy(header: string) {
+      const user = userEvent.setup();
+      const titles = () =>
+        screen.getAllByRole("button", { name: /^Row / }).map((b) => b.textContent?.slice(4));
+      await user.click(screen.getByText(header));
+      const asc = titles();
+      await user.click(screen.getByText(header));
+      return { asc, desc: titles() };
+    }
+
+    it("orders priority by urgency, with no priority last both ways", async () => {
+      setupProjectMock(
+        (["none", "low", "urgent", "medium", "high"] as const).map((priority) =>
+          makeTask({ id: priority, title: `Row ${priority}`, priority })
+        )
+      );
+      renderComponent();
+
+      expect(await sortBy("Priority")).toEqual({
+        asc: ["urgent", "high", "medium", "low", "none"],
+        desc: ["low", "medium", "high", "urgent", "none"],
+      });
+    });
+
+    it("orders columns by name, not id", async () => {
+      setupProjectMock(
+        [
+          makeTask({ id: "t-1", title: "Row gone", taskGroupId: "deleted" }),
+          makeTask({ id: "t-2", title: "Row todo", taskGroupId: "a" }),
+          makeTask({ id: "t-3", title: "Row backlog", taskGroupId: "b" }),
+        ],
+        [
+          makeTaskGroup({ id: "a", name: "To Do" }),
+          makeTaskGroup({ id: "b", name: "Backlog", position: "000002" }),
+        ]
+      );
+      renderComponent();
+
+      expect(await sortBy("Group")).toEqual({
+        asc: ["backlog", "todo", "gone"],
+        desc: ["todo", "backlog", "gone"],
+      });
+    });
+
+    it("orders people by the name shown, with unassigned last both ways", async () => {
+      setupProjectMock([
+        makeTask({ id: "t-1", title: "Row nobody", assigneeId: null }),
+        makeTask({ id: "t-2", title: "Row left", assigneeId: "a-former-member" }),
+        makeTask({ id: "t-3", title: "Row bob", assigneeId: "user-2" }),
+        makeTask({ id: "t-4", title: "Row alice", assigneeId: "user-1" }),
+      ]);
+      renderComponent();
+
+      expect(await sortBy("Assigned to")).toEqual({
+        asc: ["alice", "bob", "left", "nobody"],
+        desc: ["left", "bob", "alice", "nobody"],
+      });
+    });
+
+    it("orders saved and unsent due dates together, with undated last both ways", async () => {
+      setupProjectMock([
+        makeTask({ id: "t-1", title: "Row undated", dueDate: null }),
+        makeTask({ id: "t-2", title: "Row second", dueDate: "2026-04-15T00:00:00.000Z" }),
+        makeTask({ id: "t-3", title: "Row third", dueDate: "2026-04-16" }),
+        makeTask({ id: "t-4", title: "Row first", dueDate: "2026-04-14" }),
+      ]);
+      renderComponent();
+
+      expect(await sortBy("Due Date")).toEqual({
+        asc: ["first", "second", "third", "undated"],
+        desc: ["third", "second", "first", "undated"],
+      });
+    });
+  });
+
+  describe("permissions", () => {
+    const viewer = [projectMemberFixture({ userId: "user-1", role: "viewer" })];
+
+    it("gives a viewer nothing to select", () => {
+      selfRole.workspace = "member";
+      setupProjectMock([makeTask({ id: "t-1", title: "Read me" })], undefined, viewer);
+      renderComponent();
+
+      expect(screen.getByText("Read me")).toBeInTheDocument();
+      expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+    });
+
+    it("drops a selection made before permissions loaded", async () => {
+      const user = userEvent.setup();
+      selfRole.workspace = "member";
+      const tasks = [makeTask({ id: "t-1", title: "Read me" })];
+      setupProjectMock(tasks);
+      renderComponent();
+      await user.click(screen.getByRole("checkbox", { name: "Select row t-1" }));
+      expect(screen.getByRole("toolbar", { name: "Bulk actions" })).toBeInTheDocument();
+
+      roster = viewer;
+      act(loadRoster);
+      await waitFor(() => expect(screen.queryByRole("checkbox")).not.toBeInTheDocument());
+      expect(screen.queryByRole("toolbar", { name: "Bulk actions" })).not.toBeInTheDocument();
+    });
+  });
+
+  it("says filters are hiding every task rather than that there are none", () => {
+    setupProjectMock([makeTask({ id: "t-1", title: "Low task", priority: "low" })]);
+    renderComponent("/?priority=urgent");
+
+    expect(screen.queryByText("No tasks yet")).not.toBeInTheDocument();
+    expect(screen.getByText("No matching tasks")).toBeInTheDocument();
+    expect(screen.getByText("Try changing or clearing your filters.")).toBeInTheDocument();
   });
 });

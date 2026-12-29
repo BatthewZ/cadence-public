@@ -17,9 +17,7 @@ export interface WorkspaceActivityItem {
   oldValue: string | null;
   newValue: string | null;
   createdAt: string;
-  /** Set when the action was performed by a Personal Access Token. */
   apiTokenId: string | null;
-  /** Display name of the token, joined server-side; null when no token or token deleted. */
   tokenName: string | null;
 }
 
@@ -33,11 +31,12 @@ const ACTIVITY_LIMIT = 15;
 export function useWorkspaceActivity(workspaceId: string) {
   return useInfiniteQuery<WorkspaceActivityPage>({
     queryKey: queryKeys.workspaces.activity(workspaceId),
-    queryFn: ({ pageParam }) => {
+    queryFn: ({ pageParam, signal }) => {
       const params = new URLSearchParams({ limit: String(ACTIVITY_LIMIT) });
       if (pageParam) params.set("cursor", pageParam as string);
       return api.get<WorkspaceActivityPage>(
-        `/api/workspaces/${workspaceId}/activity?${params.toString()}`
+        `/api/workspaces/${workspaceId}/activity?${params.toString()}`,
+        { signal }
       );
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,

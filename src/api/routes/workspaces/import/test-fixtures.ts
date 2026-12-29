@@ -12,24 +12,9 @@ import { EXPORT_FORMAT, EXPORT_FORMAT_VERSION } from "../../../../shared/schemas
 import type { ImportDocument } from "../../../../shared/schemas/workspace-import";
 import { importDocumentSchema } from "../../../../shared/schemas/workspace-import";
 
-/**
- * Shared fixture builders for the import parse/executor tests.
- *
- * Every builder produces CONTRACT-VALID data by default (and `makeDoc`
- * enforces it with a real `importDocumentSchema.parse`) — important because
- * the executor's stated precondition is "validated document": a fixture
- * that drifted from the schema would test an input the engine never
- * receives in production. Constraint-violation injections (duplicate
- * positions etc.) stay Zod-valid on purpose — that is exactly the class of
- * failure the compensating-delete path exists for.
- */
-
 export const ISO = "2026-01-15T10:00:00.000Z";
 
 let positionCounter = 0;
-/** Unique ascending fractional-index-compatible positions — the task/group/
- *  subtask tables have UNIQUE (parent, position) indexes, so fixtures must
- *  never default to a shared constant. */
 export function nextPos(): string {
   positionCounter += 1;
   return `a${String(positionCounter).padStart(6, "0")}`;
@@ -143,16 +128,10 @@ export function makeProject(overrides: Partial<ExportedProject> = {}): ExportedP
   };
 }
 
-/**
- * Build a contract-valid {@link ImportDocument} — parsed through the real
- * schema so a fixture that drifts from the contract fails the test that
- * uses it instead of silently testing an impossible input.
- */
 export function makeDoc(projects: ExportedProject[], users: ExportedUser[] = []): ImportDocument {
   return importDocumentSchema.parse({ users, projects });
 }
 
-/** Full Cadence export envelope for parse-level tests. */
 export function makeExportFile(overrides: Partial<WorkspaceExport> = {}): WorkspaceExport {
   return {
     format: EXPORT_FORMAT,
@@ -175,8 +154,6 @@ export function makeExportFile(overrides: Partial<WorkspaceExport> = {}): Worksp
   };
 }
 
-/** Minimal Trello single-board export SHAPE — enough for the sniffer; full
- *  board semantics belong to the converter unit's own tests. */
 export function makeTrelloBoard(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: "trello-board-1",

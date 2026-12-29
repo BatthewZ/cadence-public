@@ -1,13 +1,10 @@
 import { type ExternalValue, observable } from "./observable";
 
 export interface InstallState {
-  /** The browser offered installation (`beforeinstallprompt`) and we hold the event. */
   canPrompt: boolean;
-  /** Running as an installed app, or just installed. */
   installed: boolean;
 }
 
-/** The manual install route for one browser, shown when it offers no dialog. */
 export interface InstallHelp {
   title: string;
   steps: string[];
@@ -15,7 +12,6 @@ export interface InstallHelp {
 
 export type InstallOutcome = "accepted" | "dismissed" | "unavailable";
 
-/** Chromium's install event; not in lib.dom. */
 interface BeforeInstallPromptEvent extends Event {
   prompt(): Promise<void>;
   readonly userChoice: Promise<{ outcome: "accepted" | "dismissed" }>;
@@ -33,16 +29,12 @@ const state = observable<InstallState>({ canPrompt: false, installed: false });
 export const installState: ExternalValue<InstallState> = state;
 let capturing = false;
 
-/**
- * Starts listening for `beforeinstallprompt` / `appinstalled`, once. Run before React renders:
- * Chromium can fire the event before any "Install app" control has mounted.
- */
 export function captureInstallPrompt(): void {
   if (capturing || typeof window === "undefined") return;
   capturing = true;
   state.set({ canPrompt: false, installed: isStandalone() });
   window.addEventListener("beforeinstallprompt", (e) => {
-    e.preventDefault(); // no mini-infobar; the app's own "Install app" offers it
+    e.preventDefault();
     deferred = e as BeforeInstallPromptEvent;
     state.set({ canPrompt: true, installed: false });
   });
@@ -52,7 +44,6 @@ export function captureInstallPrompt(): void {
   });
 }
 
-/** Shows the browser's install dialog. The event is single-use either way. */
 export async function promptInstall(): Promise<InstallOutcome> {
   const e = deferred;
   if (!e) return "unavailable";
@@ -64,7 +55,7 @@ export async function promptInstall(): Promise<InstallOutcome> {
     if (outcome === "accepted") state.set({ canPrompt: false, installed: true });
     return outcome;
   } catch {
-    // A stale event (the browser already used it) throws; the caller shows the manual route.
+    // a prompt the browser has already used throws; the caller shows the manual steps.
     return "unavailable";
   }
 }
@@ -72,21 +63,14 @@ export async function promptInstall(): Promise<InstallOutcome> {
 const IOS_DEVICE = /iPad|iPhone|iPod/;
 const OTHER_IOS_BROWSER = /CriOS|FxiOS|EdgiOS/;
 
-/** iOS, or iPadOS, which reports "Macintosh" and is told apart from a Mac by its touch points. */
 function isIos(ua: string, touchPoints: number): boolean {
   return IOS_DEVICE.test(ua) || (/Macintosh/.test(ua) && touchPoints > 1);
 }
 
-/** iOS Safari never fires `beforeinstallprompt`; installing is Share → Add to Home Screen. */
 export function isIosSafari(ua: string, touchPoints: number): boolean {
   return isIos(ua, touchPoints) && /Safari/.test(ua) && !OTHER_IOS_BROWSER.test(ua);
 }
 
-/**
- * What to tell someone who taps "Install app" when the browser offered no dialog: the manual
- * route for their browser, or why it can't work here (an insecure origin, e.g. a phone on a
- * laptop's LAN dev server).
- */
 export function installHelp(env: {
   ua: string;
   secure: boolean;
@@ -103,8 +87,6 @@ export function installHelp(env: {
       ],
     };
   }
-  // Chrome, Firefox and Edge on iOS, and in-app browsers (WKWebViews with no Safari token):
-  // only Safari can add to the Home Screen.
   if (iOS && !isIosSafari(ua, touchPoints)) {
     return {
       title: "Install with Safari",
@@ -144,7 +126,6 @@ export function installHelp(env: {
   };
 }
 
-/** `installHelp` for this browser. */
 export function currentInstallHelp(): InstallHelp {
   return installHelp({
     ua: navigator.userAgent,

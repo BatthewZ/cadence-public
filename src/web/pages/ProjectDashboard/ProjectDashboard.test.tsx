@@ -1,15 +1,12 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ProjectDashboardData } from "@/web/hooks/use-project-dashboard";
-
-// ---------------------------------------------------------------------------
-// Mocks
-// ---------------------------------------------------------------------------
+import { dueDateInDays } from "@/web/test-fixtures";
 
 vi.mock("@/web/lib/api/client", () => ({
   api: Object.assign(vi.fn(), {
@@ -53,7 +50,6 @@ vi.mock("@/web/contexts/WorkspaceContext", () => ({
         user: { id: "user-2", name: "Bob", email: "bob@test.com" },
       },
     ],
-    teams: [],
     projects: [],
     refetch: vi.fn(),
   }),
@@ -93,8 +89,7 @@ vi.mock("@/web/hooks/use-project-activity", () => ({
   useProjectActivity: (): unknown => mockUseProjectActivity(),
 }));
 
-// Stub TaskDetailDialog so it renders a lightweight marker we can assert on
-vi.mock("@/web/components/ui/TaskDetailDialog", () => ({
+vi.mock("@/web/components/task/TaskDetailDialog", () => ({
   TaskDetailDialog: ({
     taskId,
     open,
@@ -113,7 +108,6 @@ vi.mock("@/web/components/ui/TaskDetailDialog", () => ({
     ) : null,
 }));
 
-// Polyfill browser APIs missing in jsdom
 class ResizeObserverStub {
   observe() {}
   unobserve() {}
@@ -132,7 +126,6 @@ globalThis.IntersectionObserver =
 Object.defineProperty(window, "matchMedia", {
   writable: true,
   value: vi.fn().mockImplementation((query: string) => ({
-    // Return true for prefers-reduced-motion so StatCard shows final values immediately
     matches: query.includes("prefers-reduced-motion") ? true : false,
     media: query,
     onchange: null,
@@ -144,12 +137,7 @@ Object.defineProperty(window, "matchMedia", {
   })),
 });
 
-// Dynamic import after mocks are set up
 const { default: ProjectDashboard } = await import("./ProjectDashboard");
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -202,7 +190,7 @@ function makeDashboardData(overrides: Partial<ProjectDashboardData> = {}): Proje
         title: "Finish documentation",
         completed: false,
         priority: "high",
-        dueDate: new Date(Date.now() + 2 * 86400000).toISOString(),
+        dueDate: dueDateInDays(2),
         assigneeId: "user-1",
         taskGroupId: "tg-1",
         taskGroupName: "To Do",
@@ -212,7 +200,7 @@ function makeDashboardData(overrides: Partial<ProjectDashboardData> = {}): Proje
         title: "Deploy staging",
         completed: false,
         priority: "medium",
-        dueDate: new Date(Date.now() + 5 * 86400000).toISOString(),
+        dueDate: dueDateInDays(5),
         assigneeId: "user-2",
         taskGroupId: "tg-2",
         taskGroupName: "In Progress",
@@ -223,7 +211,7 @@ function makeDashboardData(overrides: Partial<ProjectDashboardData> = {}): Proje
         id: "task-overdue-1",
         title: "Fix critical bug",
         priority: "urgent",
-        dueDate: new Date(Date.now() - 3 * 86400000).toISOString(),
+        dueDate: dueDateInDays(-3),
         assigneeId: "user-1",
         assigneeName: "Alice",
         assigneeImage: null,
@@ -310,10 +298,6 @@ function renderDashboard() {
   return render(<ProjectDashboard />, { wrapper: createWrapper() });
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 beforeEach(() => {
   vi.clearAllMocks();
   setupProjectMock();
@@ -321,25 +305,16 @@ beforeEach(() => {
 });
 
 describe("ProjectDashboard", () => {
-  // -------------------------------------------------------------------------
-  // Loading state
-  // -------------------------------------------------------------------------
   describe("loading state", () => {
     it("renders skeleton placeholders while data is loading", () => {
       setupDashboardMock(null, { isLoading: true });
       renderDashboard();
 
-      // The skeleton includes stat card placeholders. There are 3 stat card
-      // skeletons, each with a label skeleton (w-24) and a value skeleton (w-16).
-      // We can verify the skeleton is present by looking for the skeleton cards.
       const skeletons = document.querySelectorAll("[class*='skeleton']");
       expect(skeletons.length).toBeGreaterThan(0);
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Error state
-  // -------------------------------------------------------------------------
   describe("error state", () => {
     it("shows error empty state when dashboard fails to load", () => {
       setupDashboardMock(null, { isError: true });
@@ -358,9 +333,6 @@ describe("ProjectDashboard", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Stat cards
-  // -------------------------------------------------------------------------
   describe("stat cards", () => {
     it("renders active tasks, completed, and completion rate stat cards", () => {
       const data = makeDashboardData({
@@ -381,7 +353,6 @@ describe("ProjectDashboard", () => {
       setupDashboardMock(data);
       renderDashboard();
 
-      // 4/10 = 40%
       expect(screen.getByText("40%")).toBeInTheDocument();
     });
 
@@ -396,9 +367,6 @@ describe("ProjectDashboard", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Overdue tasks
-  // -------------------------------------------------------------------------
   describe("overdue tasks section", () => {
     it("renders overdue tasks with priority badges and assignee avatars", () => {
       const data = makeDashboardData();
@@ -410,6 +378,22 @@ describe("ProjectDashboard", () => {
       expect(screen.getByText("urgent")).toBeInTheDocument();
     });
 
+    it("moves edited tasks out of the lists their new values rule out", () => {
+      const { overdueTasks, upcomingTasks } = makeDashboardData();
+      const postponed = { ...overdueTasks[0], title: "Postponed", dueDate: dueDateInDays(9) };
+      const ticked = { ...overdueTasks[0], id: "o-2", title: "Ticked", completed: true };
+      const undated = { ...upcomingTasks[0], id: "u-2", title: "Undated", dueDate: "" };
+      const kept = { ...upcomingTasks[1], title: "Kept" };
+      setupDashboardMock(
+        makeDashboardData({ overdueTasks: [postponed, ticked], upcomingTasks: [undated, kept] })
+      );
+      renderDashboard();
+
+      expect(screen.getByText("Kept")).toBeInTheDocument();
+      expect(screen.queryByText("Overdue")).not.toBeInTheDocument();
+      expect(screen.queryByText("Undated")).not.toBeInTheDocument();
+    });
+
     it("does not render overdue section when there are no overdue tasks", () => {
       const data = makeDashboardData({ overdueTasks: [] });
       setupDashboardMock(data);
@@ -419,9 +403,59 @@ describe("ProjectDashboard", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Budget & Costs section
-  // -------------------------------------------------------------------------
+  describe("a deadline that passes while the page is open", () => {
+    const section = (heading: string) =>
+      within(screen.getByText(heading).parentElement!.parentElement!);
+
+    beforeEach(() => {
+      vi.useFakeTimers({ now: new Date("2026-03-04T23:59:30.000Z") });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    const dueToday = () => ({
+      ...makeDashboardData().upcomingTasks[0],
+      title: "Send the invoice",
+      dueDate: "2026-03-04T00:00:00.000Z",
+    });
+    const late = (count: number) =>
+      Array.from({ length: count }, (_, i) => ({
+        ...makeDashboardData().overdueTasks[0],
+        id: `late-${i}`,
+        title: `Late ${i}`,
+        dueDate: "2026-03-01T00:00:00.000Z",
+      }));
+
+    it("moves the task from Upcoming Deadlines to Overdue, with its assignee", () => {
+      setupDashboardMock(makeDashboardData({ overdueTasks: late(1), upcomingTasks: [dueToday()] }));
+      renderDashboard();
+      expect(section("Upcoming Deadlines").getByText("Send the invoice")).toBeInTheDocument();
+      expect(section("Overdue").queryByText("Send the invoice")).not.toBeInTheDocument();
+
+      act(() => void vi.advanceTimersByTime(90_000));
+
+      expect(section("Overdue").getByText("2")).toBeInTheDocument();
+      const row = section("Overdue").getByRole("button", { name: /Send the invoice/ });
+      expect(within(row).getByRole("img", { name: "Alice" })).toBeInTheDocument();
+      expect(screen.getAllByText("Send the invoice")).toHaveLength(1);
+      expect(screen.getByText("No upcoming deadlines")).toBeInTheDocument();
+    });
+
+    it.each([
+      { listed: 19, before: "19", after: "20" },
+      { listed: 20, before: "20+", after: "21+" },
+    ])("counts $before before and $after after", ({ listed, before, after }) => {
+      setupDashboardMock(
+        makeDashboardData({ overdueTasks: late(listed), upcomingTasks: [dueToday()] })
+      );
+      renderDashboard();
+      expect(section("Overdue").getByText(before)).toBeInTheDocument();
+      act(() => void vi.advanceTimersByTime(90_000));
+      expect(section("Overdue").getByText(after)).toBeInTheDocument();
+    });
+  });
+
   describe("budget and costs section", () => {
     it("renders budget stats with correct formatted values", () => {
       const data = makeDashboardData({
@@ -458,10 +492,6 @@ describe("ProjectDashboard", () => {
     });
 
     it("renders budget card with budget, spent, and remaining values", () => {
-      // Use values that don't collide: totalCost, completedCost, activeCost
-      // all differ from budget/spent/remaining to avoid duplicate text matches.
-      // Budget = $5,000 (500000 cents), Spent = totalCost = $3,200 (320000),
-      // Remaining = $1,800
       const data = makeDashboardData({
         costAggregation: {
           totalCost: 320000,
@@ -474,10 +504,8 @@ describe("ProjectDashboard", () => {
       setupDashboardMock(data);
       renderDashboard();
 
-      // BudgetCard values: Budget $5,000, Spent $3,200, Remaining $1,800
       expect(screen.getByText("$5,000")).toBeInTheDocument();
       expect(screen.getByText("$1,800")).toBeInTheDocument();
-      // "Spent" and "Remaining" labels within the card
       expect(screen.getByText("Spent")).toBeInTheDocument();
       expect(screen.getByText("Remaining")).toBeInTheDocument();
     });
@@ -496,7 +524,6 @@ describe("ProjectDashboard", () => {
       renderDashboard();
 
       expect(screen.getByText("Over Budget")).toBeInTheDocument();
-      // $500 over
       expect(screen.getByText("$500 over")).toBeInTheDocument();
     });
 
@@ -513,9 +540,6 @@ describe("ProjectDashboard", () => {
       setupDashboardMock(data);
       renderDashboard();
 
-      // Overage bar has two segments: budget portion and overage portion
-      // budget/spent * 100 = 200000/300000 * 100 ≈ 66.67%
-      // overage/spent * 100 = 100000/300000 * 100 ≈ 33.33%
       const budgetSegment = screen.getByTitle("Budget: $2,000");
       const overageSegment = screen.getByTitle("Overage: $1,000");
       expect(budgetSegment).toBeInTheDocument();
@@ -533,15 +557,11 @@ describe("ProjectDashboard", () => {
       renderDashboard();
 
       expect(screen.getByText("Cost by Member")).toBeInTheDocument();
-      // Bob is higher cost so should appear — both names should be in document
       expect(screen.getByText("$1,200")).toBeInTheDocument();
       expect(screen.getByText("$900")).toBeInTheDocument();
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Priority breakdown
-  // -------------------------------------------------------------------------
   describe("priority breakdown", () => {
     it("renders priority labels and counts", () => {
       const data = makeDashboardData({
@@ -569,12 +589,8 @@ describe("ProjectDashboard", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Tasks by section
-  // -------------------------------------------------------------------------
   describe("tasks by section", () => {
     it("renders task groups sorted by count", () => {
-      // Use distinct group names that don't collide with upcoming/overdue task data
       const data = makeDashboardData({
         tasksByGroup: [
           { taskGroupId: "tg-1", taskGroupName: "Backlog", count: 3 },
@@ -600,9 +616,6 @@ describe("ProjectDashboard", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Team workload
-  // -------------------------------------------------------------------------
   describe("team workload", () => {
     it("renders team members with task counts", () => {
       const data = makeDashboardData({
@@ -638,9 +651,6 @@ describe("ProjectDashboard", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Upcoming deadlines
-  // -------------------------------------------------------------------------
   describe("upcoming deadlines", () => {
     it("renders upcoming tasks with priority badges and group names", () => {
       const data = makeDashboardData();
@@ -661,9 +671,6 @@ describe("ProjectDashboard", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Activity feed
-  // -------------------------------------------------------------------------
   describe("activity feed", () => {
     it("renders activity items with actor names", () => {
       const data = makeDashboardData();
@@ -685,7 +692,6 @@ describe("ProjectDashboard", () => {
       setupActivityMock([], { isLoading: true });
       renderDashboard();
 
-      // The activity loading state still shows the "Recent Activity" header
       expect(screen.getByText("Recent Activity")).toBeInTheDocument();
     });
 
@@ -719,9 +725,6 @@ describe("ProjectDashboard", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Task click opens TaskDetailDialog
-  // -------------------------------------------------------------------------
   describe("task click interaction", () => {
     it("opens TaskDetailDialog when an overdue task is clicked", async () => {
       const user = userEvent.setup();
@@ -729,7 +732,6 @@ describe("ProjectDashboard", () => {
       setupDashboardMock(data);
       renderDashboard();
 
-      // Click on the overdue task
       await user.click(screen.getByText("Fix critical bug"));
 
       await waitFor(() => {
@@ -776,13 +778,11 @@ describe("ProjectDashboard", () => {
       setupDashboardMock(data);
       renderDashboard();
 
-      // Open dialog
       await user.click(screen.getByText("Fix critical bug"));
       await waitFor(() => {
         expect(screen.getByTestId("task-detail-dialog")).toBeInTheDocument();
       });
 
-      // Close dialog
       await user.click(screen.getByText("Close Dialog"));
       await waitFor(() => {
         expect(screen.queryByTestId("task-detail-dialog")).not.toBeInTheDocument();
@@ -790,9 +790,6 @@ describe("ProjectDashboard", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Empty project state (all sections minimal)
-  // -------------------------------------------------------------------------
   describe("empty project state", () => {
     it("renders gracefully with minimal data", () => {
       const data = makeDashboardData({
@@ -814,19 +811,16 @@ describe("ProjectDashboard", () => {
       setupDashboardMock(data);
       renderDashboard();
 
-      // Stat cards should still render
       expect(screen.getByText("Active Tasks")).toBeInTheDocument();
       expect(screen.getByText("Completed")).toBeInTheDocument();
       expect(screen.getByText("Completion Rate")).toBeInTheDocument();
       expect(screen.getByText("0%")).toBeInTheDocument();
 
-      // Empty states for content sections
       expect(screen.getByText("No active tasks")).toBeInTheDocument();
       expect(screen.getByText("No tasks yet")).toBeInTheDocument();
       expect(screen.getByText("No tasks assigned yet")).toBeInTheDocument();
       expect(screen.getByText("No upcoming deadlines")).toBeInTheDocument();
 
-      // Overdue and budget sections should not render
       expect(screen.queryByText("Overdue")).not.toBeInTheDocument();
       expect(screen.queryByText("Budget & Costs")).not.toBeInTheDocument();
     });

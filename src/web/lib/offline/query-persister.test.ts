@@ -1,21 +1,25 @@
 import { QueryClient } from "@tanstack/react-query";
 import type { PersistedClient } from "@tanstack/react-query-persist-client";
 import { IDBFactory } from "fake-indexeddb";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { type OfflineDb, openOfflineDb } from "./idb";
-import { mergeSavedCache, OFFLINE_CACHE_MAX_AGE_MS, persistQueryCache } from "./query-persister";
+import { KV_STORE, type OfflineDb, openOfflineDb } from "./idb";
+import {
+  mergeSavedCache,
+  OFFLINE_CACHE_MAX_AGE_MS,
+  restoreQueryCache,
+  saveQueryCacheChanges,
+} from "./query-persister";
 
 const tasksKey = (projectId: string) => ["projects", projectId, "tasks"];
 
-/** Waits for the save that stopping a persister starts (it isn't awaited by design: it runs on page hide). */
 const saved = () => new Promise((r) => setTimeout(r, 30));
 
-/** One browser tab: its own query cache and its own connection to the shared database. */
 async function openTab() {
   const db = await openOfflineDb("u1");
   const client = new QueryClient();
-  const stop = await persistQueryCache(client, db);
+  await restoreQueryCache(client, db, () => true);
+  const stop = saveQueryCacheChanges(client, db);
   return { db, client, stop };
 }
 
@@ -33,9 +37,8 @@ async function reload() {
   return tab.client;
 }
 
-describe("persistQueryCache across tabs", () => {
+describe("the saved cache across tabs", () => {
   it("keeps every tab's projects for offline use, whichever tab saves last", async () => {
-    // Both tabs start before either saves, so neither has the other's data in memory.
     const a = await openTab();
     const b = await openTab();
     connections.push(a.db, b.db);
@@ -52,28 +55,217 @@ describe("persistQueryCache across tabs", () => {
     expect(restored.getQueryData(tasksKey("pB"))).toEqual({ tasks: [{ id: "b1" }] });
   });
 
-  it("keeps the newer copy of a query both tabs have, even when the older tab saves last", async () => {
+  it("keeps the copy that changed last, by an edit too, whichever tab saves last", async () => {
     const a = await openTab();
     const b = await openTab();
     connections.push(a.db, b.db);
+    const rows = (title: string) => ({ tasks: [{ id: "t1", title }] });
 
-    b.client.setQueryData(
-      tasksKey("p1"),
-      { tasks: [{ id: "t1", title: "Old" }] },
-      { updatedAt: 1_000 }
-    );
-    a.client.setQueryData(
-      tasksKey("p1"),
-      { tasks: [{ id: "t1", title: "New" }] },
-      { updatedAt: 2_000 }
-    );
+    b.client.setQueryData(tasksKey("p1"), rows("Loaded later"), { updatedAt: 2_000 });
+    await saved();
+    a.client.setQueryData(tasksKey("p1"), rows("Edited last"), { updatedAt: 1_000 });
     a.stop();
     await saved();
     b.stop();
     await saved();
 
     const restored = await reload();
-    expect(restored.getQueryData(tasksKey("p1"))).toEqual({ tasks: [{ id: "t1", title: "New" }] });
+    expect(restored.getQueryData(tasksKey("p1"))).toEqual(rows("Edited last"));
+    expect(restored.getQueryState(tasksKey("p1"))?.dataUpdatedAt).toBe(1_000);
+  });
+});
+
+describe("stopping", () => {
+  it("saves the last change as it was, whatever the cache holds next", async () => {
+    const { db, client, stop } = await openTab();
+    connections.push(db);
+    client.setQueryData(tasksKey("p1"), { tasks: [{ id: "first" }] });
+    client.setQueryData(tasksKey("p1"), { tasks: [{ id: "last" }] });
+    stop();
+    client.clear();
+    client.setQueryData(tasksKey("p2"), { tasks: [{ id: "next-account" }] });
+    await saved();
+
+    const restored = await reload();
+    expect(restored.getQueryData(tasksKey("p1"))).toEqual({ tasks: [{ id: "last" }] });
+    expect(restored.getQueryData(tasksKey("p2"))).toBeUndefined();
+  });
+});
+
+describe("a change followed by a failed refetch", () => {
+  it("is saved for offline use, without the error", async () => {
+    const { db, client, stop } = await openTab();
+    connections.push(db);
+    client.setQueryData(tasksKey("p1"), { tasks: [{ id: "t1", title: "Edited" }] });
+    await client
+      .fetchQuery({
+        queryKey: tasksKey("p1"),
+        queryFn: () => Promise.reject(new Error("connection dropped")),
+        retry: false,
+      })
+      .catch(() => undefined);
+    expect(client.getQueryState(tasksKey("p1"))?.status).toBe("error");
+    stop();
+    await saved();
+
+    const restored = await reload();
+    expect(restored.getQueryState(tasksKey("p1"))).toMatchObject({
+      status: "success",
+      error: null,
+      data: { tasks: [{ id: "t1", title: "Edited" }] },
+    });
+  });
+
+  it("is not saved when the query never loaded any data", async () => {
+    const { db, client, stop } = await openTab();
+    connections.push(db);
+    client.setQueryData(tasksKey("p1"), { tasks: [] });
+    await client
+      .fetchQuery({
+        queryKey: tasksKey("p2"),
+        queryFn: () => Promise.reject(new Error("connection dropped")),
+        retry: false,
+      })
+      .catch(() => undefined);
+    stop();
+    await saved();
+
+    expect((await reload()).getQueryState(tasksKey("p2"))).toBeUndefined();
+  });
+});
+
+describe("saveQueryCacheChanges", () => {
+  const SAVE_SETTLED_MS = 5_000;
+  let queryClient: QueryClient;
+  let saves: number;
+  let queriesCopied: number;
+  let stop: () => void;
+
+  beforeEach(async () => {
+    const db = await openOfflineDb("u1");
+    connections.push(db);
+    vi.useFakeTimers();
+    queriesCopied = 0;
+    queryClient = new QueryClient({
+      defaultOptions: {
+        dehydrate: {
+          serializeData: (data: unknown) => {
+            queriesCopied++;
+            return data;
+          },
+        },
+      },
+    });
+    saves = 0;
+    const update = () => {
+      saves++;
+      return Promise.resolve();
+    };
+    stop = saveQueryCacheChanges(queryClient, { ...db, update });
+  });
+
+  afterEach(() => {
+    stop();
+    vi.useRealTimers();
+  });
+
+  it("saves once for many changes to a saved query within a second", async () => {
+    for (let i = 0; i < 10; i++) queryClient.setQueryData(tasksKey("p1"), { tasks: [], i });
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLED_MS);
+    expect(saves).toBe(1);
+  });
+
+  it("copies each query once per save, however many changes came before it", async () => {
+    const TASKS_PER_PROJECT = 500;
+    const seedEveryTask = () => {
+      for (let i = 0; i < TASKS_PER_PROJECT; i++) {
+        queryClient.setQueryData(["tasks", `t${i}`], { task: { id: `t${i}` } });
+      }
+    };
+    seedEveryTask();
+    seedEveryTask();
+    expect(queriesCopied).toBe(0);
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLED_MS);
+    expect(saves).toBe(1);
+    expect(queriesCopied).toBe(TASKS_PER_PROJECT);
+
+    seedEveryTask();
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLED_MS);
+    expect(saves).toBe(2);
+    expect(queriesCopied).toBe(2 * TASKS_PER_PROJECT);
+  });
+
+  it("saves an unsaved change at once when the page hides, and not again", async () => {
+    queryClient.setQueryData(tasksKey("p1"), { tasks: [] });
+    window.dispatchEvent(new Event("pagehide"));
+    expect(saves).toBe(1);
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLED_MS);
+    expect(saves).toBe(1);
+  });
+
+  it("doesn't save when a query that is never saved changes, or is removed", async () => {
+    const freshness = ["freshness", "project", "p1"];
+    for (let i = 0; i < 10; i++) {
+      await queryClient.fetchQuery({ queryKey: freshness, queryFn: () => ({ tasks: i }) });
+    }
+    queryClient.removeQueries({ queryKey: freshness });
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLED_MS);
+    expect(saves).toBe(0);
+  });
+
+  it("doesn't save when a mutation runs without changing a saved query", async () => {
+    await queryClient
+      .getMutationCache()
+      .build(queryClient, { mutationFn: () => Promise.resolve("done") })
+      .execute(undefined);
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLED_MS);
+    expect(saves).toBe(0);
+  });
+
+  it("saves an unsaved change when it stops, and nothing after", async () => {
+    queryClient.setQueryData(tasksKey("p1"), { tasks: [] });
+    stop();
+    expect(saves).toBe(1);
+    queryClient.setQueryData(tasksKey("p1"), { tasks: [{ id: "late" }] });
+    window.dispatchEvent(new Event("pagehide"));
+    await vi.advanceTimersByTimeAsync(SAVE_SETTLED_MS);
+    expect(saves).toBe(1);
+  });
+});
+
+describe("restoreQueryCache", () => {
+  const corrupt = { timestamp: Date.now(), buster: "test", clientState: { queries: [null] } };
+
+  beforeEach(() => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  });
+  afterEach(() => vi.restoreAllMocks());
+
+  it("starts from an empty cache, and drops the saved copy, when it can't be read back", async () => {
+    const db = await openOfflineDb("u1");
+    connections.push(db);
+    await db.put(KV_STORE, corrupt, "query-cache");
+    const queryClient = new QueryClient();
+
+    await restoreQueryCache(queryClient, db, () => true);
+
+    expect(queryClient.getQueryCache().getAll()).toEqual([]);
+    expect(await db.get(KV_STORE, "query-cache")).toBeUndefined();
+  });
+
+  it("starts from an empty cache, and keeps the saved copy, when reading it fails", async () => {
+    const db = await openOfflineDb("u1");
+    connections.push(db);
+    await db.put(KV_STORE, { saved: "earlier" }, "query-cache");
+    const unreadable: OfflineDb = { ...db, get: () => Promise.reject(new Error("disk error")) };
+    const queryClient = new QueryClient();
+
+    await restoreQueryCache(queryClient, unreadable, () => true);
+
+    expect(queryClient.getQueryCache().getAll()).toEqual([]);
+    expect(await db.get(KV_STORE, "query-cache")).toEqual({ saved: "earlier" });
   });
 });
 

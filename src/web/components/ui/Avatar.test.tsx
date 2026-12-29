@@ -8,7 +8,6 @@ describe("Avatar", () => {
   it("renders image when src is provided", () => {
     render(<Avatar src="/photo.jpg" alt="Jane Doe" />);
     const imgs = screen.getAllByRole("img", { name: "Jane Doe" });
-    // Outer span[role="img"] and inner <img> both match
     expect(imgs.length).toBeGreaterThanOrEqual(1);
     const innerImg = imgs.find((el) => el.tagName === "IMG");
     expect(innerImg).toBeDefined();

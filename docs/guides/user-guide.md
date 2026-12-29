@@ -28,13 +28,13 @@ You can belong to multiple workspaces and switch between them from the sidebar d
 
 Inside a workspace, the left sidebar provides access to:
 
-| Item | Description |
-|---|---|
-| **Dashboard** | Overview of tasks, activity, and project stats |
-| **My Tasks** | Your personally assigned tasks across all projects |
-| **Projects** | All projects in the workspace |
-| **Notifications** | Updates about task assignments, comments, and invitations |
-| **Settings** | Workspace configuration, members, webhooks, and data export/import |
+| Item              | Description                                                        |
+| ----------------- | ------------------------------------------------------------------ |
+| **Dashboard**     | Overview of tasks, activity, and project stats                     |
+| **My Tasks**      | Your personally assigned tasks across all projects                 |
+| **Projects**      | All projects in the workspace                                      |
+| **Notifications** | Updates about task assignments, comments, and invitations          |
+| **Settings**      | Workspace configuration, members, webhooks, and data export/import |
 
 The **command palette** (`Ctrl+K` / `Cmd+K`) provides quick search across projects and tasks, plus navigation shortcuts.
 
@@ -55,11 +55,11 @@ the command palette drops the **Create Project** action.
 
 Each project has five views, accessible from the tab bar:
 
-**Board** — Kanban columns representing task groups (statuses). Drag tasks between columns to change status. Drag columns to reorder them. To reorder a task *within* a column without dragging — handy on touch devices, where you press-and-hold to start a drag — open the task's actions menu (the three-dot icon) and choose **Move up** or **Move down**; these are disabled when the task is already at the top or bottom of its column. A column shows its first 30 tasks (the done column its first 10, newest first) with a **Show N more tasks** button below, which becomes **Show less** once expanded. Dropping a task onto the done column's header puts it at the top, where it stays visible; for the full history of completed tasks, use the **List** view with the **Status** filter set to *Completed only*.
+**Board** — Kanban columns representing task groups (statuses). Drag tasks between columns to change status. Drag columns to reorder them. To reorder a task _within_ a column without dragging — handy on touch devices, where you press-and-hold to start a drag — open the task's actions menu (the three-dot icon) and choose **Move up** or **Move down**; these are disabled when the task is already at the top or bottom of its column. A column shows its first 30 tasks (the done column its first 10, newest first) with a **Show N more tasks** button below, which becomes **Show less** once expanded. Dropping a task onto the done column's header puts it at the top, where it stays visible; for the full history of completed tasks, use the **List** view with the **Status** filter set to _Completed only_.
 
-**List** — Sortable table with columns for title, status, assignee, due date, and priority. Includes search by task title.
+**List** — Sortable table with columns for title, status, assignee, due date, and priority. Priority sorts by urgency, columns and people by name, and tasks without a value come last. Includes search by task title.
 
-**Timeline** — Tasks grouped by due date buckets (today, this week, next week, later, no date) by default. Use the **Group by** dropdown to switch between grouping by due date, priority, task group, assignee, or label. When grouped by label, a task with multiple labels appears under each of its labels, and tasks with none fall into a trailing "No label" group. The selected grouping mode is persisted in the URL. Completed tasks are hidden by default — use the **Status** filter to view them.
+**Timeline** — Tasks grouped by due date by default: overdue, earlier, today, this week, next week, this month, later, unscheduled. Weeks end on Sunday. **Earlier** holds finished tasks whose date has passed. Use the **Group by** dropdown to switch between grouping by due date, priority, task group, assignee, or label. When grouped by label, a task with multiple labels appears under each of its labels, and tasks with none fall into a trailing "No label" group. The selected grouping mode is persisted in the URL. Completed tasks are hidden by default — use the **Status** filter to view them.
 
 **Calendar** — A month grid (Monday-start) placing each task on its due date; a task with both a start and due date renders as a bar spanning start → due, and a start-only task sits on its start day. Page between months with the arrows or jump back to today; the current month is stored in the URL (`?month=YYYY-MM`) so the view is reload-safe and shareable. Days with more tasks than fit show a "+N more" overflow popover. The same filter bar as the other views applies, so the calendar reflects whatever filters are active.
 
@@ -98,11 +98,11 @@ Projects have three statuses: **Active**, **Completed**, and **Archived**.
 
 The project list page uses tabs to separate projects by status:
 
-| Tab | Description |
-|---|---|
-| **Active** | Projects currently in progress (default view) |
-| **Completed** | Projects marked as done — can be reopened or archived |
-| **Archived** | Inactive projects removed from daily workflows — can be restored |
+| Tab           | Description                                                      |
+| ------------- | ---------------------------------------------------------------- |
+| **Active**    | Projects currently in progress (default view)                    |
+| **Completed** | Projects marked as done — can be reopened or archived            |
+| **Archived**  | Inactive projects removed from daily workflows — can be restored |
 
 Use the project card's context menu (three-dot icon) to change status:
 
@@ -139,24 +139,29 @@ On the board view, type in the input field at the bottom of any column and press
 
 Click a task to open the detail panel:
 
-| Property | Description |
-|---|---|
-| **Title** | Required. Click to edit inline. |
-| **Status** | The task group / kanban column the task belongs to |
-| **Priority** | None, Low, Medium, High, Urgent (color-coded) |
-| **Assignee** | Any workspace member. Searchable dropdown. |
-| **Start Date** | Optional, always shown. Independent of the due date — set it alone (work that begins on a day with no deadline), or alongside a due date to form a range. Must fall on or before the due date when both are set. Clear it with the × beside the field. |
-| **Due Date** | Optional, always shown. Date picker with presets: Today, Tomorrow, Next Week. Clear it with the × beside the field — a start date, if set, is left in place. |
-| **Labels** | Custom tags for categorization |
-| **Cost** | Optional numeric field for budget tracking |
-| **Description** | Rich text with `@mention` support |
-| **Icon** | Optional emoji icon |
-| **Cover Image** | Optional header image with positioning |
-| **Recurrence** | Optional repeat schedule (daily, weekly, monthly, yearly) |
+| Property        | Description                                                                                                                                                                                                                                            |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Title**       | Required. Click to edit inline.                                                                                                                                                                                                                        |
+| **Status**      | The task group / kanban column the task belongs to                                                                                                                                                                                                     |
+| **Priority**    | None, Low, Medium, High, Urgent (color-coded)                                                                                                                                                                                                          |
+| **Assignee**    | Anyone who can open the project. Searchable dropdown.                                                                                                                                                                                                  |
+| **Start Date**  | Optional, always shown. Independent of the due date — set it alone (work that begins on a day with no deadline), or alongside a due date to form a range. Must fall on or before the due date when both are set. Clear it with the × beside the field. |
+| **Due Date**    | Optional, always shown. Date picker with presets: Today, Tomorrow, Next Week. Clear it with the × beside the field — a start date, if set, is left in place.                                                                                           |
+| **Labels**      | Custom tags for categorization                                                                                                                                                                                                                         |
+| **Cost**        | Optional numeric field for budget tracking                                                                                                                                                                                                             |
+| **Description** | Rich text with `@mention` support                                                                                                                                                                                                                      |
+| **Icon**        | Optional emoji icon                                                                                                                                                                                                                                    |
+| **Cover Image** | Optional header image with positioning                                                                                                                                                                                                                 |
+| **Recurrence**  | Optional repeat schedule (daily, weekly, monthly, yearly)                                                                                                                                                                                              |
+
+Changes save when you leave a field, however you leave it. If a date or cost can't be saved, the field says why and keeps what you typed. The description saves with **Save**. Text you haven't saved or sent yet, including a comment, is still there if you close the task and open it again; reloading the page or signing out clears it.
+
+**Escape** cancels the edit you are making. For a title, description, comment or subtask you can bring it back with **Restore**. Press Escape again to close the task.
 
 ### Subtasks
 
 Add subtasks within the detail panel. They support:
+
 - Check off individually
 - Drag to reorder
 - Double-click to edit inline
@@ -164,7 +169,7 @@ Add subtasks within the detail panel. They support:
 
 ### Comments & Activity
 
-The detail panel shows a combined feed of comments and activity (status changes, assignments, label changes, etc.). Comments support `@mentions` which trigger notifications.
+The detail panel shows a combined feed of comments and activity (status changes, assignments, label changes, etc.). Comments support `@mentions` which trigger notifications. Deleting a comment asks first.
 
 ### Attachments
 
@@ -189,6 +194,7 @@ Changes apply immediately — there is no save button.
 **What happens on completion:**
 
 When a recurring task is completed (via checkbox, Mark complete, or drag to a completion column), a new task instance is automatically created with:
+
 - The **next due date** computed from the recurrence rule
 - The same title, description, assignee, priority, cost, icon, labels, and subtasks
 - Subtask completion is reset on the new instance
@@ -196,7 +202,7 @@ When a recurring task is completed (via checkbox, Mark complete, or drag to a co
 
 The new instance appears on the board in the same column as the original task (before it was moved to completion). If the computed next due date falls past the rule's end date, no new instance is created.
 
-**Undoing a completion:** Reopening a recurring task (unchecking it, clicking **Completed**, or dragging it out of the completion column) removes the instance its completion created, as long as nobody has changed that instance yet. If the instance has been edited, commented on or completed, it is kept, and completing the original again won't create another one.
+**Undoing a completion:** Reopening a recurring task (unchecking it, clicking **Mark incomplete**, or moving it out of the completion column) removes the instance its completion created, as long as nobody has changed that instance yet. If the instance has been edited, commented on or completed, it is kept, and completing the original again won't create another one.
 
 **Recurrence indicator:**
 
@@ -205,6 +211,7 @@ Tasks with a recurrence rule display a repeat icon (↻) on their card in the Bo
 ### Completing Tasks
 
 Four ways to complete a task:
+
 1. Click the checkbox on the task card (Board / Timeline)
 2. Use the **Mark complete** button in the detail panel
 3. Drag the task to a column marked as a completion group
@@ -212,21 +219,22 @@ Four ways to complete a task:
 
 ### Bulk Actions
 
-Select multiple tasks using checkboxes, then use the bulk action bar to change status, priority, assignee, due date, or delete.
+Select multiple tasks using checkboxes, then use the bulk action bar to change status, priority, assignee, due date, or delete. The checkboxes appear only if you can edit the project's tasks.
 
 ---
 
 ## My Tasks
 
-The **My Tasks** page (`/w/{slug}/my-tasks`) shows all tasks assigned to you across every **active** project in the workspace.
+The **My Tasks** page (`/w/{slug}/my-tasks`) shows all tasks assigned to you across every **active** project in the workspace that you can open. A task still assigned to you in a project you've been removed from isn't listed. Tasks are sorted by due date, those without one last.
 
 Each task row includes a **completion checkbox** on the left. Clicking it marks the task as complete with a fade-out animation and optimistically removes it from the list. If the API call fails, the task reappears and an error toast is shown. Clicking the checkbox does not open the task detail dialog.
 
 Filter by time period:
+
 - **All** — Everything assigned to you
 - **Today** — Due today
 - **This Week** — Due this week
-- **Overdue** — Past due date
+- **Overdue** — Due before today
 
 Narrow the task list using the filter bar above it. The same controls as the in-project board are available at workspace scope:
 
@@ -254,14 +262,14 @@ The greeting is time-aware ("Good morning", "Good afternoon", "Good evening").
 
 ---
 
-## Teams & Members
+## Members
 
 ### Workspace Roles
 
-| Role | Permissions |
-|---|---|
-| **Owner** | Full access. Invite at any role, change anyone's role, remove anyone. Cannot be removed. |
-| **Admin** | Manage projects, settings, webhooks and API tokens. Export and import workspace data. Invite and remove **members**. Cannot delete the workspace, cannot change roles, and cannot act on another admin — or on their own row. |
+| Role       | Permissions                                                                                                                                                                                                                                                                                                                   |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Owner**  | Full access. Invite at any role, change anyone's role, remove anyone. Cannot be removed.                                                                                                                                                                                                                                      |
+| **Admin**  | Manage projects, settings, webhooks and API tokens. Export and import workspace data. Invite and remove **members**. Cannot delete the workspace, cannot change roles, and cannot act on another admin — or on their own row.                                                                                                 |
 | **Member** | Access projects they're added to. Cannot manage workspace settings, create webhooks, issue API tokens, or export/import workspace data — those tabs stay visible and explain the restriction rather than disappearing. Whether they can create projects is set per workspace — see [Member Permissions](#member-permissions). |
 
 Two rules run through everything on the members page:
@@ -277,9 +285,9 @@ for the **Member Permissions** card. Each switch applies immediately — there's
 Save button, because a governance switch sitting in an unsaved state would be
 showing you a position that isn't in force.
 
-| Setting | Default | When off |
-|---|---|---|
-| **Members can create projects** | On | Only owners and admins can create new projects or duplicate existing ones. |
+| Setting                         | Default | When off                                                                   |
+| ------------------------------- | ------- | -------------------------------------------------------------------------- |
+| **Members can create projects** | On      | Only owners and admins can create new projects or duplicate existing ones. |
 
 Turning **Members can create projects** off suits workspaces where projects map
 onto something real — a client, a cost centre, a compliance boundary — and a
@@ -305,9 +313,9 @@ A few things worth knowing before you turn it off:
 
 Open **Settings > Members** and click **Invite Member** — the button is there for owners and admins. Enter an email address and choose a role. The **Admin** option appears in the dropdown only when you're the workspace owner; an admin sees **Member** on its own.
 
-Cadence tidies the address before storing it — surrounding spaces are trimmed and capitals folded to lower case — so `  Sam@Example.com ` and `sam@example.com` are the same person and it doesn't matter how carefully it was typed.
+Cadence tidies the address before storing it — surrounding spaces are trimmed and capitals folded to lower case — so ` Sam@Example.com` and `sam@example.com` are the same person and it doesn't matter how carefully it was typed.
 
-Sending the invitation **emails the invitee a link**, and that link works whether or not they already have a Cadence account. If they do have one, they also get an in-app notification and the invitation appears on their **Workspaces** page. Invitations expire after 7 days.
+Sending the invitation **emails the invitee a link**, and that link works whether or not they already have a Cadence account. If they do have one, they also get an in-app notification and the invitation appears on their **Workspaces** page. Invitations expire after 7 days. You can then invite the same address again; the new invitation replaces the old one.
 
 You can send up to **20 invitations per hour**. Cadence also declines a second pending invitation to the same address in the same workspace, and declines to invite someone who is already a member — so that ceiling means 20 genuinely new people in an hour.
 
@@ -333,23 +341,23 @@ Each row in **Settings > Members** shows the person's name, email, role, and joi
 - **Change Role** — the owner only, and never on their own row. Choose **Admin** or **Member**.
 - **Remove** — the owner can remove admins and members; an admin can remove members only. Nobody can remove the owner, and nobody can remove themselves.
 
-Removing someone is thorough. Along with their workspace membership it revokes their **project memberships in that workspace**, so they lose access to every project and task there. Putting it back means a fresh invitation plus re-adding each of those grants by hand — which is why the confirmation dialog identifies the member by **both name and email**. Display names aren't unique, and this is the moment to be certain you have the right row.
+Removing someone is thorough. Along with their workspace membership it ends their **project roles**, their **API tokens** for the workspace and their **calendar feed**, so nothing they set up keeps working. Inviting them back restores none of it: tokens and the calendar address have to be created again. Project roles have to be added again too — which is why the confirmation dialog identifies the member by **both name and email**. Display names aren't unique, and this is the moment to be certain you have the right row.
 
 ### Project Roles
 
-A project has its own roles, separate from the workspace ones. They only ever *narrow* things within that project — workspace owners and admins keep full admin access to every project regardless of what their project row says.
+A project has its own roles, separate from the workspace ones. They only ever _narrow_ things within that project — workspace owners and admins keep full admin access to every project regardless of what their project row says.
 
-| | **Viewer** | **Member** | **Admin** |
-| --- | :---: | :---: | :---: |
-| See the project, its board, timeline and members | ✓ | ✓ | ✓ |
-| Save personal views, export the task CSV | ✓ | ✓ | ✓ |
-| Create and edit tasks, subtasks, comments, attachments | | ✓ | ✓ |
-| Create and edit labels and task groups | | ✓ | ✓ |
-| Delete a label | | | ✓ |
-| Project settings — name, status, budget, icon, cover, theme | | | ✓ |
-| Add, remove and re-role project members | | | ✓ |
-| Manage project webhooks | | | ✓ |
-| Duplicate or delete the project | | | ✓ |
+|                                                             | **Viewer** | **Member** | **Admin** |
+| ----------------------------------------------------------- | :--------: | :--------: | :-------: |
+| See the project, its board, timeline and members            |     ✓      |     ✓      |     ✓     |
+| Save personal views, export the task CSV                    |     ✓      |     ✓      |     ✓     |
+| Create and edit tasks, subtasks, comments, attachments      |            |     ✓      |     ✓     |
+| Create and edit labels and task groups                      |            |     ✓      |     ✓     |
+| Delete a label                                              |            |            |     ✓     |
+| Project settings — name, status, budget, icon, cover, theme |            |            |     ✓     |
+| Add, remove and re-role project members                     |            |            |     ✓     |
+| Manage project webhooks                                     |            |            |     ✓     |
+| Duplicate or delete the project                             |            |            |     ✓     |
 
 The two boundaries worth knowing are **Viewer → Member**, which is the line between reading and writing, and **Member → Admin**, which is the line between using the project and administering it. A viewer is genuinely read-only on the work itself, but they can still export the whole task list to CSV — they can already read every field of it one task at a time, so the export grants nothing extra.
 
@@ -372,7 +380,7 @@ If somebody else changes the same person's role while your dialog is open, your 
 
 Cadence never holds your data hostage. **Settings > Data** (workspace owners and admins) is the home for moving a whole workspace in and out; per-project CSV export lives on each project's own **Settings** tab. The full reference — the JSON format, exactly what round-trips, and the Trello field mapping — is the [Export & Import guide](./export-import.md).
 
-- **Export workspace (JSON)** — Download a single archive of the entire workspace: every project with its task groups, labels, tasks, subtasks, comments, and attachment *manifests* (the file references attachments by name and link rather than bundling the binaries). An optional toggle includes each task's activity history. Owner/admin only.
+- **Export workspace (JSON)** — Download a single archive of the entire workspace: every project with its task groups, labels, tasks, subtasks, comments, and attachment _manifests_ (the file references attachments by name and link rather than bundling the binaries). An optional toggle includes each task's activity history. Owner/admin only.
 - **Import (Cadence JSON or Trello)** — Upload a Cadence export, or a Trello board's JSON export, to add those projects as **new** projects in this workspace; nothing already here is changed. Cadence always shows a preview first — counts, who couldn't be matched (people are matched by email, so unmatched users' tasks come in unassigned), and what is skipped — before you confirm. Each project imports all-or-nothing, so a failure never leaves a half-imported project behind. Owner/admin only, files up to 20 MB.
 - **Export tasks (CSV)** — From a project's **Settings**, download a flat spreadsheet with one row per task. Available to any project member, including viewers.
 
@@ -383,6 +391,7 @@ Cadence never holds your data hostage. **Settings > Data** (workspace owners and
 Access from the bell icon in the header or **Notifications** in the sidebar.
 
 You'll receive notifications for:
+
 - Task assignments
 - Comments mentioning you
 - Task completions on tasks you're involved with
@@ -397,15 +406,15 @@ Filter between **All** and **Unread**. Click a notification to navigate to the r
 
 Press `?` anywhere to open the shortcuts dialog.
 
-| Shortcut | Action |
-|---|---|
+| Shortcut           | Action                        |
+| ------------------ | ----------------------------- |
 | `Ctrl+K` / `Cmd+K` | Open command palette / search |
-| `?` | Show keyboard shortcuts |
-| `g` then `d` | Go to Dashboard |
-| `g` then `m` | Go to My Tasks |
-| `g` then `p` | Go to Projects |
-| `g` then `s` | Go to Settings |
-| `g` then `e` | Go to Members |
+| `?`                | Show keyboard shortcuts       |
+| `g` then `d`       | Go to Dashboard               |
+| `g` then `m`       | Go to My Tasks                |
+| `g` then `p`       | Go to Projects                |
+| `g` then `s`       | Go to Settings                |
+| `g` then `e`       | Go to Members                 |
 
 Chord shortcuts (two-key sequences like `g` then `d`) have a 1-second timeout between keys. A visual indicator appears when the first key is pressed.
 
@@ -415,9 +424,7 @@ Shortcuts are disabled when typing in text inputs.
 
 ## Themes
 
-Cadence includes 18 built-in themes:
-
-Minimal, Noir, Botanical, Sunset, Candy, Cyberpunk, Pastel, Brutalist, Ocean, Ember, Luxe, Sakura, Melancholy, Storm, Dreamlike, Terminal, Synthwave, Forest
+Choose one from the theme menu. They range from quiet (Minimal, Paper) to loud (Cyberpunk, Synthwave), and **E-ink** is made for e-paper screens: no motion, no greys.
 
 Set a **workspace theme** in Settings > General — it applies across the entire workspace. Set a **project theme** in Project Settings > Appearance — it overrides the workspace theme while viewing that project.
 
@@ -430,6 +437,7 @@ Webhooks let external systems receive real-time HTTP notifications when events h
 ### Setup
 
 **Workspace webhooks** — Requires the workspace owner or admin role. Go to **Settings > Webhooks** and click **Create Webhook**:
+
 1. Give it a name
 2. Enter your endpoint URL (HTTPS required in production; HTTP allowed in dev mode)
 3. Optionally select a **project scope** — when set, the webhook only fires for events from that project. Workspace and invitation events are unavailable for project-scoped webhooks. Only active projects appear in the project selector.
@@ -444,7 +452,7 @@ Each delivery is signed with HMAC-SHA256. Verify the `X-Webhook-Signature` heade
 
 ### Monitoring
 
-The webhook detail view shows recent deliveries with status codes, response bodies, and retry attempts. Use the **Test** button to send a test ping.
+The webhook detail view shows recent deliveries with status codes, response bodies, and retry attempts. Use the **Test** button to send a test ping. A test that fails is retried and counts as a failure like any other delivery.
 
 Failed deliveries are retried with exponential backoff (up to 5 attempts over ~2.5 hours). Webhooks are auto-disabled after 10 consecutive failures — re-enable from the settings page.
 
@@ -457,7 +465,7 @@ Access from the user menu or **Settings > Account**:
 - **Profile** — Change display name and avatar
 - **Password** — Change password (requires current password)
 - **Sessions** — View active sessions with browser/OS info. Revoke individual sessions or log out everywhere else.
-- **Calendar Feed** — Subscribe to the tasks assigned to you **in the current workspace** from any calendar app. Click **Generate** to mint a personal ICS subscription URL, then add it to Google Calendar, Apple Calendar, or Outlook. The URL is a secret (anyone holding it can see your assigned task titles and dates), so it is shown **only once** at generation time — copy it immediately. If you lose it, **Regenerate** to mint a fresh URL (the old one stops working instantly), or **Revoke** to remove the feed entirely. The feed shows your open tasks plus tasks you completed in the last 30 days; completing a task marks it done in your calendar rather than making it disappear. This section only appears when Settings is opened inside a workspace.
+- **Calendar Feed** — Subscribe to the tasks assigned to you **in the current workspace** from any calendar app. Click **Generate** to mint a personal ICS subscription URL, then add it to Google Calendar, Apple Calendar, or Outlook. The URL is a secret (anyone holding it can see your assigned task titles and dates), so it is shown **only once** at generation time — copy it immediately. If you lose it, **Regenerate** to mint a fresh URL (the old one stops working instantly), or **Revoke** to remove the feed entirely. The feed shows your open tasks in projects you can open, plus tasks you completed in the last 30 days; completing a task marks it done in your calendar rather than making it disappear. This section only appears when Settings is opened inside a workspace.
 - **Danger Zone** — Permanently delete your account
 
 ---
@@ -466,7 +474,7 @@ Access from the user menu or **Settings > Account**:
 
 Open with `Ctrl+K` / `Cmd+K`. Features:
 
-- **Search** — Type to find projects and tasks across the workspace
+- **Search** — Type to find projects and tasks across the workspace, most recently changed first
 - **Navigation** — Quick links to Dashboard, My Tasks, Projects, Settings
 - **Actions** — Create Project, Toggle Theme
 - **Recent** — Recently viewed items

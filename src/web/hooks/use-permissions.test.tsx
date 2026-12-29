@@ -1,300 +1,390 @@
-import { renderHook } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { ProjectRole, WorkspaceRole } from "@/shared/types/roles";
 import type { WorkspaceMember } from "@/web/contexts/WorkspaceContext";
-
-// ---------------------------------------------------------------------------
-// Mocks — the hook reads the session and the workspace roster, nothing else.
-// ---------------------------------------------------------------------------
-
-const mockSessionUserId = { value: "user-2" as string | undefined };
-vi.mock("@/web/lib/auth/auth-client", () => ({
-  useSession: () => ({
-    data: mockSessionUserId.value
-      ? { user: { id: mockSessionUserId.value }, session: { id: "sess-1" } }
-      : null,
-  }),
-}));
-
-const mockWorkspaceMembers = { value: [] as WorkspaceMember[] };
-const mockWorkspacePolicy = { value: { allowMemberProjectCreation: true } };
-vi.mock("@/web/contexts/WorkspaceContext", () => ({
-  useWorkspace: () => ({
-    workspace: {
-      id: "ws-1",
-      name: "WS",
-      slug: "ws",
-      // Always a fully-resolved object, matching the wire format — the server
-      // applies the defaults before responding, so the hook never sees a
-      // partial policy and this mock must not pretend otherwise.
-      policy: mockWorkspacePolicy.value,
-    },
-    members: mockWorkspaceMembers.value,
-  }),
-}));
+import { OfflineError } from "@/web/lib/api/client";
+import {
+  projectMembersQuery,
+  workspaceMembersQuery,
+  workspaceQuery,
+  workspacesQuery,
+} from "@/web/lib/queries";
+import { projectMemberFixture } from "@/web/test-fixtures";
 
 import { useProjectPermissions, useWorkspacePermissions } from "./use-permissions";
 
-function member(userId: string, role: string): WorkspaceMember {
-  return {
-    id: `mem-${userId}`,
-    userId,
-    role,
-    user: { id: userId, name: userId, email: `${userId}@t.co` },
-  };
+const ME = "user-me";
+const WORKSPACE_MEMBERS = "/api/workspaces/ws-1/members";
+const PROJECT_MEMBERS = "/api/projects/proj-1/members";
+const LISTED_AT = Date.parse("2026-01-01T00:00:00.000Z");
+
+const apiGet = vi.hoisted(() => vi.fn<(path: string) => Promise<unknown>>());
+
+vi.mock("@/web/lib/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/web/lib/api/client")>()),
+  api: { get: apiGet },
+}));
+
+vi.mock("@/web/lib/auth/auth-client", () => ({
+  useSession: () => ({ data: { user: { id: "user-me" } } }),
+}));
+
+type Answer = { members: unknown[] } | "fails" | "has no connection" | "never answers";
+
+const answers = new Map<string, Answer>();
+let client: QueryClient;
+
+const workspaceMember = (userId: string, role: WorkspaceRole): WorkspaceMember => ({
+  id: `wm-${userId}`,
+  userId,
+  role,
+  joinedAt: "2026-01-01T00:00:00.000Z",
+  user: { id: userId, name: userId, email: `${userId}@test.co` },
+});
+
+const onProject = (role: ProjectRole) => ({
+  members: [
+    projectMemberFixture({ id: "pm-other", userId: "user-other", role: "admin" }),
+    projectMemberFixture({ id: "pm-me", userId: ME, role }),
+  ],
+});
+
+const notOnProject = {
+  members: [projectMemberFixture({ id: "pm-other", userId: "user-other", role: "admin" })],
+};
+
+function openWorkspaceAs(
+  role: WorkspaceRole | undefined,
+  { allowMemberProjectCreation = true } = {}
+) {
+  const workspace = { id: "ws-1", name: "Acme", slug: "acme", ownerId: "user-owner" };
+  client.setQueryData(
+    workspacesQuery().queryKey,
+    { workspaces: [{ ...workspace, role, memberCount: 2 }] },
+    { updatedAt: LISTED_AT }
+  );
+  client.setQueryData(workspaceQuery("ws-1").queryKey, {
+    workspace: { ...workspace, policy: { allowMemberProjectCreation } },
+  });
 }
 
-const OWNER = member("user-1", "owner");
-const PLAIN = member("user-2", "member");
+function saveWorkspaceMembers(members: WorkspaceMember[], updatedAt: number) {
+  client.setQueryData(workspaceMembersQuery("ws-1").queryKey, { members }, { updatedAt });
+}
 
-/**
- * `useProjectPermissions` is the client's model of the backend's
- * `resolveProjectAccess`. Its value is entirely in that correspondence: it is
- * not an enforcement point (the server is), it is what every UI gate and every
- * future reader treats as the statement of what the server will allow. A hook
- * whose JSDoc claims to mirror a rule it does not implement is worse than one
- * with no comment, because the divergence is invisible at the call sites.
- */
-describe("useProjectPermissions", () => {
-  beforeEach(() => {
-    mockSessionUserId.value = "user-2";
-    mockWorkspaceMembers.value = [OWNER, PLAIN];
+function wrapper({ children }: { children: ReactNode }) {
+  return (
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/w/acme/projects/proj-1"]}>
+        <Routes>
+          <Route path="/w/:workspaceSlug/*" element={children} />
+        </Routes>
+      </MemoryRouter>
+    </QueryClientProvider>
+  );
+}
+
+const renderWorkspacePermissions = () =>
+  renderHook(() => useWorkspacePermissions(), { wrapper }).result;
+
+const renderProjectPermissions = () =>
+  renderHook(() => useProjectPermissions("proj-1"), { wrapper }).result;
+
+beforeEach(() => {
+  client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
-
-  it("elevates workspace owners and admins to project admin", () => {
-    mockSessionUserId.value = "user-1";
-    const { result } = renderHook(() => useProjectPermissions([]));
-
-    expect(result.current.isProjectAdmin).toBe(true);
-    expect(result.current.canEditTasks).toBe(true);
-    expect(result.current.canViewProject).toBe(true);
-  });
-
-  it("uses the direct project role of a plain workspace member", () => {
-    const { result } = renderHook(() =>
-      useProjectPermissions([{ userId: "user-2", role: "member" }])
-    );
-
-    expect(result.current.projectRole).toBe("member");
-    expect(result.current.canEditTasks).toBe(true);
-    expect(result.current.isProjectAdmin).toBe(false);
-  });
-
-  it("gives a project viewer read-only access", () => {
-    const { result } = renderHook(() =>
-      useProjectPermissions([{ userId: "user-2", role: "viewer" }])
-    );
-
-    expect(result.current.canViewProject).toBe(true);
-    expect(result.current.canEditTasks).toBe(false);
-  });
-
-  it("denies a project member who is no longer a workspace member", () => {
-    // The rule the backend added when offboarding turned out to be cosmetic:
-    // deleting the `workspace_member` row left every `project_member` row
-    // granting read, write and export. Workspace membership is the outer
-    // boundary — a project role narrows it and never outlives it. Before this,
-    // the hook honoured the orphaned project role and the JSDoc's "mirrors
-    // resolveProjectAccess" claim was false.
-    mockWorkspaceMembers.value = [OWNER];
-
-    const { result } = renderHook(() =>
-      useProjectPermissions([{ userId: "user-2", role: "admin" }])
-    );
-
-    expect(result.current.workspaceRole).toBeNull();
-    expect(result.current.projectRole).toBeNull();
-    expect(result.current.canViewProject).toBe(false);
-    expect(result.current.canEditTasks).toBe(false);
-    expect(result.current.isProjectAdmin).toBe(false);
-  });
-
-  it("denies a user who is in the workspace but not in the project", () => {
-    const { result } = renderHook(() =>
-      useProjectPermissions([{ userId: "user-9", role: "admin" }])
-    );
-
-    expect(result.current.canViewProject).toBe(false);
-  });
-
-  it("stays permissive while the workspace roster is still loading", () => {
-    // An empty roster means "not fetched yet", not "nobody is a member" — a
-    // real workspace always contains at least its owner. Reading it as an
-    // absent membership would flash restricted UI on every page load, which is
-    // the failure this guard exists to prevent. The server enforces regardless.
-    mockWorkspaceMembers.value = [];
-
-    const { result } = renderHook(() =>
-      useProjectPermissions([{ userId: "user-2", role: "member" }])
-    );
-
-    expect(result.current.canViewProject).toBe(true);
-    expect(result.current.canEditTasks).toBe(true);
-    expect(result.current.isResolved).toBe(false);
-  });
-
-  it("stays permissive while the project roster is still loading", () => {
-    const { result } = renderHook(() => useProjectPermissions([]));
-
-    expect(result.current.canViewProject).toBe(true);
-    expect(result.current.canEditTasks).toBe(true);
-    expect(result.current.isResolved).toBe(false);
-  });
-
-  it("reports isResolved only once a decision has actually been made", () => {
-    // The permissive defaults cover the grant direction, but `isProjectAdmin`
-    // cannot be permissive without flashing admin controls at non-admins — so
-    // while loading it is `false`, which is byte-identical to a real refusal.
-    // `isResolved` is the only thing separating the two, and a caller that
-    // denies without it (as ProjectSettings did) tells a project admin they
-    // have no permission and then silently changes its mind.
-    //
-    // Asserted as a pair on purpose: `isProjectAdmin === false` must hold in
-    // BOTH states, so a test that only checked it would pass either way.
-    mockWorkspaceMembers.value = [];
-    const loading = renderHook(() => useProjectPermissions([{ userId: "user-2", role: "admin" }]));
-    expect(loading.result.current.isProjectAdmin).toBe(false);
-    expect(loading.result.current.isResolved).toBe(false);
-
-    mockWorkspaceMembers.value = [OWNER, PLAIN];
-    const resolved = renderHook(() => useProjectPermissions([{ userId: "user-2", role: "admin" }]));
-    expect(resolved.result.current.isProjectAdmin).toBe(true);
-    expect(resolved.result.current.isResolved).toBe(true);
-  });
-
-  it("marks a genuine refusal as resolved, so the denier can act on it", () => {
-    mockWorkspaceMembers.value = [OWNER, PLAIN];
-    const { result } = renderHook(() =>
-      useProjectPermissions([{ userId: "user-2", role: "viewer" }])
-    );
-
-    expect(result.current.isProjectAdmin).toBe(false);
-    expect(result.current.isResolved).toBe(true);
+  answers.clear();
+  apiGet.mockReset().mockImplementation((path) => {
+    const answer = answers.get(path) ?? "never answers";
+    if (answer === "fails") return Promise.reject(new Error("Service unavailable"));
+    if (answer === "has no connection") return Promise.reject(new OfflineError());
+    if (answer === "never answers") return new Promise(() => undefined);
+    return Promise.resolve(answer);
   });
 });
 
-describe("useWorkspacePermissions", () => {
-  beforeEach(() => {
-    mockSessionUserId.value = "user-1";
-    mockWorkspaceMembers.value = [OWNER, PLAIN];
+afterEach(() => {
+  onlineManager.setOnline(true);
+});
+
+const memberListStates = [
+  ["is slow", { status: "pending", fetchStatus: "fetching" }, () => undefined],
+  [
+    "fails",
+    { status: "error", fetchStatus: "idle" },
+    () => void answers.set(WORKSPACE_MEMBERS, "fails"),
+  ],
+  [
+    "can't be fetched offline",
+    { status: "pending", fetchStatus: "paused" },
+    () => onlineManager.setOnline(false),
+  ],
+] as const;
+
+describe.each(memberListStates)("when the workspace member list %s", (_name, state, arrange) => {
+  const memberListSettles = () =>
+    waitFor(() =>
+      expect(client.getQueryState(workspaceMembersQuery("ws-1").queryKey)).toMatchObject(state)
+    );
+
+  const workspaceAccess = {
+    owner: { isWorkspaceOwner: true, canManageWorkspace: true, canDeleteWorkspace: true },
+    admin: { isWorkspaceOwner: false, canManageWorkspace: true, canDeleteWorkspace: false },
+    member: { isWorkspaceOwner: false, canManageWorkspace: false, canDeleteWorkspace: false },
+  };
+
+  it.each(["owner", "admin", "member"] as const)(
+    "a workspace %s has the right permissions on first render and after",
+    async (role) => {
+      arrange();
+      openWorkspaceAs(role, { allowMemberProjectCreation: false });
+      const expected = {
+        workspaceRole: role,
+        isResolved: true,
+        canCreateProject: role !== "member",
+        ...workspaceAccess[role],
+      };
+
+      const result = renderWorkspacePermissions();
+      expect(result.current).toMatchObject(expected);
+
+      await memberListSettles();
+      expect(result.current).toMatchObject(expected);
+    }
+  );
+
+  it.each([
+    ["admin", { isProjectAdmin: true, canEditTasks: true, canEditColumns: true }],
+    ["member", { isProjectAdmin: false, canEditTasks: true, canEditColumns: false }],
+    ["viewer", { isProjectAdmin: false, canEditTasks: false, canEditColumns: false }],
+  ] as const)(
+    "a project %s who is a plain workspace member keeps that role",
+    async (role, expected) => {
+      arrange();
+      openWorkspaceAs("member");
+      client.setQueryData(projectMembersQuery("proj-1").queryKey, onProject(role));
+
+      const result = renderProjectPermissions();
+      await memberListSettles();
+
+      expect(result.current).toMatchObject({
+        projectRole: role,
+        isResolved: true,
+        canViewProject: true,
+        ...expected,
+      });
+    }
+  );
+});
+
+describe("when the workspaces list and the member list disagree", () => {
+  it("follows the member list once it is the newer of the two", () => {
+    openWorkspaceAs("admin");
+    saveWorkspaceMembers([workspaceMember(ME, "member")], LISTED_AT + 1);
+
+    expect(renderWorkspacePermissions().current.workspaceRole).toBe("member");
   });
 
-  it("marks the owner as owner, admin and manager", () => {
-    const { result } = renderHook(() => useWorkspacePermissions());
+  it("follows the workspaces list over an older saved member list", () => {
+    openWorkspaceAs("member");
+    saveWorkspaceMembers([workspaceMember(ME, "admin")], LISTED_AT - 1);
 
-    expect(result.current.workspaceRole).toBe("owner");
-    expect(result.current.isWorkspaceOwner).toBe(true);
-    expect(result.current.canDeleteWorkspace).toBe(true);
+    expect(renderWorkspacePermissions().current.workspaceRole).toBe("member");
   });
 
-  it("separates admin from owner", () => {
-    // `isWorkspaceOwner` is what the members page uses to keep owner-only
-    // actions (granting `admin`, acting on an admin's row) out of an admin's
-    // menu, so the two must never collapse into one flag.
-    mockWorkspaceMembers.value = [OWNER, member("user-3", "admin")];
-    mockSessionUserId.value = "user-3";
+  it("denies everything to someone a newer member list no longer has", () => {
+    openWorkspaceAs("admin", { allowMemberProjectCreation: false });
+    saveWorkspaceMembers([workspaceMember("user-owner", "owner")], LISTED_AT + 1);
+    client.setQueryData(projectMembersQuery("proj-1").queryKey, onProject("admin"));
 
-    const { result } = renderHook(() => useWorkspacePermissions());
-
-    expect(result.current.isWorkspaceOwner).toBe(false);
-    expect(result.current.isWorkspaceAdmin).toBe(true);
-    expect(result.current.canManageWorkspace).toBe(true);
-    expect(result.current.canDeleteWorkspace).toBe(false);
-  });
-
-  it("grants a plain member nothing", () => {
-    mockSessionUserId.value = "user-2";
-    const { result } = renderHook(() => useWorkspacePermissions());
-
-    expect(result.current.canManageWorkspace).toBe(false);
-    expect(result.current.isWorkspaceAdmin).toBe(false);
+    expect(renderProjectPermissions().current).toMatchObject({
+      workspaceRole: null,
+      projectRole: null,
+      isResolved: true,
+      canCreateProject: false,
+      canViewProject: false,
+      canEditTasks: false,
+      isProjectAdmin: false,
+    });
   });
 });
 
-/**
- * `canCreateProject` is the client's mirror of `requireProjectCreation`
- * (`src/api/middleware/authorize.ts`). The server is the enforcement point, so
- * what these tests protect is the *agreement*: a UI that hides the button in a
- * case the server would have allowed is a bug users cannot route around, and
- * one that shows it in a case the server refuses turns a policy into a dead
- * button and a mystery error.
- */
-describe("useWorkspacePermissions — canCreateProject", () => {
-  beforeEach(() => {
-    mockSessionUserId.value = "user-2";
-    mockWorkspaceMembers.value = [OWNER, PLAIN];
-    mockWorkspacePolicy.value = { allowMemberProjectCreation: true };
+describe("when no list carries your workspace role", () => {
+  it("withholds admin controls without refusing anything for good", () => {
+    openWorkspaceAs(undefined, { allowMemberProjectCreation: false });
+
+    expect(renderWorkspacePermissions().current).toMatchObject({
+      workspaceRole: null,
+      isResolved: false,
+      canManageWorkspace: false,
+      canDeleteWorkspace: false,
+      canCreateProject: true,
+    });
+  });
+});
+
+describe("canCreateProject", () => {
+  it("lets a member create a project while the workspace allows it", () => {
+    openWorkspaceAs("member", { allowMemberProjectCreation: true });
+
+    expect(renderWorkspacePermissions().current.canCreateProject).toBe(true);
   });
 
-  it("lets a member create while the policy is on", () => {
-    const { result } = renderHook(() => useWorkspacePermissions());
+  it("isn't granted by being an admin of some project", () => {
+    openWorkspaceAs("member", { allowMemberProjectCreation: false });
+    client.setQueryData(projectMembersQuery("proj-1").queryKey, onProject("admin"));
 
-    expect(result.current.canCreateProject).toBe(true);
+    expect(renderProjectPermissions().current).toMatchObject({
+      isProjectAdmin: true,
+      canCreateProject: false,
+    });
+  });
+});
+
+describe("project roster", () => {
+  const unavailable = [
+    ["failed", () => void answers.set(PROJECT_MEMBERS, "fails")],
+    ["offline", () => onlineManager.setOnline(false)],
+  ] as const;
+
+  const loading = ["loading", (): void => undefined] as const;
+
+  describe.each([loading, ...unavailable])("%s", (rosterStatus, arrange) => {
+    it.each(["owner", "admin"] as const)("leaves a workspace %s in charge", async (role) => {
+      arrange();
+      openWorkspaceAs(role);
+      const result = renderProjectPermissions();
+
+      await waitFor(() => expect(result.current.rosterStatus).toBe(rosterStatus));
+      expect(result.current).toMatchObject({
+        isResolved: true,
+        isProjectAdmin: true,
+        canEditTasks: true,
+      });
+    });
   });
 
-  it("refuses a member once the policy is off", () => {
-    mockWorkspacePolicy.value = { allowMemberProjectCreation: false };
+  it("keeps edit controls, but no admin ones, while a plain member's roster loads", () => {
+    openWorkspaceAs("member");
 
-    const { result } = renderHook(() => useWorkspacePermissions());
+    expect(renderProjectPermissions().current).toMatchObject({
+      rosterStatus: "loading",
+      isResolved: false,
+      isProjectAdmin: false,
+      canEditTasks: true,
+      canViewProject: true,
+    });
+  });
 
-    expect(result.current.canCreateProject).toBe(false);
+  it("counts as loading, and asks for nothing, until the project is known", () => {
+    openWorkspaceAs("member");
+
+    const { result } = renderHook(() => useProjectPermissions(undefined), { wrapper });
+
+    expect(result.current).toMatchObject({ rosterStatus: "loading", isResolved: false });
+    const asked = apiGet.mock.calls.map(([path]) => path);
+    expect(asked).toContain(WORKSPACE_MEMBERS);
+    expect(asked.filter((path) => path.startsWith("/api/projects/"))).toEqual([]);
+  });
+
+  it.each(unavailable)("%s offers a plain member viewing only", async (rosterStatus, arrange) => {
+    arrange();
+    openWorkspaceAs("member");
+    const result = renderProjectPermissions();
+
+    await waitFor(() => expect(result.current.rosterStatus).toBe(rosterStatus));
+    expect(result.current).toMatchObject({
+      projectRole: null,
+      isResolved: false,
+      isProjectAdmin: false,
+      canEditTasks: false,
+      canViewProject: true,
+    });
   });
 
   it.each([
-    ["owner", "user-1", OWNER],
-    ["admin", "user-3", member("user-3", "admin")],
-  ])("exempts the %s from the policy", (_role, userId, roster) => {
-    mockWorkspacePolicy.value = { allowMemberProjectCreation: false };
-    mockWorkspaceMembers.value = [OWNER, PLAIN, roster];
-    mockSessionUserId.value = userId;
+    ["admin", true],
+    ["member", true],
+    ["viewer", false],
+  ] as const)("gives a project %s their role after a retry", async (role, canEditTasks) => {
+    answers.set(PROJECT_MEMBERS, "fails");
+    openWorkspaceAs("member");
+    const result = renderProjectPermissions();
+    await waitFor(() => expect(result.current.rosterStatus).toBe("failed"));
 
-    const { result } = renderHook(() => useWorkspacePermissions());
+    answers.set(PROJECT_MEMBERS, onProject(role));
+    act(() => result.current.retryRoster());
 
-    // Mirrors the server's admin exemption. If this drifted, admins would see
-    // no way to create a project in a workspace where they are the only people
-    // who can — including no way to reach the setting's effect at all.
-    expect(result.current.canCreateProject).toBe(true);
+    await waitFor(() => expect(result.current.rosterStatus).toBe("ready"));
+    expect(result.current).toMatchObject({ projectRole: role, isResolved: true, canEditTasks });
   });
 
-  it("stays permissive while the roster is still loading, even with the policy off", () => {
-    mockWorkspacePolicy.value = { allowMemberProjectCreation: false };
-    mockWorkspaceMembers.value = [];
+  it("doesn't hand edit controls back while a retry is still running", async () => {
+    answers.set(PROJECT_MEMBERS, "fails");
+    openWorkspaceAs("member");
+    const result = renderProjectPermissions();
+    await waitFor(() => expect(result.current.rosterStatus).toBe("failed"));
 
-    const { result } = renderHook(() => useWorkspacePermissions());
+    answers.set(PROJECT_MEMBERS, "never answers");
+    act(() => result.current.retryRoster());
 
-    // An empty roster means "unknown role", not "no role". Denying here would
-    // hide New Project from an ADMIN on every hard refresh and then pop it in
-    // once members arrived — the flash-of-restricted-UI failure the project
-    // hook already documents, arriving at the workspace level for the first
-    // time with this flag.
-    expect(result.current.isResolved).toBe(false);
-    expect(result.current.canCreateProject).toBe(true);
+    await waitFor(() => expect(result.current.rosterStatus).toBe("loading"));
+    expect(result.current.canEditTasks).toBe(false);
   });
 
-  it("marks a real refusal as resolved so callers may act on it", () => {
-    mockWorkspacePolicy.value = { allowMemberProjectCreation: false };
+  it("can be retried when the server is unreachable but the browser says it is online", async () => {
+    answers.set(PROJECT_MEMBERS, "has no connection");
+    openWorkspaceAs("member");
+    const result = renderProjectPermissions();
 
-    const { result } = renderHook(() => useWorkspacePermissions());
-
-    // The counterpart to the test above: a UI that waits for `isResolved`
-    // before hiding anything needs this to actually become true, or the button
-    // never hides and the policy has no visible effect.
-    expect(result.current.isResolved).toBe(true);
-    expect(result.current.canCreateProject).toBe(false);
+    await waitFor(() => expect(result.current.rosterStatus).toBe("failed"));
   });
 
-  it("carries the flag through to project permissions", () => {
-    mockWorkspacePolicy.value = { allowMemberProjectCreation: false };
+  it("loads by itself when the connection returns", async () => {
+    onlineManager.setOnline(false);
+    answers.set(PROJECT_MEMBERS, onProject("member"));
+    openWorkspaceAs("member");
+    const result = renderProjectPermissions();
+    await waitFor(() => expect(result.current.rosterStatus).toBe("offline"));
 
-    const { result } = renderHook(() =>
-      useProjectPermissions([{ userId: "user-2", role: "admin" }])
+    act(() => onlineManager.setOnline(true));
+
+    await waitFor(() => expect(result.current.projectRole).toBe("member"));
+    expect(result.current.canEditTasks).toBe(true);
+  });
+
+  it("keeps using a saved roster when refreshing it fails", async () => {
+    client.setQueryData(projectMembersQuery("proj-1").queryKey, onProject("viewer"));
+    answers.set(PROJECT_MEMBERS, "fails");
+    openWorkspaceAs("member");
+    const result = renderProjectPermissions();
+
+    act(() => result.current.retryRoster());
+    await waitFor(() =>
+      expect(client.getQueryState(projectMembersQuery("proj-1").queryKey)?.status).toBe("error")
     );
 
-    // `ProjectPermissions` extends `WorkspacePermissions`, and the Projects
-    // page reads the flag from whichever it has to hand. Project-admin on one
-    // project must not imply permission to create another — which is the same
-    // bypass the server closes on the duplicate route.
-    expect(result.current.isProjectAdmin).toBe(true);
-    expect(result.current.canCreateProject).toBe(false);
+    expect(result.current).toMatchObject({
+      rosterStatus: "ready",
+      projectRole: "viewer",
+      canEditTasks: false,
+    });
+  });
+
+  it("refuses a workspace member who isn't on the project", () => {
+    client.setQueryData(projectMembersQuery("proj-1").queryKey, notOnProject);
+    openWorkspaceAs("member");
+
+    expect(renderProjectPermissions().current).toMatchObject({
+      projectRole: null,
+      isResolved: true,
+      canViewProject: false,
+      canEditTasks: false,
+    });
   });
 });

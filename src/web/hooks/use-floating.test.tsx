@@ -51,7 +51,6 @@ describe("useFloating", () => {
   it("cleans up on unmount without errors", () => {
     const { unmount } = renderHook(() => useFloating({ placement: "right" }));
 
-    // Should not throw
     expect(() => unmount()).not.toThrow();
   });
 

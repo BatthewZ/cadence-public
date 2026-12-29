@@ -23,15 +23,6 @@ function req(path = "/test", headers: Record<string, string> = {}): Request {
   return new Request(`http://localhost${path}`, { headers });
 }
 
-/**
- * Build a typed-but-loosely-modeled ApiToken stub for context priming.
- *
- * Why: full ApiToken rows contain many fields irrelevant to rate-limit keying
- * (scopes, projectIds, expiry, etc.). The limiter only ever reads `id`, so we
- * mint a minimal stub and cast through `unknown` to keep the test focused.
- * The cast is acceptable because the keyFn never touches the other fields;
- * if that contract ever broadens we want the compiler to fail loudly here.
- */
 function fakeToken(id: string): ApiToken {
   return { id } as unknown as ApiToken;
 }
@@ -112,14 +103,12 @@ describe("rateLimit", () => {
   it("resets after window expires", async () => {
     const app = createApp({ max: 2, windowSeconds: 10 });
 
-    // Exhaust the limit
     await app.request(req());
     await app.request(req());
 
     const blocked = await app.request(req());
     expect(blocked.status).toBe(429);
 
-    // Advance past the window
     vi.advanceTimersByTime(11_000);
 
     const res = await app.request(req());
@@ -133,11 +122,9 @@ describe("rateLimit", () => {
     const res1 = await app.request(req("/test", { "cf-connecting-ip": "1.1.1.1" }));
     expect(res1.status).toBe(200);
 
-    // Same IP should be blocked
     const res2 = await app.request(req("/test", { "cf-connecting-ip": "1.1.1.1" }));
     expect(res2.status).toBe(429);
 
-    // Different IP should be allowed
     const res3 = await app.request(req("/test", { "cf-connecting-ip": "2.2.2.2" }));
     expect(res3.status).toBe(200);
   });
@@ -148,7 +135,6 @@ describe("rateLimit", () => {
     const res1 = await app.request(req("/test", { "x-forwarded-for": "3.3.3.3, 4.4.4.4" }));
     expect(res1.status).toBe(200);
 
-    // Same first IP in x-forwarded-for chain should be blocked
     const res2 = await app.request(req("/test", { "x-forwarded-for": "3.3.3.3" }));
     expect(res2.status).toBe(429);
   });
@@ -163,11 +149,9 @@ describe("rateLimit", () => {
     const res1 = await app.request(req("/test", { "x-api-key": "key-a" }));
     expect(res1.status).toBe(200);
 
-    // Same key should be blocked
     const res2 = await app.request(req("/test", { "x-api-key": "key-a" }));
     expect(res2.status).toBe(429);
 
-    // Different key should be allowed
     const res3 = await app.request(req("/test", { "x-api-key": "key-b" }));
     expect(res3.status).toBe(200);
   });
@@ -182,11 +166,9 @@ describe("rateLimit", () => {
     const res1 = await app.request(req("/a/test"));
     expect(res1.status).toBe(200);
 
-    // Same prefix exhausted
     const res2 = await app.request(req("/a/test"));
     expect(res2.status).toBe(429);
 
-    // Different prefix should be independent
     const res3 = await app.request(req("/b/test"));
     expect(res3.status).toBe(200);
   });
@@ -204,13 +186,6 @@ describe("rateLimit", () => {
 });
 
 describe("defaultRateLimitKey", () => {
-  /**
-   * Build a context-shaped stub that only exposes `.get()` because that is the
-   * sole surface the keyFn reads. Going through `unknown` keeps the test
-   * narrowly scoped — if the keyFn ever begins to consume additional context
-   * methods (e.g. headers directly), the cast will break and force us to
-   * update the stub deliberately.
-   */
   function buildContext(state: {
     apiToken?: ApiToken | null;
     user?: NonNullable<AppEnv["Variables"]["user"]> | null;
@@ -263,8 +238,6 @@ describe("defaultRateLimitKey", () => {
 
 describe("RATE_LIMIT_DEFAULTS", () => {
   it("documents PAT quota at 5x cookie quota", () => {
-    // Why: the doc comment on RATE_LIMIT_DEFAULTS commits to this ratio.
-    // Locking it in a test catches accidental drift between code and docs.
     expect(RATE_LIMIT_DEFAULTS.PAT_MAX).toBe(RATE_LIMIT_DEFAULTS.COOKIE_MAX * 5);
   });
 
@@ -282,13 +255,6 @@ describe("rateLimitPatAware", () => {
     vi.useRealTimers();
   });
 
-  /**
-   * Mount the PAT-aware limiter behind a tiny priming middleware so each test
-   * can simulate "cookie-authed request" vs "PAT-authed request" by toggling
-   * which context keys are populated. Production code populates these from
-   * auth.ts (Batch 3); here we wire them directly to keep the test focused on
-   * the limiter's dispatch logic.
-   */
   function createPatAwareApp(opts: {
     cookieMax: number;
     patMax: number;
@@ -339,14 +305,12 @@ describe("rateLimitPatAware", () => {
 
     const headers = { "x-test-pat": "tok_machine" };
 
-    // Issue more than the cookie max but under the PAT max — should all succeed.
     for (let i = 0; i < 5; i++) {
       const res = await app.request(req("/test", headers));
       expect(res.status).toBe(200);
       expect(res.headers.get("X-RateLimit-Limit")).toBe("5");
     }
 
-    // The 6th request crosses the PAT max.
     const blocked = await app.request(req("/test", headers));
     expect(blocked.status).toBe(429);
   });
@@ -358,19 +322,15 @@ describe("rateLimitPatAware", () => {
       windowSeconds: 60,
     });
 
-    // Cookie request: exhausts the cookie bucket for user_shared.
     const cookieRes1 = await app.request(req("/test", { "x-test-user": "user_shared" }));
     expect(cookieRes1.status).toBe(200);
 
     const cookieRes2 = await app.request(req("/test", { "x-test-user": "user_shared" }));
     expect(cookieRes2.status).toBe(429);
 
-    // A PAT-keyed request from "the same caller" must NOT be affected by the
-    // cookie bucket exhaustion — they live in separate underlying limiters.
     const patRes1 = await app.request(req("/test", { "x-test-pat": "tok_shared" }));
     expect(patRes1.status).toBe(200);
 
-    // And the PAT bucket exhausts independently.
     const patRes2 = await app.request(req("/test", { "x-test-pat": "tok_shared" }));
     expect(patRes2.status).toBe(429);
   });

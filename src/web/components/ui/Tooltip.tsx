@@ -26,7 +26,6 @@ interface TooltipProps {
   placement?: Placement;
   delay?: number;
   offset?: number;
-  /** When false, renders inline instead of portaling to document.body. Use inside native dialogs (top-layer). */
   portal?: boolean;
   children: ReactElement;
 }

@@ -3,7 +3,6 @@ import { Component } from "react";
 const CHUNK_RELOAD_KEY = "cadence:chunk-reload";
 const CHUNK_RELOAD_MAX_AGE_MS = 10_000;
 
-/** Detect errors caused by stale chunk references after a deployment */
 function isChunkLoadError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   const msg = error.message;
@@ -17,10 +16,7 @@ function isChunkLoadError(error: unknown): boolean {
 
 interface Props {
   children: React.ReactNode;
-  /** When any key changes, the error state is automatically reset.
-   *  Useful for resetting on navigation (e.g., resetKeys={[pathname]}). */
   resetKeys?: unknown[];
-  /** Optional custom fallback. Receives a reset function. */
   fallback?: (props: { reset: () => void }) => React.ReactNode;
 }
 
@@ -46,20 +42,16 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: unknown) {
     if (isChunkLoadError(error)) {
-      // Prevent infinite reload: only auto-reload once within a short window
       const lastReload = sessionStorage.getItem(CHUNK_RELOAD_KEY);
       if (!lastReload || Date.now() - Number(lastReload) > CHUNK_RELOAD_MAX_AGE_MS) {
         sessionStorage.setItem(CHUNK_RELOAD_KEY, String(Date.now()));
         window.location.reload();
         return;
       }
-      // If we already reloaded recently, fall through to the error UI
     }
   }
 
   componentDidMount() {
-    // Auto-reset on Vite HMR so transient module-replacement errors
-    // don't leave the boundary stuck in the error state.
     const hot = (import.meta as unknown as Record<string, unknown>).hot as
       | {
           on: (event: string, cb: () => void) => void;

@@ -1,27 +1,19 @@
+import type { TokenScope } from "@/shared/constants/token-scopes";
 import { Checkbox } from "@/web/components/form";
 import { Row, Stack } from "@/web/components/layout";
 import { Badge, Button, Text } from "@/web/components/ui";
 
-import { ALL_KNOWN_SCOPES, ALL_READ_SCOPES, SCOPE_GROUPS } from "./types";
-
-/* ------------------------------------------------------------------ */
-/*  ScopeSelector                                                      */
-/*                                                                     */
-/*  Renders the full scope catalog grouped by resource. Each group has */
-/*  an indeterminate "select all in group" header checkbox; the panel  */
-/*  also exposes two top-level convenience actions: "Select all reads" */
-/*  and "Clear all".                                                   */
-/* ------------------------------------------------------------------ */
+import { ALL_READ_SCOPES, SCOPE_GROUPS } from "./types";
 
 interface ScopeSelectorProps {
-  value: string[];
-  onChange: (next: string[]) => void;
+  value: TokenScope[];
+  onChange: (next: TokenScope[]) => void;
 }
 
 export function ScopeSelector({ value, onChange }: ScopeSelectorProps) {
   const selected = new Set(value);
 
-  function toggleScope(scope: string) {
+  function toggleScope(scope: TokenScope) {
     const next = new Set(selected);
     if (next.has(scope)) {
       next.delete(scope);
@@ -31,7 +23,7 @@ export function ScopeSelector({ value, onChange }: ScopeSelectorProps) {
     onChange([...next]);
   }
 
-  function toggleGroup(scopes: readonly string[], allSelected: boolean) {
+  function toggleGroup(scopes: readonly TokenScope[], allSelected: boolean) {
     const next = new Set(selected);
     if (allSelected) {
       for (const s of scopes) next.delete(s);
@@ -51,7 +43,7 @@ export function ScopeSelector({ value, onChange }: ScopeSelectorProps) {
     onChange([]);
   }
 
-  const totalSelected = value.filter((v) => ALL_KNOWN_SCOPES.includes(v)).length;
+  const totalSelected = value.length;
 
   return (
     <Stack gap="r4">

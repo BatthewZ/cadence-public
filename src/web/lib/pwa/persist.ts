@@ -1,11 +1,6 @@
 let asked = false;
 
-/**
- * Asks the browser not to evict our IndexedDB under storage pressure, once per page load. Call
- * it after a signed-in boot: Firefox shows a permission prompt, so never on a signed-out page.
- * No localStorage flag: browsers remember the answer (`persisted()` short-circuits).
- * Resolves the answer, or null when not asked this time (already asked, unsupported, or threw).
- */
+// Only after sign-in: Firefox answers this with a permission prompt.
 export async function requestPersistentStorage(): Promise<boolean | null> {
   if (asked) return null;
   asked = true;

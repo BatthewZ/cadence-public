@@ -1,3 +1,4 @@
+import type { Task } from "@/shared/types/api";
 import type { CostAggregation } from "@/web/hooks/use-project-dashboard";
 
 interface DashboardStatsResponse {
@@ -30,19 +31,12 @@ interface DashboardStatsResponse {
   }[];
 }
 
-interface DashboardTaskRaw {
-  id: string;
-  title: string;
-  completed: boolean;
-  priority: "urgent" | "high" | "medium" | "low" | "none";
-  dueDate: string | null;
-  projectId: string;
-  projectName: string;
-}
+type DashboardTaskRaw = Pick<
+  Task,
+  "id" | "title" | "completed" | "priority" | "dueDate" | "projectId"
+> & { projectName: string; assigneeId?: string | null };
 
-interface DashboardTask extends DashboardTaskRaw {
-  project: { id: string; name: string };
-}
+type DashboardTask = DashboardTaskRaw & { project: { id: string; name: string } };
 
 function normalizeTask(t: DashboardTaskRaw): DashboardTask {
   return { ...t, project: { id: t.projectId, name: t.projectName } };

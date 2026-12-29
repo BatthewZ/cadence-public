@@ -3,11 +3,15 @@ import { FolderKanban } from "lucide-react";
 import { useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
+import { OVERDUE_LIST_LIMIT } from "@/shared/constants/dashboard";
 import { ActivityFeed } from "@/web/components/dashboard/ActivityFeed";
 import { OverdueTasksSection } from "@/web/components/dashboard/OverdueTasksSection";
 import { PriorityBreakdownSection } from "@/web/components/dashboard/PriorityBreakdown";
 import { TeamWorkloadSection } from "@/web/components/dashboard/TeamWorkload";
 import { Container, Row, Stack } from "@/web/components/layout";
+import { CreateProjectDialog } from "@/web/components/project/CreateProjectDialog";
+import { NewProjectButton } from "@/web/components/project/NewProjectButton";
+import { TaskDetailDialog } from "@/web/components/task/TaskDetailDialog";
 import {
   Card,
   EmptyState,
@@ -18,10 +22,7 @@ import {
   Text,
 } from "@/web/components/ui";
 import { Breadcrumbs } from "@/web/components/ui/Breadcrumbs";
-import { CreateProjectDialog } from "@/web/components/ui/CreateProjectDialog";
-import { NewProjectButton } from "@/web/components/ui/NewProjectButton";
 import { QueryErrorRetry } from "@/web/components/ui/QueryErrorRetry";
-import { TaskDetailDialog } from "@/web/components/ui/TaskDetailDialog";
 import { useWorkspace } from "@/web/contexts/WorkspaceContext";
 import { useDocumentTitle } from "@/web/hooks/use-document-title";
 import {
@@ -31,6 +32,7 @@ import {
 import { useWorkspaceActivity } from "@/web/hooks/use-workspace-activity";
 import { api } from "@/web/lib/api/client";
 import { queryKeys } from "@/web/lib/query-keys";
+import { shownInOverdue } from "@/web/lib/writes/task-lists";
 import {
   formatActivityMessage,
   formatGroupedLabelMessage,
@@ -46,7 +48,7 @@ import { MyTasksPreview, TimeGroupedTaskList } from "./components/TaskLists";
 import type { DashboardStatsResponse } from "./components/types";
 
 export default function Dashboard() {
-  const { workspace, projects, members } = useWorkspace();
+  const { workspace, projects, projectsStatus, members } = useWorkspace();
   useDocumentTitle(`${workspace.name} — Dashboard`);
   const { canCreateProject } = useWorkspacePermissions();
   const navigate = useNavigate();
@@ -60,7 +62,8 @@ export default function Dashboard() {
     refetch: refetchStats,
   } = useQuery({
     queryKey: queryKeys.workspaces.dashboard(workspace.id),
-    queryFn: () => api.get<DashboardStatsResponse>(`/api/workspaces/${workspace.id}/dashboard`),
+    queryFn: ({ signal }) =>
+      api.get<DashboardStatsResponse>(`/api/workspaces/${workspace.id}/dashboard`, { signal }),
     staleTime: 30_000,
   });
 
@@ -83,8 +86,8 @@ export default function Dashboard() {
     [allActivities, members]
   );
 
-  const projectCount = projects?.length ?? 0;
-  const activeProjectCount = projects?.filter((p) => p.status === "active").length ?? 0;
+  const activeProjectCount =
+    projectsStatus === "ready" ? projects.filter((p) => p.status === "active").length : null;
 
   if (statsLoading) {
     return (
@@ -121,13 +124,13 @@ export default function Dashboard() {
   }
 
   const taskCounts = statsData?.taskCounts ?? { activeCount: 0, completedCount: 0, totalCount: 0 };
-  const overdueTasks = statsData?.overdueTasks ?? [];
+  const listedOverdue = statsData?.overdueTasks ?? [];
   const priorityBreakdown = statsData?.priorityBreakdown ?? [];
   const tasksPerMember = statsData?.tasksPerMember ?? [];
   const costAggregation = statsData?.costAggregation;
   const archivedSummary = statsData?.archivedSummary ?? [];
 
-  if (projectCount === 0) {
+  if (projectsStatus === "ready" && projects.length === 0) {
     return (
       <Container size="xl" className="py-r2">
         <Stack gap="r3">
@@ -144,13 +147,6 @@ export default function Dashboard() {
               <FolderKanban />
             </EmptyStateIcon>
             <EmptyStateTitle>No projects yet</EmptyStateTitle>
-            {/*
-              This is the first screen a newly-invited member lands on. When
-              the workspace has turned off member project creation, the default
-              copy would open their account by instructing them to do the one
-              thing they cannot — so the empty state explains the situation and
-              names who can resolve it instead.
-            */}
             <EmptyStateDescription>
               {canCreateProject
                 ? "Create your first project to start tracking tasks."
@@ -192,7 +188,8 @@ export default function Dashboard() {
         <Text variant="h3">Dashboard</Text>
 
         <OverdueTasksSection
-          overdueTasks={overdueTasks}
+          overdueTasks={shownInOverdue(listedOverdue)}
+          mayHaveMore={listedOverdue.length >= OVERDUE_LIST_LIMIT}
           onTaskClick={setSelectedTaskId}
           renderContext={(task) => task.projectName}
         />
@@ -207,7 +204,6 @@ export default function Dashboard() {
         <div className="grid grid-cols-1 gap-r4 md:grid-cols-3">
           <div className="md:col-span-2">
             <Stack gap="r4">
-              {/* My Tasks preview */}
               <Card>
                 <Stack gap="r5">
                   <Row justify="between" align="center">
@@ -230,7 +226,6 @@ export default function Dashboard() {
                 <CostSummaryCard costAggregation={costAggregation} />
               )}
 
-              {/* Upcoming tasks */}
               <Card>
                 <Stack gap="r5">
                   <Text variant="h5">Upcoming</Text>
@@ -238,7 +233,6 @@ export default function Dashboard() {
                 </Stack>
               </Card>
 
-              {/* Projects grid */}
               <Stack gap="r5">
                 <Text variant="h5">Projects</Text>
                 <ProjectsGrid dashboardProjects={statsData?.projects} />

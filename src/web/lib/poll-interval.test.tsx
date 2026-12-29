@@ -1,23 +1,3 @@
-/**
- * Tests for the poll-interval jitter helper.
- *
- * Why these matter: the whole point of the helper is that N clients do NOT land
- * on the same instant. A regression that quietly returns a constant (a dropped
- * jitter term, a collapsed spread) would still typecheck, still poll, and still
- * pass any test that only asserted "returns a number" — so the suite pins the
- * two properties that actually carry the value: the result VARIES across ticks,
- * and it stays inside the band callers reason about when they pick a base.
- *
- * It also pins the property that is invisible in isolation and fatal in situ:
- * the delay must be STABLE for a given fetch count. TanStack restarts the poll
- * timer whenever the number changes, and React calls `setOptions` on every
- * render, so a per-call re-roll silently stops the poller dead. The
- * `useQuery` test at the bottom is the only thing that catches that.
- *
- * The input validation tests exist because the failure mode of a bad constant is
- * a hot-spinning timer hammering the API, which is exactly the kind of thing that
- * should be loud at first render rather than clamped into silence.
- */
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, render } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -30,7 +10,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-/** Stand-in for the TanStack `Query` the callback receives. */
 function queryAtTick(tick: number) {
   return { state: { dataUpdateCount: tick, errorUpdateCount: 0 } };
 }
@@ -57,8 +36,6 @@ describe("jitteredInterval", () => {
   });
 
   it("spans the full band, not a token wobble around the base", () => {
-    // Pins the spread's magnitude: a helper that jittered by ±1ms would pass the
-    // bounds and variance checks above while spreading nothing.
     const next = jitteredInterval(1000, 0.2);
     let min = Infinity;
     let max = -Infinity;
@@ -102,7 +79,6 @@ describe("jitteredInterval", () => {
   });
 
   it("rejects ratio 1, which would allow a zero-delay tick", () => {
-    // The band would be [0, 2·base]; a 0ms refetchInterval is an unthrottled loop.
     expect(() => jitteredInterval(1000, 1)).toThrow(RangeError);
   });
 
@@ -140,7 +116,6 @@ describe("jitteredInterval", () => {
       });
       const afterMount = queryFn.mock.calls.length;
 
-      // Render every 400ms of simulated time, well inside the 1000ms poll.
       for (let i = 1; i <= 25; i++) {
         await act(async () => {
           await vi.advanceTimersByTimeAsync(400);
@@ -150,7 +125,6 @@ describe("jitteredInterval", () => {
         });
       }
 
-      // ~10s elapsed at a jittered ~1s interval. A per-render re-roll scores 0.
       expect(queryFn.mock.calls.length - afterMount).toBeGreaterThan(5);
       client.clear();
     });

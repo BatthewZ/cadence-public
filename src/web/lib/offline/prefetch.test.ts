@@ -1,8 +1,9 @@
 import { QueryClient } from "@tanstack/react-query";
 import { IDBFactory } from "fake-indexeddb";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError } from "@/web/lib/api/client";
+import { api, ApiError } from "@/web/lib/api/client";
+import { deviceChanges } from "@/web/lib/api/client-writes";
 import { queryKeys } from "@/web/lib/query-keys";
 
 import { type OfflineDb, openOfflineDb } from "./idb";
@@ -26,7 +27,6 @@ function project(id: string) {
     commentCount: 2,
     subtasks: [subtask],
   };
-  // More completed tasks than the Done column shows; days 1..12, so the newest are 03..12.
   const done = Array.from({ length: 12 }, (_, i) => ({
     id: `${id}-done-${i + 1}`,
     title: `Done ${i + 1}`,
@@ -44,7 +44,6 @@ let qc: QueryClient;
 let clock: number;
 let freshness: Record<string, number>;
 let calls: string[];
-let writes: number;
 let pending: number;
 let current: boolean;
 let routes: Record<string, () => unknown>;
@@ -53,7 +52,7 @@ function deps(overrides: Partial<PrefetchDeps> = {}): PrefetchDeps {
   return {
     qc,
     db,
-    outbox: { getStatus: () => ({ pending, sending: 0 }), writesMade: () => writes },
+    outbox: { getStatus: () => ({ pending, sending: 0 }) },
     isCurrent: () => current,
     isOnline: () => true,
     now: () => clock,
@@ -78,7 +77,6 @@ beforeEach(async () => {
   clock = 1_000_000;
   freshness = { p1: 1, p2: 1 };
   calls = [];
-  writes = 0;
   pending = 0;
   current = true;
   routes = {
@@ -126,7 +124,6 @@ describe("prefetchForOffline", () => {
       subtasks: [subtask],
       commentCount: 2,
     });
-    // Open tasks, plus the most recently completed the Done column shows.
     const done = Array.from({ length: 12 }, (_, i) => detailOf(`p1-done-${i + 1}`) !== undefined);
     expect(done.filter(Boolean)).toHaveLength(COMPLETED_DETAILS_PER_PROJECT);
     expect(done.slice(0, 2)).toEqual([false, false]);
@@ -151,7 +148,7 @@ describe("prefetchForOffline", () => {
   it("drops a load when this device made a write meanwhile (it may predate it), and retries next pass", async () => {
     const original = routes["/api/projects/p1/tasks?include=subtasks"];
     routes["/api/projects/p1/tasks?include=subtasks"] = () => {
-      writes++;
+      deviceChanges.track(Promise.resolve());
       return original();
     };
 
@@ -164,9 +161,81 @@ describe("prefetchForOffline", () => {
     expect(tasksOf("p1")).toHaveLength(13);
   });
 
+  it("drops a load that started while an edit waited, also when it was sent by the end", async () => {
+    routes["/api/workspaces/w1/projects"] = () => ({ projects: [{ id: "p1" }] });
+    routes["/api/projects/p1/freshness"] = () => {
+      pending = 1;
+      return { freshness: { tasks: 1 } };
+    };
+    const original = routes["/api/projects/p1/tasks?include=subtasks"];
+    routes["/api/projects/p1/tasks?include=subtasks"] = () => {
+      pending = 0;
+      return original();
+    };
+    await expect(prefetchForOffline(deps())).resolves.toMatchObject({ loaded: 0 });
+    expect(tasksOf("p1")).toBeUndefined();
+  });
+
+  describe("with a direct change overlapping the slow load of a workspace's projects", () => {
+    const LIST = "/api/workspaces/w1/projects";
+    const projectsKey = queryKeys.workspaces.projects("w1");
+    let answerList: () => void;
+    let changes: { answer: () => void }[];
+
+    beforeEach(() => {
+      changes = [];
+      routes[LIST] = () =>
+        new Promise((resolve) => {
+          answerList = () => resolve({ projects: [{ id: "p1" }, { id: "p2" }] });
+        });
+      vi.stubGlobal("fetch", () => {
+        return new Promise((resolve) => changes.push({ answer: () => resolve(Response.json({})) }));
+      });
+    });
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    const listIsAskedFor = () => vi.waitFor(() => expect(calls).toContain(LIST));
+
+    async function answered(change: Promise<unknown>) {
+      await vi.waitFor(() => expect(changes).toHaveLength(1));
+      changes[0].answer();
+      await change;
+    }
+
+    it.each(["during the load", "before the load, and answered during it"])(
+      "keeps a project gone that was deleted %s, and loads the others",
+      async (when) => {
+        const remove = () => api.delete("/api/projects/p1");
+        const deletedBefore = when === "during the load" ? null : remove();
+        const pass = prefetchForOffline(deps());
+        await listIsAskedFor();
+        await answered(deletedBefore ?? remove());
+        qc.setQueryData(projectsKey, { projects: [{ id: "p2" }] });
+        delete routes["/api/projects/p1/freshness"];
+        answerList();
+
+        await expect(pass).resolves.toMatchObject({ loaded: 1 });
+        expect(qc.getQueryData(projectsKey)).toEqual({ projects: [{ id: "p2" }] });
+        expect(tasksOf("p1")).toBeUndefined();
+        expect(tasksOf("p2")).toHaveLength(13);
+      }
+    );
+
+    it("still loads the projects when there is no copy of the dropped list", async () => {
+      const pass = prefetchForOffline(deps());
+      await listIsAskedFor();
+      await answered(api.patch("/api/projects/p1", {}));
+      answerList();
+
+      await expect(pass).resolves.toMatchObject({ projects: 2, loaded: 2 });
+      expect(qc.getQueryData(projectsKey)).toBeUndefined();
+    });
+  });
+
   it("writes nothing once the account's runtime has stopped", async () => {
     routes["/api/workspaces/w1/projects"] = () => {
-      current = false; // signed out while this was in flight
+      current = false;
       return { projects: [{ id: "p1" }] };
     };
     await expect(prefetchForOffline(deps())).resolves.toBeNull();

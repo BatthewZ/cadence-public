@@ -1,37 +1,32 @@
-import { and, count, eq, gte, isNotNull, lt, lte, sql } from "drizzle-orm";
+import { and, count, eq, gte, isNotNull, lt, sql } from "drizzle-orm";
 import type { Context } from "hono";
 
 import { user as userTable } from "../../../../db/schema/auth";
 import { project } from "../../../../db/schema/project";
 import { task, taskGroup } from "../../../../db/schema/task";
+import { OVERDUE_LIST_LIMIT, PROJECT_UPCOMING_DAYS } from "../../../../shared/constants/dashboard";
+import { startOfUtcDay } from "../../../../shared/lib/calendar-day";
 import type { AppEnv } from "../../../env";
+import { logError } from "../../../lib/log-path";
 import { requireParam } from "../../../lib/params";
 import {
   costAggregationColumns,
+  dueWithinDays,
   emptyCostAggregation,
   emptyTaskCounts,
   taskCountColumns,
+  withDueDate,
 } from "./helpers";
 
-/**
- * GET /projects/:projectId/dashboard
- *
- * Returns a project-level dashboard with task counts by status, task counts
- * by task group, tasks assigned per member, and upcoming tasks (next 30 days).
- */
 export async function projectDashboard(c: Context<AppEnv>) {
   const db = c.get("db");
   const projectId = requireParam(c, "projectId");
 
-  const now = new Date();
-  const thirtyDaysLater = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
+  const today = startOfUtcDay();
 
-  // Batch all 6 independent read queries in a single D1 round-trip
   const [taskCountsRows, tasksByGroup, tasksPerMember, overdue, priorityBreakdown, upcoming] =
     await db.batch([
-      // Task counts by completion
       db.select(taskCountColumns).from(task).where(eq(task.projectId, projectId)),
-      // Task counts by task group
       db
         .select({
           taskGroupId: taskGroup.id,
@@ -42,7 +37,6 @@ export async function projectDashboard(c: Context<AppEnv>) {
         .innerJoin(taskGroup, eq(task.taskGroupId, taskGroup.id))
         .where(eq(task.projectId, projectId))
         .groupBy(taskGroup.id, taskGroup.name),
-      // Tasks assigned per member
       db
         .select({
           id: userTable.id,
@@ -53,7 +47,6 @@ export async function projectDashboard(c: Context<AppEnv>) {
         .innerJoin(userTable, eq(task.assigneeId, userTable.id))
         .where(eq(task.projectId, projectId))
         .groupBy(userTable.id, userTable.name),
-      // Overdue tasks — explicit SQL aliases avoid user.name vs task_group.name collision in batch
       db
         .select({
           id: task.id,
@@ -72,13 +65,12 @@ export async function projectDashboard(c: Context<AppEnv>) {
           and(
             eq(task.projectId, projectId),
             isNotNull(task.dueDate),
-            lt(task.dueDate, now),
+            lt(task.dueDate, today),
             eq(task.completed, false)
           )
         )
-        .orderBy(task.dueDate)
-        .limit(20),
-      // Priority breakdown — count of active tasks by priority level
+        .orderBy(task.dueDate, task.id)
+        .limit(OVERDUE_LIST_LIMIT),
       db
         .select({
           priority: task.priority,
@@ -87,7 +79,6 @@ export async function projectDashboard(c: Context<AppEnv>) {
         .from(task)
         .where(and(eq(task.projectId, projectId), eq(task.completed, false)))
         .groupBy(task.priority),
-      // Upcoming tasks (next 30 days)
       db
         .select({
           id: task.id,
@@ -105,17 +96,16 @@ export async function projectDashboard(c: Context<AppEnv>) {
           and(
             eq(task.projectId, projectId),
             isNotNull(task.dueDate),
-            gte(task.dueDate, now),
-            lte(task.dueDate, thirtyDaysLater),
+            gte(task.dueDate, today),
+            dueWithinDays(PROJECT_UPCOMING_DAYS),
             eq(task.completed, false)
           )
         )
-        .orderBy(task.dueDate),
+        .orderBy(task.dueDate, task.id),
     ] as const);
 
   const taskCounts = taskCountsRows[0] ?? emptyTaskCounts;
 
-  // --- Cost aggregation (supplementary — partial data acceptable) ---
   let costAggregation = emptyCostAggregation;
   try {
     const costResult = await db
@@ -124,11 +114,9 @@ export async function projectDashboard(c: Context<AppEnv>) {
       .where(eq(task.projectId, projectId));
     costAggregation = costResult[0] ?? emptyCostAggregation;
   } catch (error) {
-    console.error("Failed to fetch cost aggregation for project dashboard:", { projectId }, error);
-    // Non-fatal: return the rest of the dashboard with zeroed cost data
+    logError("Failed to fetch cost aggregation for project dashboard", { projectId }, error, c);
   }
 
-  // --- Project budget (supplementary — partial data acceptable) ---
   let budget: number | null = null;
   try {
     const [proj] = await db
@@ -138,11 +126,9 @@ export async function projectDashboard(c: Context<AppEnv>) {
       .limit(1);
     budget = proj?.budget ?? null;
   } catch (error) {
-    console.error("Failed to fetch project budget for project dashboard:", { projectId }, error);
-    // Non-fatal: return the rest of the dashboard without budget info
+    logError("Failed to fetch project budget for project dashboard", { projectId }, error, c);
   }
 
-  // --- Cost per member (supplementary — partial data acceptable) ---
   let costPerMember: { id: string; name: string; totalCost: number }[] = [];
   try {
     costPerMember = await db
@@ -156,16 +142,15 @@ export async function projectDashboard(c: Context<AppEnv>) {
       .where(and(eq(task.projectId, projectId), isNotNull(task.cost)))
       .groupBy(userTable.id, userTable.name);
   } catch (error) {
-    console.error("Failed to fetch cost per member for project dashboard:", { projectId }, error);
-    // Non-fatal: return the rest of the dashboard without per-member cost breakdown
+    logError("Failed to fetch cost per member for project dashboard", { projectId }, error, c);
   }
 
   return c.json({
     taskCounts,
     tasksByGroup,
     tasksPerMember,
-    upcomingTasks: upcoming,
-    overdueTasks: overdue,
+    upcomingTasks: upcoming.map(withDueDate),
+    overdueTasks: overdue.map(withDueDate),
     priorityBreakdown,
     costAggregation,
     budget,

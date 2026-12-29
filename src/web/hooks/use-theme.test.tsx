@@ -97,12 +97,10 @@ describe("useTheme", () => {
     const { result } = renderHook(() => useTheme());
     expect(result.current.theme).toBe("default");
 
-    // Simulate an external mutation (e.g., from another part of the app)
     act(() => {
       document.documentElement.setAttribute("data-theme", "botanical");
     });
 
-    // MutationObserver is async; flush microtasks
     await vi.waitFor(() => {
       expect(result.current.theme).toBe("botanical");
     });
@@ -115,7 +113,6 @@ describe("useTheme", () => {
 
     const { result } = renderHook(() => useTheme());
 
-    // Should not throw
     act(() => {
       result.current.setTheme("noir");
     });
@@ -126,13 +123,6 @@ describe("useTheme", () => {
   });
 });
 
-/**
- * Tests for useThemeApplication — the hierarchical theme resolution hook.
- * This hook is critical because it resolves project > workspace > default theme
- * priority, applies it to the DOM, and caches it to localStorage for FOUC prevention.
- * Bugs here would cause theme flickering, stale themes persisting after navigation,
- * or invalid theme strings reaching the DOM.
- */
 describe("useThemeApplication", () => {
   beforeEach(() => {
     document.documentElement.removeAttribute("data-theme");
@@ -181,11 +171,7 @@ describe("useThemeApplication", () => {
   });
 
   it("validates invalid project theme strings and falls back to workspace theme", () => {
-    // Invalid project theme should be treated as "default" (since raw resolves to invalid string)
-    // Actually: raw = projectTheme ?? workspaceTheme ?? "default" = "invalid-project"
-    // THEMES.includes("invalid-project") = false -> "default"
     const { result } = renderHook(() => useThemeApplication("noir", "invalid-project"));
-    // The raw value is "invalid-project" (project takes priority), which is invalid -> "default"
     expect(result.current).toBe("default");
   });
 
@@ -198,15 +184,12 @@ describe("useThemeApplication", () => {
     );
     expect(document.documentElement.getAttribute("data-theme")).toBe("botanical");
 
-    // Switch to project theme
     rerender({ ws: "botanical", proj: "candy" });
     expect(document.documentElement.getAttribute("data-theme")).toBe("candy");
 
-    // Clear project theme — should revert to workspace
     rerender({ ws: "botanical", proj: null });
     expect(document.documentElement.getAttribute("data-theme")).toBe("botanical");
 
-    // Clear workspace theme — should revert to default
     rerender({ ws: null, proj: null });
     expect(document.documentElement.getAttribute("data-theme")).toBeNull();
   });
@@ -217,10 +200,8 @@ describe("useThemeApplication", () => {
   });
 
   it("removes localStorage entry for default theme (consistent with useTheme)", () => {
-    // First set a theme
     localStorage.setItem(STORAGE_KEY, "noir");
     renderHook(() => useThemeApplication(null, null));
-    // "default" theme should remove the localStorage entry, not set it to ""
     expect(localStorage.getItem(STORAGE_KEY)).toBeNull();
   });
 
@@ -232,7 +213,6 @@ describe("useThemeApplication", () => {
       throw new Error("QuotaExceeded");
     });
 
-    // Should not throw
     const { result } = renderHook(() => useThemeApplication("ember", null));
     expect(result.current).toBe("ember");
     expect(document.documentElement.getAttribute("data-theme")).toBe("ember");
@@ -242,13 +222,6 @@ describe("useThemeApplication", () => {
   });
 });
 
-/**
- * Tests for useThemePreview — temporary DOM-only theme preview.
- * This hook is used in the Create Project dialog so users get immediate visual
- * feedback when picking a theme, without persisting anything to localStorage
- * or the database. Bugs here would cause the theme to stick after the dialog
- * closes or cause flashing when switching between preview themes.
- */
 describe("useThemePreview", () => {
   beforeEach(() => {
     document.documentElement.removeAttribute("data-theme");
@@ -320,7 +293,6 @@ describe("useThemePreview", () => {
     rerender({ theme: "candy", active: true });
     expect(document.documentElement.getAttribute("data-theme")).toBe("candy");
 
-    // Should restore original "botanical", not intermediate "noir"
     rerender({ theme: null, active: false });
     expect(document.documentElement.getAttribute("data-theme")).toBe("botanical");
   });

@@ -1,6 +1,5 @@
 import type { Theme } from "@/shared/types/theme";
 
-/** Human-readable label for each theme. */
 export const THEME_LABELS: Record<Theme, string> = {
   default: "Minimal",
   noir: "Noir",
@@ -26,7 +25,6 @@ export const THEME_LABELS: Record<Theme, string> = {
   eink: "E-ink",
 };
 
-/** Accent color swatch per theme — used for visual indicators in theme selectors. */
 export const THEME_SWATCHES: Record<Theme, string> = {
   default: "oklch(0.5461 0.2152 262.88)",
   noir: "oklch(0.8081 0.1369 85.54)",
@@ -52,11 +50,6 @@ export const THEME_SWATCHES: Record<Theme, string> = {
   eink: "oklch(0.16 0 0)",
 };
 
-/**
- * Key color palette per theme — canvas, primary, accent, surface.
- * Used in the ThemeGrid to provide a richer visual preview of each theme
- * beyond a single swatch dot.
- */
 export const THEME_PALETTES: Record<Theme, [string, string, string, string]> = {
   default: [
     "oklch(1 0 0)",
@@ -182,5 +175,4 @@ export const THEME_PALETTES: Record<Theme, [string, string, string, string]> = {
   eink: ["oklch(1 0 0)", "oklch(0.16 0 0)", "oklch(0.42 0.16 262)", "oklch(0.965 0 0)"],
 };
 
-/** Themes that switch off all motion, CSS and JS: every frame drawn costs an e-paper refresh. */
 export const STILL_THEMES: readonly Theme[] = ["eink"];

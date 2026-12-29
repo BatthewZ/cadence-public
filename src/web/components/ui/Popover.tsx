@@ -26,10 +26,6 @@ import {
 import { mergeRefs } from "@/web/util/merge-refs";
 import { cn } from "@/web/util/style/style";
 
-/* ------------------------------------------------------------------ */
-/*  Context                                                           */
-/* ------------------------------------------------------------------ */
-
 interface PopoverContextValue {
   open: boolean;
   setOpen: (v: boolean) => void;
@@ -50,18 +46,12 @@ function usePopoverContext() {
   return ctx;
 }
 
-/* ------------------------------------------------------------------ */
-/*  Root                                                              */
-/* ------------------------------------------------------------------ */
-
 interface PopoverRootProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   defaultOpen?: boolean;
   placement?: Placement;
   offset?: number;
-  /** When false, renders content inline instead of portaling to document.body.
-   *  Use this when the popover is inside a native `<dialog>` (top-layer). */
   portal?: boolean;
   children: React.ReactNode;
 }
@@ -129,12 +119,7 @@ function PopoverRoot({
   return <PopoverContext.Provider value={value}>{children}</PopoverContext.Provider>;
 }
 
-/* ------------------------------------------------------------------ */
-/*  Trigger                                                           */
-/* ------------------------------------------------------------------ */
-
 type PopoverTriggerProps = ComponentPropsWithRef<"button"> & {
-  /** When true, merges trigger props onto the single child element instead of wrapping in a <button>. */
   asChild?: boolean;
 };
 
@@ -168,10 +153,6 @@ const PopoverTrigger = forwardRef<HTMLButtonElement, PopoverTriggerProps>(functi
     </button>
   );
 });
-
-/* ------------------------------------------------------------------ */
-/*  Content                                                           */
-/* ------------------------------------------------------------------ */
 
 type PopoverContentProps = ComponentPropsWithRef<"div">;
 
@@ -209,10 +190,6 @@ const PopoverContent = forwardRef<HTMLDivElement, PopoverContentProps>(function 
 
   return content;
 });
-
-/* ------------------------------------------------------------------ */
-/*  Export                                                            */
-/* ------------------------------------------------------------------ */
 
 export const Popover = Object.assign(PopoverRoot, {
   Trigger: PopoverTrigger,

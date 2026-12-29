@@ -5,16 +5,6 @@ Hover/focus tooltip built on `@floating-ui/react`. Renders content in a portal w
 **Source:** `src/web/components/ui/Tooltip.tsx`
 **Styles:** `src/web/style/components/tooltip.css`
 
-## Props
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `content` | `ReactNode` | **required** | The tooltip content to display. |
-| `placement` | `Placement` | `"top"` | Where to position the tooltip relative to the child. |
-| `delay` | `number` | `300` | Delay in ms before showing on hover. |
-| `offset` | `number` | `8` | Distance in pixels between the child and tooltip. |
-| `children` | `ReactElement` | **required** | The element that triggers the tooltip. Must accept a `ref`. |
-
 ## Behavior
 
 - **Trigger:** appears on hover (with configurable delay) and focus; dismissed on pointer leave, blur, or Escape.
@@ -26,6 +16,7 @@ Hover/focus tooltip built on `@floating-ui/react`. Renders content in a portal w
 ## Styling
 
 The `.tooltip` class applies:
+
 - `--C-PRIMARY` background with `--C-TEXT-ON-PRIMARY` text color
 - `--RADIUS-SM` border radius, `--SHADOW-SM` elevation
 - `--BodyText-2` font size, `max-width: 280px`
@@ -42,7 +33,7 @@ import { Button } from "@/web/components/ui/Button";
 
 <Tooltip content="Save your changes">
   <Button variant="primary">Save</Button>
-</Tooltip>
+</Tooltip>;
 ```
 
 ### Custom Placement and Delay

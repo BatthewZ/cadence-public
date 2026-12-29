@@ -12,18 +12,6 @@ import {
   wrapInline,
 } from "./transforms";
 
-/**
- * These transforms are the entire behaviour of the markdown toolbar: each is a
- * pure string rewrite plus a caret/selection range the editor feeds straight
- * into `textarea.setSelectionRange`. The format stays plain markdown end-to-end
- * (swarm/plans/markdown.md §1), so correctness here *is* correctness of the
- * feature. The caret assertions matter most — getting the string right but the
- * caret wrong produces a subtly broken editor (typing lands in the wrong slot,
- * toggles stop round-tripping), so every case pins the exact range.
- *
- * A small helper renders a selection with `|` caret / `[…]` selection markers so
- * the expected caret math is human-readable in each assertion.
- */
 function render(sel: MdSelection): string {
   if (sel.start === sel.end) {
     return sel.value.slice(0, sel.start) + "|" + sel.value.slice(sel.start);
@@ -54,7 +42,6 @@ describe("wrapInline", () => {
 
   it("round-trips: wrapping then unwrapping (markers outside) restores the original", () => {
     const wrapped = wrapInline({ value: "bold", start: 0, end: 4 }, "**");
-    // Selection is now the inner "bold" (start 2, end 6) with markers outside.
     const unwrapped = wrapInline(wrapped, "**");
     expect(unwrapped.value).toBe("bold");
     expect(render(unwrapped)).toBe("[bold]");
@@ -187,7 +174,6 @@ describe("insertLink", () => {
   it("wraps a non-empty selection and parks the caret after the default scheme", () => {
     const result = insertLink({ value: "click", start: 0, end: 5 });
     expect(result.value).toBe("[click](https://)");
-    // caret after "https://", before the closing ")"
     expect(render(result)).toBe("[click](https://|)");
   });
 
@@ -207,7 +193,6 @@ describe("insertCodeBlock", () => {
   it("fences an empty selection with the caret on the body line", () => {
     const result = insertCodeBlock({ value: "", start: 0, end: 0 });
     expect(result.value).toBe("```\n\n```");
-    // body is empty, between the fences
     expect(render(result)).toBe("```\n|\n```");
   });
 

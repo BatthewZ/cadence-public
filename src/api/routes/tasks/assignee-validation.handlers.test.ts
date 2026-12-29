@@ -1,35 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for assignee membership validation across every task
- * assignment site.
- *
- * ## Why these tests exist
- *
- * `assigneeId` used to be persisted verbatim from the request body. Because the
- * resulting `task_assigned` notification carries the **task title** and the
- * **actor's name**, assigning a task to an arbitrary user id delivered both to
- * an account with no workspace, no project and no invitation — and the task then
- * appeared in that stranger's "My Tasks" list, which filters by assignee rather
- * than by membership. It was also an unbounded notification-spam primitive
- * against any known user id.
- *
- * Every case below asserts the **post-condition** — the stored row, and the
- * absence of a notification row for the outsider — never merely the HTTP status.
- * A status-only test is exactly the kind of test that let this ship: the audit
- * found the existing suite green while the hole was live.
- *
- * ## The regression trap
- *
- * The naive fix (look for a `project_member` row) silently breaks assigning work
- * to workspace **owners and admins**, who are elevated to project admin by
- * `resolveProjectAccess` *without* such a row — in a small workspace those are
- * the most likely assignees. `wsOwner` and `wsAdmin` below hold no
- * `project_member` row on purpose, and every "succeeds" case is duplicated for
- * them.
- *
- * Runs against a real Miniflare-backed D1 so the access join, the notification
- * insert and the recurrence spawn all execute as real SQL.
- */
 
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -49,6 +18,7 @@ import {
   seedUser,
   seedWorkspace,
   seedWorkspaceMember,
+  sendAndSettle,
   TEST_USER,
   TEST_USER_2,
 } from "../../test-utils";
@@ -56,30 +26,6 @@ import { completeTask } from "./handlers/completion";
 import { createTask, updateTask } from "./handlers/task-crud";
 import { duplicateTask } from "./handlers/task-operations";
 
-// ---------------------------------------------------------------------------
-// Cast of users
-//
-// TEST_USER   — the actor. Plain workspace member, project ADMIN via a
-//               project_member row. No route guards are mounted in this file
-//               (see the app builders below), so that row is what the
-//               handlers' own access resolution reads to grant them admin.
-// TEST_USER_2 — ordinary project member. Valid assignee.
-// wsOwner     — owns the workspace, NO project_member row. Valid assignee via
-//               elevation (regression trap).
-// wsAdmin     — workspace admin, NO project_member row. Valid assignee via
-//               elevation (regression trap).
-// plainMember — workspace member, NO project_member row. NOT a valid assignee:
-//               they genuinely cannot open the project.
-// stranger    — no workspace, no project, no invitation. NOT a valid assignee;
-//               this is the account from the reported exploit.
-// ---------------------------------------------------------------------------
-
-/**
- * The four extra identities, whose whole purpose is the membership they do (and
- * do not) hold. Built with the shared `makeTestUser` and seeded with the shared
- * `seedUser`, both of which accept any `TestUserFixture` — the two canonical
- * fixtures are a convenience, not a ceiling on the cast a test may assemble.
- */
 const WS_OWNER = makeTestUser("ws-owner-no-project-row", "Workspace Owner");
 const WS_ADMIN = makeTestUser("ws-admin-no-project-row", "Workspace Admin");
 const PLAIN_MEMBER = makeTestUser("ws-plain-member-no-project-row", "Plain Workspace Member");
@@ -90,7 +36,6 @@ const WS_ADMIN_ID = WS_ADMIN.id;
 const PLAIN_MEMBER_ID = PLAIN_MEMBER.id;
 const STRANGER_ID = STRANGER.id;
 
-/** Every notification row addressed to `userId`, newest first. */
 async function notificationsFor(
   d1: D1Database,
   userId: string
@@ -104,7 +49,6 @@ async function notificationsFor(
   return results;
 }
 
-/** The stored `assigneeId` for a task, or `undefined` when the row is absent. */
 async function storedAssignee(d1: D1Database, taskId: string): Promise<string | null | undefined> {
   const row = await d1
     .prepare("SELECT assigneeId FROM task WHERE id = ?")
@@ -113,7 +57,6 @@ async function storedAssignee(d1: D1Database, taskId: string): Promise<string | 
   return row === null ? undefined : row.assigneeId;
 }
 
-/** Rows in a project's task table matching a title — proves nothing was written. */
 async function tasksTitled(d1: D1Database, projectId: string, title: string): Promise<number> {
   const row = await d1
     .prepare("SELECT COUNT(*) AS n FROM task WHERE projectId = ? AND title = ?")
@@ -140,7 +83,6 @@ beforeAll(async () => {
     await seedUser(d1, u);
   }
 
-  // seedWorkspace also writes the owner's workspace_member row.
   workspaceId = await seedWorkspace(d1, WS_OWNER_ID);
   await seedWorkspaceMember(d1, workspaceId, WS_ADMIN_ID, "admin");
   await seedWorkspaceMember(d1, workspaceId, TEST_USER.id, "member");
@@ -148,8 +90,6 @@ beforeAll(async () => {
   await seedWorkspaceMember(d1, workspaceId, PLAIN_MEMBER_ID, "member");
 
   projectId = await seedProject(d1, workspaceId);
-  // Only the actor and TEST_USER_2 get project_member rows. wsOwner/wsAdmin
-  // deliberately do not — that is the whole point of the regression trap.
   await seedProjectMember(d1, projectId, TEST_USER.id, "admin");
   await seedProjectMember(d1, projectId, TEST_USER_2.id, "member");
 
@@ -165,59 +105,14 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  // Notifications are the security post-condition; clear them so each case
-  // asserts only what it caused.
   await d1.prepare("DELETE FROM notification").run();
 });
 
-// The real seeded workspace id is used rather than a literal: these handlers
-// re-derive access from the DB and never read `workspaceMembership` today, but
-// a context value that disagrees with the database is a trap waiting for the
-// first handler that starts trusting it.
 const auth = () =>
   fakeAuth(d1, TEST_USER, {
     workspaceMembership: { id: "wm-actor", workspaceId, role: "member" },
+    currentProject: { id: projectId, workspaceId },
   });
-
-/**
- * ExecutionContext whose `waitUntil` promises can be flushed.
- *
- * Notifications are created inside `deferWork`, which without an
- * ExecutionContext degrades to fire-and-forget — the assertions below would
- * then race the deferred DB writes and, worse, the "no notification was
- * created" cases would pass for the wrong reason (nothing had run *yet*).
- * Routing every request through this ctx and flushing makes both the positive
- * and the negative post-conditions deterministic.
- */
-function createAwaitableExecutionCtx() {
-  const promises: Promise<unknown>[] = [];
-  return {
-    ctx: {
-      waitUntil: (p: Promise<unknown>) => {
-        promises.push(p);
-      },
-      passThroughOnException: () => {},
-    } as ExecutionContext,
-    flush: async () => {
-      // A flushed promise may schedule further waitUntil work, so loop until
-      // the queue stops growing.
-      let awaited = 0;
-      while (awaited < promises.length) {
-        const batch = promises.slice(awaited);
-        awaited = promises.length;
-        await Promise.all(batch);
-      }
-    },
-  };
-}
-
-/** Dispatch a request and settle all deferred work before returning. */
-async function send(app: Hono<AppEnv>, path: string, req: Request): Promise<Response> {
-  const { ctx, flush } = createAwaitableExecutionCtx();
-  const res = await app.request(path, req, {}, ctx);
-  await flush();
-  return res;
-}
 
 function createApp() {
   const app = new Hono<AppEnv>();
@@ -232,20 +127,12 @@ function updateApp() {
 }
 
 function postTask(body: Record<string, unknown>) {
-  return send(
-    createApp(),
-    `/projects/${projectId}/tasks`,
-    jsonRequest("POST", `/projects/${projectId}/tasks`, body)
-  );
+  return sendAndSettle(createApp(), jsonRequest("POST", `/projects/${projectId}/tasks`, body));
 }
 
 function patchTask(taskId: string, body: Record<string, unknown>) {
-  return send(updateApp(), `/tasks/${taskId}`, jsonRequest("PATCH", `/tasks/${taskId}`, body));
+  return sendAndSettle(updateApp(), jsonRequest("PATCH", `/tasks/${taskId}`, body));
 }
-
-// =========================================================================
-// createTask
-// =========================================================================
 
 describe("createTask — assignee validation", () => {
   it("assigns to a direct project member", async () => {
@@ -265,10 +152,6 @@ describe("createTask — assignee validation", () => {
     expect(notes[0]?.type).toBe("task_assigned");
   });
 
-  /**
-   * THE REGRESSION TRAP. The workspace owner has no `project_member` row; a
-   * membership-row check would 400 here and make the owner unassignable.
-   */
   it("assigns to the workspace OWNER even with no project_member row", async () => {
     const res = await postTask({
       title: "Assigned to the workspace owner",
@@ -297,11 +180,6 @@ describe("createTask — assignee validation", () => {
     expect(await notificationsFor(d1, WS_ADMIN_ID)).toHaveLength(1);
   });
 
-  /**
-   * The exploit from the audit, verbatim: a stranger must get a 400, no task
-   * row, and — the part that actually matters — no notification carrying the
-   * title.
-   */
   it("rejects a total stranger with 400 and creates NO task and NO notification", async () => {
     const title = "SECRET: Q4 layoffs list - legal review";
     const res = await postTask({ title, taskGroupId, assigneeId: STRANGER_ID });
@@ -353,9 +231,8 @@ describe("createTask — assignee validation", () => {
     await seedProjectMember(d1, autoProjectId, TEST_USER.id, "admin");
     const autoGroupId = await seedTaskGroup(d1, autoProjectId, { name: "Auto" });
 
-    const res = await send(
+    const res = await sendAndSettle(
       createApp(),
-      `/projects/${autoProjectId}/tasks`,
       jsonRequest("POST", `/projects/${autoProjectId}/tasks`, {
         title: "Auto assigned",
         taskGroupId: autoGroupId,
@@ -368,10 +245,6 @@ describe("createTask — assignee validation", () => {
   });
 });
 
-// =========================================================================
-// updateTask
-// =========================================================================
-
 describe("updateTask — assignee validation", () => {
   it("reassigns to a project member", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, { title: "Reassign me" });
@@ -383,7 +256,6 @@ describe("updateTask — assignee validation", () => {
     expect(await notificationsFor(d1, TEST_USER_2.id)).toHaveLength(1);
   });
 
-  /** Same regression trap as on create — elevation must be honoured on PATCH. */
   it("reassigns to the workspace OWNER with no project_member row", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, { title: "Owner takes this" });
 
@@ -453,12 +325,6 @@ describe("updateTask — assignee validation", () => {
     expect(await storedAssignee(d1, taskId)).toBe(TEST_USER_2.id);
   });
 
-  /**
-   * Clients (including this app's own web UI) PATCH whole task objects, so an
-   * unchanged `assigneeId` must stay a no-op. If it were re-validated, a task
-   * whose assignee was offboarded after assignment would 400 on every later
-   * edit — an unrelated membership change bricking the task.
-   */
   it("accepts re-sending the CURRENT assignee even when that assignee is now stale", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
       title: "Legacy assignment",
@@ -469,7 +335,6 @@ describe("updateTask — assignee validation", () => {
 
     expect(res.status).toBe(200);
     expect(await storedAssignee(d1, taskId)).toBe(STRANGER_ID);
-    // Unchanged assignee ⇒ no new assignment notification either.
     expect(await notificationsFor(d1, STRANGER_ID)).toEqual([]);
   });
 
@@ -482,10 +347,6 @@ describe("updateTask — assignee validation", () => {
     expect(await storedAssignee(d1, taskId)).toBe(TEST_USER.id);
   });
 });
-
-// =========================================================================
-// duplicateTask
-// =========================================================================
 
 describe("duplicateTask — inherited assignee", () => {
   function duplicateApp() {
@@ -500,9 +361,8 @@ describe("duplicateTask — inherited assignee", () => {
       assigneeId: TEST_USER_2.id,
     });
 
-    const res = await send(
+    const res = await sendAndSettle(
       duplicateApp(),
-      `/tasks/${taskId}/duplicate`,
       jsonRequest("POST", `/tasks/${taskId}/duplicate`)
     );
 
@@ -519,9 +379,8 @@ describe("duplicateTask — inherited assignee", () => {
       assigneeId: WS_OWNER_ID,
     });
 
-    const res = await send(
+    const res = await sendAndSettle(
       duplicateApp(),
-      `/tasks/${taskId}/duplicate`,
       jsonRequest("POST", `/tasks/${taskId}/duplicate`)
     );
 
@@ -530,20 +389,14 @@ describe("duplicateTask — inherited assignee", () => {
     expect(body.task.assigneeId).toBe(WS_OWNER_ID);
   });
 
-  /**
-   * A stale assignee must not be handed a brand-new task (nor its title). The
-   * duplicate still succeeds — the person clicking Duplicate is not at fault
-   * for someone else's offboarding — but the copy comes out unassigned.
-   */
   it("drops a stale assignee from the copy and sends no notification", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
       title: "SECRET: board deck",
       assigneeId: STRANGER_ID,
     });
 
-    const res = await send(
+    const res = await sendAndSettle(
       duplicateApp(),
-      `/tasks/${taskId}/duplicate`,
       jsonRequest("POST", `/tasks/${taskId}/duplicate`)
     );
 
@@ -552,14 +405,9 @@ describe("duplicateTask — inherited assignee", () => {
     expect(body.task.assigneeId).toBeNull();
     expect(await storedAssignee(d1, body.task.id)).toBeNull();
     expect(await notificationsFor(d1, STRANGER_ID)).toEqual([]);
-    // The source task is untouched — this path cleans the copy, not history.
     expect(await storedAssignee(d1, taskId)).toBe(STRANGER_ID);
   });
 });
-
-// =========================================================================
-// completeTask (+ recurring spawn)
-// =========================================================================
 
 describe("completeTask — assignee notification", () => {
   function completeApp() {
@@ -569,14 +417,9 @@ describe("completeTask — assignee notification", () => {
   }
 
   function complete(taskId: string) {
-    return send(
-      completeApp(),
-      `/tasks/${taskId}/complete`,
-      jsonRequest("POST", `/tasks/${taskId}/complete`)
-    );
+    return sendAndSettle(completeApp(), jsonRequest("POST", `/tasks/${taskId}/complete`));
   }
 
-  /** Marks a task as recurring; `seedTask` has no recurrence knob. */
   async function makeRecurring(taskId: string): Promise<void> {
     await d1
       .prepare("UPDATE task SET recurrence_rule = ?, recurrence_series_id = ? WHERE id = ?")
@@ -638,15 +481,9 @@ describe("completeTask — assignee notification", () => {
     expect(child?.assigneeId).toBe(TEST_USER_2.id);
 
     const notes = await notificationsFor(d1, TEST_USER_2.id);
-    // task_completed for the finished instance + task_assigned for the new one.
     expect(notes.map((n) => n.type).sort()).toEqual(["task_assigned", "task_completed"]);
   });
 
-  /**
-   * A recurring series outlives membership changes. Without filtering, an
-   * offboarded assignee would be handed a fresh task — and its title — on every
-   * cycle, forever.
-   */
   it("spawns the next recurring instance UNASSIGNED when the assignee is stale, notifying nobody", async () => {
     const taskId = await seedTask(d1, projectId, taskGroupId, {
       title: "SECRET: weekly layoff review",

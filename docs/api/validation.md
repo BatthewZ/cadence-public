@@ -1,27 +1,13 @@
 # Validation Middleware
 
-The project provides validation middleware in `src/api/middleware/validate.ts` that wraps `@hono/zod-validator`.
-
-## `validateBody(schema)`
-
-Validates the JSON request body against a Zod schema. Returns 400 on validation failure.
+Routes declare their request schemas, and `@hono/zod-openapi` checks each request against them before the handler runs.
+Create every route file's app with the shared hook, so failures look the same everywhere:
 
 ```ts
-import { validateBody } from "../../middleware/validate";
-import { createPostSchema } from "@/shared/schemas/posts";
-
-app.post("/posts", validateBody(createPostSchema), createPostHandler);
+const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
 ```
 
-## `validateQuery(schema)`
-
-Validates query parameters against a Zod schema. Returns 400 on validation failure.
-
-```ts
-import { validateQuery } from "../../middleware/validate";
-
-app.get("/posts", validateQuery(listPostsQuerySchema), listPostsHandler);
-```
+`validationHook` is in `src/api/middleware/validate.ts`. See [How to Add a New Domain](../architecture/adding-a-domain.md#4-routes) for a complete route.
 
 ## Validation Error Response
 
@@ -55,14 +41,3 @@ const body = validJson(c, createInvitationSchema);
 `validJson(c, schema)` and `validQuery(c, schema)` read what the middleware already parsed. The schema argument is used **only** for type inference — nothing is re-parsed at runtime, so passing a different schema than the route validated with produces a lie the compiler will believe.
 
 They return `z.output<T>`, i.e. the value **after** any `.transform()` on the schema. That is what makes a normalising schema an enforcement point rather than a suggestion: `createInvitationSchema` trims and lowercases the invited email in the schema, so no handler on that route can persist a non-canonical address, whether or not it remembers to normalise. Put a canonicalisation rule in the schema, not in the handler.
-
-## `validationHook`
-
-The underlying hook function is also exported as `validationHook` for use as the `defaultHook` in `OpenAPIHono` instances. This allows `@hono/zod-openapi` route definitions to reuse the same 400-format validation error response without wrapping each route in `validateBody`.
-
-```ts
-import { OpenAPIHono } from "@hono/zod-openapi";
-import { validationHook } from "../../middleware/validate";
-
-const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
-```

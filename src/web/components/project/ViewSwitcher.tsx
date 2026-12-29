@@ -1,66 +1,14 @@
-/**
- * Saved Views UI — the consumer of the saved-view data hooks
- * (`use-saved-views.ts`) and pure view-state utils (`view-state.ts`).
- *
- * One feature, two mount points (hence two exports): the filter bar shows the
- * views pill FIRST in its controls row, but the zero-views "Save view"
- * affordance lives in the right-side cluster beside "Clear filters". A single
- * component cannot render in both positions without portal tricks, so
- * {@link ViewSwitcher} (the pill + menu) and {@link SaveViewButton} (the
- * zero-views affordance) are siblings that share state through the
- * react-query cache (`useSavedViews` is deduped) and the URL — there is no
- * other shared state, so the two mount points can never disagree.
- *
- * Ethos: invisible until useful. With no saved views and no active filters
- * the feature renders NOTHING — the filter bar is pixel-identical to a world
- * where saved views don't exist. There are no modals and no settings page;
- * naming and renaming happen in inline inputs (the ProjectLayout
- * inline-title-edit pattern).
- *
- * URL-WRITE RULE (gate-found bug class — do not regress): applying or
- * creating a view writes the multi-param URL in ONE `navigate()` call built
- * via `viewStateToSearch`. Never sequential `setSearchParams` calls (each
- * closes over render-time params and clobbers the previous write) and never
- * the object form (it replaces the whole query string).
- *
- * DROPDOWN-VS-POPOVER DECISION (the plan's flagged risk): we stayed on the
- * `DropdownMenu` primitive, but every row and inline input inside
- * `DropdownMenu.Content` is a PLAIN element, not a `DropdownMenu.Item`:
- *
- * - `Item` is a single `<button>` with unconditional close-on-select. A view
- *   row hosts THREE interactive controls (apply / rename / delete) — nesting
- *   buttons inside Item's button is invalid HTML, and a rename input must not
- *   close the menu on commit of the keyboard's Enter.
- * - `open` is therefore CONTROLLED here, so the component decides exactly
- *   which interactions close the menu (apply / update / create close; rename
- *   and delete keep it open so users can keep managing views).
- * - The roving-focus/typeahead machinery only sees registered Items, so with
- *   none registered it no-ops; keyboard users navigate the menu with Tab,
- *   which `FloatingFocusManager` traps inside the open menu. Inputs stop
- *   propagation of key/click events so the menu's dismiss/typeahead handlers
- *   on the floating element never observe them (verified by the component
- *   tests — the fallback Popover was not needed).
- *
- * The dirty indicator ("Edited") and all state comparisons go through
- * `isViewStateEqual`, which normalizes comma-list order / absent-vs-empty so
- * the indicator cannot false-positive (see view-state.ts for why that
- * matters).
- */
 import { Bookmark, BookmarkPlus, Check, FilterX, Pencil, RefreshCw, X } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 
-import type { SavedView } from "@/shared/schemas/saved-view";
+import type { SavedView } from "@/shared/types/api";
 import { DropdownMenu } from "@/web/components/ui/DropdownMenu";
 import { useToast } from "@/web/components/ui/ToastContext";
 import { useWorkspace } from "@/web/contexts/WorkspaceContext";
-import {
-  useCreateSavedView,
-  useDeleteSavedView,
-  useSavedViews,
-  useUpdateSavedView,
-} from "@/web/hooks/use-saved-views";
-import { ApiError } from "@/web/lib/api/client";
+import { useSavedViews } from "@/web/hooks/use-saved-views";
+import { ApiError, apiErrorMessage } from "@/web/lib/api/client";
+import { useSession } from "@/web/lib/auth/auth-client";
 import {
   captureViewState,
   clearViewSearch,
@@ -68,33 +16,26 @@ import {
   resolveViewTab,
   viewStateToSearch,
 } from "@/web/lib/view-state";
+import { createSavedView, deleteSavedView, editSavedView } from "@/web/lib/writes/saved-views";
+import { useWrite } from "@/web/lib/writes/use-write";
+
+type OnRefused = (error: unknown) => void;
 
 export interface ViewSwitcherProps {
   projectId: string;
 }
 
-/**
- * Shared per-mount-point plumbing: where we are (tab + captured URL state),
- * where views live (the deduped list query), and the one navigation-coupled
- * mutation (create navigates to the new view's id).
- */
 function useViewSwitcherState(projectId: string) {
   const { workspace } = useWorkspace();
   const location = useLocation();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
 
-  // Same tab derivation as ProjectLayout: last path segment, defaulting to
-  // "board" (the bar only mounts on board/list/timeline, and a bare project
-  // URL lands on board). resolveViewTab encodes exactly this fallback.
   const segments = location.pathname.split("/");
   const tab = resolveViewTab(segments[segments.length - 1]);
 
   const currentState = useMemo(() => captureViewState(tab, searchParams), [tab, searchParams]);
 
-  // Is there any filter/grouping state worth saving? Both mount points gate
-  // on this (the bar's zero-views affordance and the menu footer), so it is
-  // derived once here rather than recomputed identically at each call site.
   const capturable = Object.keys(currentState.params).length > 0;
 
   const basePath = `/w/${workspace.slug}/projects/${projectId}`;
@@ -102,17 +43,17 @@ function useViewSwitcherState(projectId: string) {
   const { data } = useSavedViews(projectId);
   const views = data?.views;
 
-  const createView = useCreateSavedView(projectId);
+  const create = useWrite(createSavedView);
+  const { data: session } = useSession();
 
-  /**
-   * Create-then-apply: the view is created under a client id, then the FULL
-   * new URL (params + `view=<id>`) is written in one navigate call. The
-   * `view` param is what survives refresh and drives the dirty check.
-   */
-  async function createAndApply(name: string) {
+  async function createAndApply(name: string, onRefused: OnRefused): Promise<boolean> {
     const id = crypto.randomUUID();
-    await createView.mutateAsync({ id, name, state: currentState });
+    const creatorId = session?.user.id ?? "";
+    const view = { projectId, creatorId, id, name, state: currentState };
+    const outcome = await create(view, onRefused);
+    if (outcome.status === "refused") return false;
     void navigate(`${basePath}/${tab}?${viewStateToSearch(currentState, id)}`);
+    return true;
   }
 
   return { views, currentState, capturable, basePath, tab, navigate, searchParams, createAndApply };
@@ -122,27 +63,11 @@ interface ViewNameFormProps {
   ariaLabel: string;
   defaultValue?: string;
   placeholder?: string;
-  /** Extra class for placement variants (bar vs menu). */
   className?: string;
-  /** Persists the trimmed name; throws `ApiError` on failure (409 = duplicate). */
-  onCommit: (name: string) => Promise<void>;
+  onCommit: (trimmedName: string, onRefused: OnRefused) => Promise<void>;
   onCancel: () => void;
 }
 
-/**
- * The single inline name input used by every naming flow (first save, "Save
- * current as view", "Save as new", rename) so the keyboard contract and error
- * handling cannot drift between them: Enter commits, Escape cancels, a 409
- * duplicate-name renders INLINE under the input (the user can fix it in
- * place), and any other failure (e.g. the 20-view cap's 400) surfaces the
- * server's message via toast — the input stays mounted so the typed name is
- * not lost.
- *
- * Key/click events stop propagation: when this form lives inside the open
- * DropdownMenu, the menu's dismiss handler must not see Escape (Escape means
- * "cancel the input", not "close the menu") and its typeahead must not
- * interpret typing as item navigation.
- */
 function ViewNameForm({
   ariaLabel,
   defaultValue = "",
@@ -156,28 +81,24 @@ function ViewNameForm({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  async function commit() {
+  function showRefusal(refusal: unknown) {
+    setBusy(false);
+    if (refusal instanceof ApiError && refusal.status === 409) {
+      setError("You already have a view with this name");
+    } else {
+      toast(apiErrorMessage(refusal, "Failed to save view."), { variant: "error" });
+    }
+  }
+
+  function commit() {
     const name = value.trim();
     if (!name) {
-      // Empty commit == cancel (mirrors ProjectLayout's title-edit no-op).
       onCancel();
       return;
     }
     setBusy(true);
     setError(null);
-    try {
-      // On success the parent unmounts this form, so busy is never reset here.
-      await onCommit(name);
-    } catch (err) {
-      setBusy(false);
-      if (err instanceof ApiError && err.status === 409) {
-        setError("You already have a view with this name");
-      } else {
-        toast(err instanceof ApiError ? err.message : "Failed to save view.", {
-          variant: "error",
-        });
-      }
-    }
+    void onCommit(name, showRefusal);
   }
 
   return (
@@ -186,9 +107,6 @@ function ViewNameForm({
       className={`view-switcher__form${className ? ` ${className}` : ""}`}
       onClick={(e) => e.stopPropagation()}
     >
-      {/* autoFocus: the form only ever mounts from an explicit user action
-          (click on a save/rename affordance), so stealing focus is the
-          expected UX — same as ProjectLayout's inline title input. */}
       <input
         autoFocus
         className="view-switcher__input"
@@ -202,7 +120,7 @@ function ViewNameForm({
         }}
         onKeyDown={(e) => {
           e.stopPropagation();
-          if (e.key === "Enter") void commit();
+          if (e.key === "Enter") commit();
           if (e.key === "Escape") onCancel();
         }}
       />
@@ -215,24 +133,14 @@ function ViewNameForm({
   );
 }
 
-/**
- * Zero-views save affordance: a quiet text button beside "Clear filters"
- * that swaps for an inline name input. Renders ONLY when the views list has
- * loaded empty AND there is capturable state — once the first view exists,
- * saving moves into the pill menu's footer and this renders nothing.
- *
- * TaskFilterBar additionally mounts it inside its `hasActiveFilters` block,
- * so the bar stays pixel-identical to today when no filters are active; the
- * self-gating here is defense in depth and what makes the component
- * independently testable.
- */
 export function SaveViewButton({ projectId }: ViewSwitcherProps) {
   const { views, capturable, createAndApply } = useViewSwitcherState(projectId);
   const [naming, setNaming] = useState(false);
 
-  if (!views || views.length > 0 || !capturable) return null;
+  if (!views || !capturable) return null;
 
   if (!naming) {
+    if (views.length > 0) return null;
     return (
       <button type="button" className="view-switcher__save" onClick={() => setNaming(true)}>
         <BookmarkPlus size={13} aria-hidden="true" />
@@ -245,30 +153,19 @@ export function SaveViewButton({ projectId }: ViewSwitcherProps) {
     <ViewNameForm
       ariaLabel="View name"
       className="view-switcher__form--bar"
-      onCommit={async (name) => {
-        await createAndApply(name);
-        setNaming(false);
+      onCommit={async (name, onRefused) => {
+        if (await createAndApply(name, onRefused)) setNaming(false);
       }}
       onCancel={() => setNaming(false)}
     />
   );
 }
 
-/**
- * The views pill + menu. Renders nothing until at least one view exists.
- *
- * The active view is whichever list entry matches the URL's `view` param; an
- * unresolvable id (deleted view, or a shared link from someone else's private
- * view) is silently ignored — the pill degrades to "Views" and the plain
- * filter params still apply, so a recipient of a shared link loses nothing
- * but the bookmark itself.
- */
 export function ViewSwitcher({ projectId }: ViewSwitcherProps) {
   const { views, currentState, capturable, basePath, tab, navigate, searchParams, createAndApply } =
     useViewSwitcherState(projectId);
-  const updateView = useUpdateSavedView(projectId);
-  const deleteView = useDeleteSavedView(projectId);
-  const { toast } = useToast();
+  const edit = useWrite(editSavedView);
+  const remove = useWrite(deleteSavedView);
 
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -280,7 +177,6 @@ export function ViewSwitcher({ projectId }: ViewSwitcherProps) {
 
   if (!views || views.length === 0) return null;
 
-  /** Closing the menu always resets transient editing state. */
   function handleOpenChange(next: boolean) {
     setOpen(next);
     if (!next) {
@@ -289,12 +185,6 @@ export function ViewSwitcher({ projectId }: ViewSwitcherProps) {
     }
   }
 
-  /**
-   * Applying = ONE navigate with the view's full serialized state. The tab
-   * goes through `resolveViewTab` so a view saved by a future client on a tab
-   * this deployment can't render (e.g. "calendar") still lands on board
-   * instead of a dead route.
-   */
   function applyView(view: SavedView) {
     handleOpenChange(false);
     void navigate(
@@ -302,56 +192,22 @@ export function ViewSwitcher({ projectId }: ViewSwitcherProps) {
     );
   }
 
-  /**
-   * Exits the active view back to the project default: ONE navigate to the
-   * current tab with `view` and every filter/grouping param stripped (see
-   * `clearViewSearch`). This is the "unselect" the pill's radio rows alone
-   * can't express — a radio group has no off state — so without it the only
-   * ways out of a view were editing it, deleting it, or hand-clearing the URL.
-   * Stays on the current tab (we are not re-applying a view, just dropping its
-   * state) and preserves unrelated params like an open `task` panel.
-   */
   function clearView() {
     handleOpenChange(false);
     const search = clearViewSearch(searchParams);
     void navigate(`${basePath}/${tab}${search ? `?${search}` : ""}`);
   }
 
-  /**
-   * Overwrites the active view's snapshot with the current URL state. No
-   * navigation needed: the URL already IS the new state (including
-   * `view=<id>`), and the optimistic cache patch clears the dirty flag
-   * instantly.
-   */
   function handleUpdateActive(view: SavedView) {
     handleOpenChange(false);
-    updateView.mutateAsync({ viewId: view.id, state: currentState }).catch((err: unknown) => {
-      toast(err instanceof ApiError ? err.message : "Failed to update view.", {
-        variant: "error",
-      });
-    });
+    void edit({ view, fields: { state: currentState } });
   }
 
-  /**
-   * Optimistic delete; menu stays open so several views can be cleaned up in
-   * one visit. Deleting the ACTIVE view leaves a dangling `view` param in the
-   * URL, which the active-view lookup above ignores by construction — the
-   * pill degrades to "Views" with no special-casing.
-   */
   function handleDelete(view: SavedView) {
     if (renamingId === view.id) setRenamingId(null);
-    deleteView.mutateAsync(view.id).catch((err: unknown) => {
-      toast(err instanceof ApiError ? err.message : "Failed to delete view.", {
-        variant: "error",
-      });
-    });
+    void remove({ view });
   }
 
-  // The create form renders in the footer whenever a naming flow is active
-  // ("Save as new" while dirty, or "Save current as view"); the footer
-  // *button* additionally requires capturable state and hides while dirty
-  // because the top "Save as new" action IS the same flow — two identical
-  // affordances in one small menu would just be noise.
   const showFooter = creating || (!isDirty && capturable);
 
   return (
@@ -392,10 +248,6 @@ export function ViewSwitcher({ projectId }: ViewSwitcherProps) {
                 </button>
               </>
             )}
-            {/* The "unselect" affordance: leaves the view and drops its
-                filters, returning the board to its default state. Always
-                present while a view is active so users are never stranded in a
-                filtered view with no way back short of editing/deleting it. */}
             <button
               type="button"
               role="menuitem"
@@ -417,9 +269,9 @@ export function ViewSwitcher({ projectId }: ViewSwitcherProps) {
               key={view.id}
               ariaLabel={`New name for ${view.name}`}
               defaultValue={view.name}
-              onCommit={async (name) => {
-                await updateView.mutateAsync({ viewId: view.id, name });
-                setRenamingId(null);
+              onCommit={async (name, onRefused) => {
+                const outcome = await edit({ view, fields: { name } }, onRefused);
+                if (outcome.status !== "refused") setRenamingId(null);
               }}
               onCancel={() => setRenamingId(null)}
             />
@@ -468,9 +320,8 @@ export function ViewSwitcher({ projectId }: ViewSwitcherProps) {
             {creating ? (
               <ViewNameForm
                 ariaLabel="View name"
-                onCommit={async (name) => {
-                  await createAndApply(name);
-                  handleOpenChange(false);
+                onCommit={async (name, onRefused) => {
+                  if (await createAndApply(name, onRefused)) handleOpenChange(false);
                 }}
                 onCancel={() => setCreating(false)}
               />

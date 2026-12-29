@@ -125,13 +125,11 @@ const MOTION_TOKENS: TokenGroup[] = [
       { variable: "--MOTION-DURATION-ENTER", label: "Enter", type: "text" },
       { variable: "--MOTION-DURATION-EXIT", label: "Exit", type: "text" },
       { variable: "--MOTION-DURATION-SHIFT", label: "Shift", type: "text" },
-      { variable: "--MOTION-DURATION-PAGE", label: "Page", type: "text" },
     ],
   },
   {
     title: "Easing",
     tokens: [
-      { variable: "--MOTION-EASE-PAGE", label: "Page", type: "text" },
       { variable: "--MOTION-EASE-ENTER", label: "Enter", type: "text" },
       { variable: "--MOTION-EASE-EXIT", label: "Exit", type: "text" },
       { variable: "--MOTION-EASE-SHIFT", label: "Shift", type: "text" },
@@ -140,31 +138,14 @@ const MOTION_TOKENS: TokenGroup[] = [
   },
   {
     title: "Distances",
-    tokens: [
-      { variable: "--MOTION-DISTANCE-SM", label: "Small", type: "text" },
-      { variable: "--MOTION-DISTANCE-MD", label: "Medium", type: "text" },
-      { variable: "--MOTION-DISTANCE-LG", label: "Large", type: "text" },
-    ],
-  },
-  {
-    title: "Scale",
-    tokens: [
-      { variable: "--MOTION-SCALE-HOVER", label: "Hover", type: "text" },
-      { variable: "--MOTION-SCALE-PRESS", label: "Press", type: "text" },
-    ],
+    tokens: [{ variable: "--MOTION-DISTANCE-SM", label: "Small", type: "text" }],
   },
 ];
 
 const OVERLAY_TOKENS: TokenGroup[] = [
   {
     title: "Overlay",
-    tokens: [
-      { variable: "--OVERLAY-SCRIM-COLOR", label: "Scrim Color", type: "text" },
-      { variable: "--OVERLAY-GRADIENT-START", label: "Gradient Start", type: "text" },
-      { variable: "--OVERLAY-GRADIENT-END", label: "Gradient End", type: "text" },
-      { variable: "--OVERLAY-BLUR", label: "Blur", type: "text" },
-      { variable: "--OVERLAY-BLUR-HEAVY", label: "Blur Heavy", type: "text" },
-    ],
+    tokens: [{ variable: "--OVERLAY-SCRIM-COLOR", label: "Scrim Color", type: "text" }],
   },
 ];
 
@@ -174,7 +155,6 @@ const TRANSITION_TOKENS: TokenGroup[] = [
     tokens: [
       { variable: "--DURATION-FAST", label: "Fast", type: "text" },
       { variable: "--DURATION-NORMAL", label: "Normal", type: "text" },
-      { variable: "--DURATION-SLOW", label: "Slow", type: "text" },
     ],
   },
 ];
@@ -189,7 +169,6 @@ const TAB_CONFIG = [
   { value: "transitions", label: "Transitions", groups: TRANSITION_TOKENS },
 ] as const;
 
-/** All editable variables in a flat list */
 const ALL_TOKENS = TAB_CONFIG.flatMap((t) => t.groups.flatMap((g) => g.tokens));
 
 export type { TokenDef, TokenGroup };

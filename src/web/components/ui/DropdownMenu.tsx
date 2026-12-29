@@ -32,10 +32,6 @@ import {
 import { mergeRefs } from "@/web/util/merge-refs";
 import { cn } from "@/web/util/style/style";
 
-/* ------------------------------------------------------------------ */
-/*  Context                                                           */
-/* ------------------------------------------------------------------ */
-
 interface DropdownMenuContextValue {
   open: boolean;
   setOpen: (v: boolean) => void;
@@ -58,10 +54,6 @@ function useDropdownMenuContext() {
   if (!ctx) throw new Error("DropdownMenu compound components must be used within <DropdownMenu>");
   return ctx;
 }
-
-/* ------------------------------------------------------------------ */
-/*  Root                                                              */
-/* ------------------------------------------------------------------ */
 
 interface DropdownMenuRootProps {
   open?: boolean;
@@ -157,12 +149,7 @@ function DropdownMenuRoot({
   return <DropdownMenuContext.Provider value={value}>{children}</DropdownMenuContext.Provider>;
 }
 
-/* ------------------------------------------------------------------ */
-/*  Trigger                                                           */
-/* ------------------------------------------------------------------ */
-
 type DropdownMenuTriggerProps = ComponentPropsWithRef<"button"> & {
-  /** When true, merges trigger props onto the single child element instead of wrapping in a <button>. */
   asChild?: boolean;
 };
 
@@ -196,10 +183,6 @@ const DropdownMenuTrigger = forwardRef<HTMLButtonElement, DropdownMenuTriggerPro
   }
 );
 
-/* ------------------------------------------------------------------ */
-/*  Content                                                           */
-/* ------------------------------------------------------------------ */
-
 type DropdownMenuContentProps = ComponentPropsWithRef<"div">;
 
 const DropdownMenuContent = forwardRef<HTMLDivElement, DropdownMenuContentProps>(
@@ -231,15 +214,10 @@ const DropdownMenuContent = forwardRef<HTMLDivElement, DropdownMenuContentProps>
   }
 );
 
-/* ------------------------------------------------------------------ */
-/*  Item                                                              */
-/* ------------------------------------------------------------------ */
-
 interface DropdownMenuItemProps extends Omit<ComponentPropsWithRef<"button">, "onSelect"> {
   index: number;
   icon?: React.ReactNode;
   disabled?: boolean;
-  /** Use "danger" for destructive actions (delete, remove, revoke). */
   variant?: "default" | "danger";
   onSelect?: () => void;
 }
@@ -292,10 +270,6 @@ const DropdownMenuItem = forwardRef<HTMLButtonElement, DropdownMenuItemProps>(
   }
 );
 
-/* ------------------------------------------------------------------ */
-/*  Divider                                                           */
-/* ------------------------------------------------------------------ */
-
 type DropdownMenuDividerProps = ComponentPropsWithRef<"hr">;
 
 const DropdownMenuDivider = forwardRef<HTMLHRElement, DropdownMenuDividerProps>(
@@ -310,10 +284,6 @@ const DropdownMenuDivider = forwardRef<HTMLHRElement, DropdownMenuDividerProps>(
     );
   }
 );
-
-/* ------------------------------------------------------------------ */
-/*  Label                                                             */
-/* ------------------------------------------------------------------ */
 
 type DropdownMenuLabelProps = ComponentPropsWithRef<"span">;
 
@@ -332,15 +302,6 @@ const DropdownMenuLabel = forwardRef<HTMLSpanElement, DropdownMenuLabelProps>(
   }
 );
 
-/* ------------------------------------------------------------------ */
-/*  Sub (flyout sub-menu)                                             */
-/* ------------------------------------------------------------------ */
-
-/**
- * Sub-menu context tracks the open/close state and floating positioning
- * for a single flyout sub-menu. This is separate from the root dropdown
- * context so sub-menus can independently manage their own floating state.
- */
 interface DropdownMenuSubContextValue {
   open: boolean;
   setOpen: (v: boolean) => void;
@@ -369,11 +330,6 @@ interface DropdownMenuSubProps {
   children: React.ReactNode;
 }
 
-/**
- * Container for a flyout sub-menu. Manages hover-based open/close with
- * safePolygon so the pointer can safely travel from the trigger to the
- * flyout content without the menu closing prematurely.
- */
 function DropdownMenuSub({ children }: DropdownMenuSubProps) {
   const [open, setOpen] = useState(false);
   const subMenuId = useId();
@@ -451,19 +407,10 @@ function DropdownMenuSub({ children }: DropdownMenuSubProps) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  SubTrigger                                                        */
-/* ------------------------------------------------------------------ */
-
 interface DropdownMenuSubTriggerProps extends Omit<ComponentPropsWithRef<"button">, "onSelect"> {
   icon?: React.ReactNode;
 }
 
-/**
- * The trigger item that appears in the parent menu and opens the flyout
- * sub-menu on hover. Renders a chevron indicator on the right side to
- * signal that hovering will reveal additional options.
- */
 const DropdownMenuSubTrigger = forwardRef<HTMLButtonElement, DropdownMenuSubTriggerProps>(
   function DropdownMenuSubTrigger({ children, className, icon, ...props }, ref) {
     const { open, refs, getReferenceProps, subMenuId } = useDropdownMenuSubContext();
@@ -490,17 +437,8 @@ const DropdownMenuSubTrigger = forwardRef<HTMLButtonElement, DropdownMenuSubTrig
   }
 );
 
-/* ------------------------------------------------------------------ */
-/*  SubContent                                                        */
-/* ------------------------------------------------------------------ */
-
 type DropdownMenuSubContentProps = ComponentPropsWithRef<"div">;
 
-/**
- * The flyout panel that appears beside the SubTrigger. Contains the
- * sub-menu items. Styled identically to DropdownMenu.Content but
- * positioned relative to the sub-trigger rather than the root trigger.
- */
 const DropdownMenuSubContent = forwardRef<HTMLDivElement, DropdownMenuSubContentProps>(
   function DropdownMenuSubContent({ children, className, style, ...props }, ref) {
     const { refs, floatingStyles, context, getFloatingProps, subMenuId } =
@@ -531,24 +469,14 @@ const DropdownMenuSubContent = forwardRef<HTMLDivElement, DropdownMenuSubContent
   }
 );
 
-/* ------------------------------------------------------------------ */
-/*  SubItem - menu item inside a sub-menu                             */
-/* ------------------------------------------------------------------ */
-
 interface DropdownMenuSubItemProps extends Omit<ComponentPropsWithRef<"button">, "onSelect"> {
   index: number;
   icon?: React.ReactNode;
   disabled?: boolean;
-  /** Use "danger" for destructive actions (delete, remove, revoke). */
   variant?: "default" | "danger";
   onSelect?: () => void;
 }
 
-/**
- * A menu item that lives inside a SubContent. Uses the sub-menu context
- * for list navigation instead of the root dropdown context, so keyboard
- * navigation works correctly within the flyout.
- */
 const DropdownMenuSubItem = forwardRef<HTMLButtonElement, DropdownMenuSubItemProps>(
   function DropdownMenuSubItem(
     { children, className, index, icon, disabled = false, variant = "default", onSelect, ...props },
@@ -603,10 +531,6 @@ const DropdownMenuSubItem = forwardRef<HTMLButtonElement, DropdownMenuSubItemPro
     );
   }
 );
-
-/* ------------------------------------------------------------------ */
-/*  Export                                                            */
-/* ------------------------------------------------------------------ */
 
 export const DropdownMenu = Object.assign(DropdownMenuRoot, {
   Trigger: DropdownMenuTrigger,

@@ -2,17 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { type MdNode, parseInline, parseMarkdown } from "./parse";
 
-/**
- * `parseMarkdown` is the single source of truth for turning a stored
- * description/comment string into a tree the renderer maps to React elements.
- * Because the renderer never builds an HTML string, the safety contract lives
- * partly here: these tests pin (a) every block & inline construct in the v1
- * grammar, (b) that malformed/unterminated syntax degrades to literal text
- * rather than throwing or looping (GFM from PAT clients / Trello imports must
- * never break the UI), and (c) that a hostile `javascript:` link is still
- * captured RAW so the *renderer's* protocol allowlist is the only safety gate
- * (no double-sanitising, no silent drops the renderer can't see).
- */
 describe("parseMarkdown — blocks", () => {
   it("parses headings at every level with inline content", () => {
     for (let level = 1; level <= 6; level++) {
@@ -95,10 +84,6 @@ describe("parseMarkdown — blocks", () => {
   });
 
   it("keeps blank-line-separated ordered items in ONE list so numbering continues", () => {
-    // Regression: authors and exported (Trello/PAT) content often separate list
-    // items with a blank line. These must coalesce into a single list node —
-    // otherwise the renderer emits one `<ol>` per item and the browser's
-    // `list-style: decimal` counter resets, making every item render as "1.".
     const src = "1. alpha\n\n2. beta\n\n3. gamma";
     const nodes = parseMarkdown(src);
     expect(nodes).toEqual([
@@ -130,8 +115,6 @@ describe("parseMarkdown — blocks", () => {
   });
 
   it("ends a list at a blank line when the next block is not a list item", () => {
-    // The blank-line tolerance must NOT swallow a following paragraph: the gap is
-    // only consumed when another item of the same list actually follows.
     const nodes = parseMarkdown("1. alpha\n\n2. beta\n\nAfter the list.");
     expect(nodes).toEqual([
       {
@@ -295,7 +278,6 @@ describe("parseInline — adversarial / graceful degradation", () => {
   });
 
   it("does not match a single * as an italic close inside a bold-then-text run", () => {
-    // empty emphasis `**` (no content) must not crash or produce empty nodes
     expect(() => parseInline("****")).not.toThrow();
   });
 });
@@ -354,21 +336,18 @@ describe("parseMarkdown — the exact sample document", () => {
       ],
     });
 
-    // The `code snippet` paragraph holds an inline code node...
     const inlineCodePara = nodes[4];
     expect(inlineCodePara).toEqual({
       type: "paragraph",
       children: [{ type: "code", value: "code snippet" }],
     });
 
-    // ...while the fenced block is a code_block with no inline parsing.
     const codeBlock = nodes[5] as Extract<MdNode, { type: "code_block" }>;
     expect(codeBlock).toEqual({
       type: "code_block",
       text: "code block in monospace",
     });
 
-    // The trailing line resolves to a mention.
     expect(nodes[6]).toEqual({
       type: "paragraph",
       children: [

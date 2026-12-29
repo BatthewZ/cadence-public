@@ -4,12 +4,6 @@ React class component that catches JavaScript errors in its child component tree
 
 **Source:** `src/web/components/ui/ErrorBoundary.tsx`
 
-## Props
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `children` | `ReactNode` | **required** | The component tree to wrap and protect from uncaught errors. |
-
 ## Behavior
 
 When a descendant component throws during rendering, in a lifecycle method, or in a constructor:

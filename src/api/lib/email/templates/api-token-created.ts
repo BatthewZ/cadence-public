@@ -1,28 +1,5 @@
 import { escapeHtml } from "./utils";
 
-/**
- * Security-notification email sent whenever a Personal Access Token is minted
- * on a user's account.
- *
- * ## Why this template exists
- *
- * API tokens are long-lived bearer credentials with the same blast radius as
- * the underlying user's workspace membership. If an attacker compromises a
- * session, the very first thing they will do is mint a PAT so they can keep
- * access even after the cookie is rotated. The creation email is the
- * legitimate user's only out-of-band signal that this happened — without it
- * an attacker's pivot is silent.
- *
- * The template intentionally:
- *  - Surfaces the token's `name`, the workspace, the timestamp, and the
- *    scopes the token was granted, so the recipient can recognize an
- *    unfamiliar token at a glance.
- *  - Links to the settings page so revocation is one click away.
- *  - Uses neutral subject copy ("A new API token was created") rather than
- *    alarmist phrasing — false positives erode trust in the signal.
- *  - HTML-escapes every interpolated value because token names and workspace
- *    names are user-controlled.
- */
 export function apiTokenCreatedEmail(options: {
   recipientName: string;
   tokenName: string;

@@ -5,11 +5,10 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import MyTasks from "./MyTasks";
+import type { DashboardTaskRaw, MyTasksResponse } from "@/web/pages/Dashboard/components/types";
+import { dueDateInDays } from "@/web/test-fixtures";
 
-// ---------------------------------------------------------------------------
-// Mocks
-// ---------------------------------------------------------------------------
+import MyTasks from "./MyTasks";
 
 vi.mock("@/web/lib/api/client", async () => {
   const actual =
@@ -38,7 +37,6 @@ vi.mock("@/web/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({
     workspace: { id: "ws-1", name: "Test Workspace", slug: "test" },
     members: [],
-    teams: [],
     refetch: vi.fn(),
   }),
 }));
@@ -56,9 +54,7 @@ vi.mock("@/web/hooks/use-reduced-motion", () => ({
   usePrefersReducedMotion: () => true,
 }));
 
-// Mock TaskDetailDialog so we can verify it opens without rendering the full
-// dialog tree (which pulls in many heavy dependencies like dnd-kit, file upload, etc.)
-vi.mock("@/web/components/ui/TaskDetailDialog", () => ({
+vi.mock("@/web/components/task/TaskDetailDialog", () => ({
   TaskDetailDialog: ({
     taskId,
     open,
@@ -81,35 +77,6 @@ import { api } from "@/web/lib/api/client";
 const mockGet = api.get as ReturnType<typeof vi.fn>;
 const mockPost = api.post as ReturnType<typeof vi.fn>;
 
-// ---------------------------------------------------------------------------
-// Types
-// ---------------------------------------------------------------------------
-
-interface MyTaskRaw {
-  id: string;
-  title: string;
-  completed: boolean;
-  priority: "urgent" | "high" | "medium" | "low" | "none";
-  dueDate: string | null;
-  projectId: string;
-  projectName: string;
-}
-
-interface MyTasksResponse {
-  tasks: MyTaskRaw[];
-  nextCursor: string | null;
-}
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * `initialEntries` lets URL-driven states be tested (the filter bar persists
- * every dimension in search params, so "render the page at this URL" IS the
- * page's restore-a-shared-link path). Defaults to ["/"] — identical to
- * MemoryRouter's own default — so pre-existing tests are unaffected.
- */
 function createWrapper(initialEntries: string[] = ["/"]) {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
@@ -123,7 +90,7 @@ function createWrapper(initialEntries: string[] = ["/"]) {
   };
 }
 
-function makeTask(overrides: Partial<MyTaskRaw> & { id: string }): MyTaskRaw {
+function makeTask(overrides: Partial<DashboardTaskRaw> & { id: string }): DashboardTaskRaw {
   return {
     title: `Task ${overrides.id}`,
     completed: false,
@@ -135,50 +102,11 @@ function makeTask(overrides: Partial<MyTaskRaw> & { id: string }): MyTaskRaw {
   };
 }
 
-/**
- * Return a date string for "today" at noon local time to avoid timezone edge cases.
- */
-function todayDateStr(): string {
-  const d = new Date();
-  d.setHours(12, 0, 0, 0);
-  return d.toISOString();
-}
+const todayDateStr = () => dueDateInDays(0);
+const overdueDateStr = () => dueDateInDays(-2);
+const thisWeekDateStr = () => dueDateInDays(3);
+const futureDateStr = () => dueDateInDays(30);
 
-/**
- * Return a date string for 2 days ago (overdue).
- */
-function overdueDateStr(): string {
-  const d = new Date();
-  d.setDate(d.getDate() - 2);
-  d.setHours(12, 0, 0, 0);
-  return d.toISOString();
-}
-
-/**
- * Return a date string for 3 days from now (within the week, not today).
- */
-function thisWeekDateStr(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 3);
-  d.setHours(12, 0, 0, 0);
-  return d.toISOString();
-}
-
-/**
- * Return a date string far in the future (not overdue, not today, not this week).
- */
-function futureDateStr(): string {
-  const d = new Date();
-  d.setDate(d.getDate() + 30);
-  d.setHours(12, 0, 0, 0);
-  return d.toISOString();
-}
-
-/**
- * Supporting datasets for the workspace-scoped lookup endpoints the filter
- * bar reads (label/project/task-group options). Tasks come first in the URL
- * dispatch below because the my-tasks URL also contains "/workspaces/".
- */
 interface MockLookupData {
   labels?: { name: string; color: string }[];
   projects?: { id: string; name: string; status: string }[];
@@ -194,7 +122,7 @@ interface MockLookupData {
 }
 
 function setupMockGet(
-  tasks: MyTaskRaw[],
+  tasks: DashboardTaskRaw[],
   nextCursor: string | null = null,
   lookups: MockLookupData = {}
 ) {
@@ -215,13 +143,6 @@ function setupMockGet(
   });
 }
 
-/**
- * Search params of every my-tasks request, in call order. Filter tests
- * assert against the LAST entry: each filter change produces a new query key
- * and therefore a new request, so the latest request is the page's current
- * understanding of the active filters — exactly what a regression in the
- * URL↔API mapping would corrupt.
- */
 function myTasksCallParams(): URLSearchParams[] {
   return mockGet.mock.calls
     .map((c: unknown[]) => c[0] as string)
@@ -235,12 +156,6 @@ function lastMyTasksParams(): URLSearchParams {
   return all[all.length - 1];
 }
 
-/**
- * Locate a specific filter tab by matching its label text.
- *
- * Tabs use the Tabs compound component with role="tab", so we query by
- * role to avoid collisions with task title buttons in the table.
- */
 function findFilterTab(label: string): HTMLElement {
   const tabs = screen.getAllByRole("tab");
   for (const tab of tabs) {
@@ -252,29 +167,15 @@ function findFilterTab(label: string): HTMLElement {
   throw new Error(`Filter tab "${label}" not found among ${tabs.length} tabs`);
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-/**
- * Tests for the MyTasks page component which shows the current user's assigned
- * tasks with filter tabs, pagination, and task detail dialog integration.
- * Regressions here break the primary "my tasks" experience on the dashboard.
- */
 describe("MyTasks", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // Default: empty task list
     setupMockGet([]);
   });
 
   afterEach(() => {
     vi.restoreAllMocks();
   });
-
-  // -------------------------------------------------------------------------
-  // 1. Table structure and column headers
-  // -------------------------------------------------------------------------
 
   describe("table structure", () => {
     it("renders table with correct column headers (Task, Project, Priority, Due Date)", async () => {
@@ -292,7 +193,6 @@ describe("MyTasks", () => {
         expect(screen.getByText("Setup CI")).toBeInTheDocument();
       });
 
-      // Verify column headers exist within the table
       const table = screen.getByRole("table");
       expect(within(table).getByText("Task")).toBeInTheDocument();
       expect(within(table).getByText("Project")).toBeInTheDocument();
@@ -300,10 +200,6 @@ describe("MyTasks", () => {
       expect(within(table).getByText("Due Date")).toBeInTheDocument();
     });
   });
-
-  // -------------------------------------------------------------------------
-  // 2. Empty state
-  // -------------------------------------------------------------------------
 
   describe("empty state", () => {
     it("shows empty state when no tasks exist", async () => {
@@ -323,11 +219,23 @@ describe("MyTasks", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // 3. Task data rendering
-  // -------------------------------------------------------------------------
-
   describe("task data rendering", () => {
+    it("hides tasks ticked or handed over on this device, and counts what is left", async () => {
+      setupMockGet([
+        makeTask({ id: "t1", title: "Untouched" }),
+        makeTask({ id: "t2", title: "Taken back", assigneeId: "user-1" }),
+        makeTask({ id: "t3", title: "Handed over", assigneeId: "user-2" }),
+        makeTask({ id: "t4", title: "Unassigned", assigneeId: null }),
+        makeTask({ id: "t5", title: "Ticked", completed: true }),
+      ]);
+      render(<MyTasks />, { wrapper: createWrapper() });
+
+      expect(await screen.findByText("Untouched")).toBeInTheDocument();
+      expect(screen.getByText("Taken back")).toBeInTheDocument();
+      expect(screen.getByText("2 tasks")).toBeInTheDocument();
+      expect(screen.queryByText(/Handed over|Unassigned|Ticked/)).not.toBeInTheDocument();
+    });
+
     it("renders task name, project badge, priority badge, and formatted due date", async () => {
       const tasks = [
         makeTask({
@@ -354,24 +262,19 @@ describe("MyTasks", () => {
         </Wrapper>
       );
 
-      // Wait for task titles to appear
       await waitFor(() => {
         expect(screen.getByText("Fix login bug")).toBeInTheDocument();
         expect(screen.getByText("Write docs")).toBeInTheDocument();
       });
 
-      // Project names rendered as badges
       expect(screen.getByText("Auth Service")).toBeInTheDocument();
       expect(screen.getByText("Documentation")).toBeInTheDocument();
 
-      // Priority labels
       expect(screen.getByText("High")).toBeInTheDocument();
       expect(screen.getByText("Low")).toBeInTheDocument();
 
-      // Due date for today — the word "Today" also appears in the filter tab,
-      // so we scope to the table body to avoid collisions.
       const table = screen.getByRole("table");
-      const tbody = within(table).getAllByRole("rowgroup")[1]; // thead=0, tbody=1
+      const tbody = within(table).getAllByRole("rowgroup")[1];
       expect(within(tbody).getByText("Today")).toBeInTheDocument();
     });
 
@@ -400,9 +303,38 @@ describe("MyTasks", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // 4. Filter tabs
-  // -------------------------------------------------------------------------
+  describe("sorting", () => {
+    it("keeps tasks without a priority or due date last in both directions", async () => {
+      const user = userEvent.setup();
+      setupMockGet([
+        makeTask({ id: "t-1", title: "Sort bare", priority: "none" }),
+        makeTask({ id: "t-2", title: "Sort low", priority: "low", dueDate: dueDateInDays(2) }),
+        makeTask({
+          id: "t-3",
+          title: "Sort urgent",
+          priority: "urgent",
+          dueDate: dueDateInDays(1),
+        }),
+      ]);
+      const Wrapper = createWrapper();
+      render(
+        <Wrapper>
+          <MyTasks />
+        </Wrapper>
+      );
+      await screen.findByText("Sort bare");
+      const titles = () =>
+        screen.getAllByRole("button", { name: /^Sort / }).map((b) => b.textContent);
+
+      for (const header of ["Priority", "Due Date"]) {
+        const heading = screen.getByRole("columnheader", { name: header });
+        await user.click(within(heading).getByText(header));
+        expect(titles()).toEqual(["Sort urgent", "Sort low", "Sort bare"]);
+        await user.click(within(heading).getByText(header));
+        expect(titles()).toEqual(["Sort low", "Sort urgent", "Sort bare"]);
+      }
+    });
+  });
 
   describe("filter tabs", () => {
     it("renders all four filter tabs (All, Today, This Week, Overdue)", async () => {
@@ -416,7 +348,6 @@ describe("MyTasks", () => {
         </Wrapper>
       );
 
-      // Wait for data to load so tabs render with counts
       await waitFor(() => {
         expect(screen.getByText("Placeholder item")).toBeInTheDocument();
       });
@@ -446,8 +377,9 @@ describe("MyTasks", () => {
         expect(screen.getByText("Task B")).toBeInTheDocument();
       });
 
-      // Verify the API call includes period=week (the default tab)
-      expect(mockGet).toHaveBeenCalledWith(expect.stringContaining("period=week"));
+      expect(mockGet).toHaveBeenCalledWith(expect.stringContaining("period=week"), {
+        signal: expect.any(AbortSignal) as AbortSignal,
+      });
     });
 
     it("clicking 'All' tab refetches without period param and shows all tasks", async () => {
@@ -466,10 +398,8 @@ describe("MyTasks", () => {
         expect(screen.getByText("Task Alpha")).toBeInTheDocument();
       });
 
-      // Switch to "All" tab
       await user.click(findFilterTab("All"));
 
-      // API should now be called without the period param
       await waitFor(() => {
         const calls = mockGet.mock.calls.map((c: unknown[]) => c[0] as string);
         const allTabCall = calls.find(
@@ -481,7 +411,6 @@ describe("MyTasks", () => {
 
     it("clicking 'Today' tab filters tasks client-side to only today's tasks", async () => {
       const user = userEvent.setup();
-      // Use task names that don't collide with tab labels
       const tasks = [
         makeTask({ id: "t1", title: "Due now item", dueDate: todayDateStr() }),
         makeTask({ id: "t2", title: "Far away item", dueDate: futureDateStr() }),
@@ -496,15 +425,12 @@ describe("MyTasks", () => {
         </Wrapper>
       );
 
-      // Wait for initial data load
       await waitFor(() => {
         expect(screen.getByText("Due now item")).toBeInTheDocument();
       });
 
-      // Switch to "Today" tab
       await user.click(findFilterTab("Today"));
 
-      // Only today's task should be visible, others filtered out
       await waitFor(() => {
         expect(screen.getByText("Due now item")).toBeInTheDocument();
         expect(screen.queryByText("Far away item")).not.toBeInTheDocument();
@@ -514,7 +440,6 @@ describe("MyTasks", () => {
 
     it("clicking 'Overdue' tab filters tasks client-side to only overdue tasks", async () => {
       const user = userEvent.setup();
-      // Use task names that don't collide with "Overdue" tab label
       const tasks = [
         makeTask({ id: "t1", title: "Late item", dueDate: overdueDateStr() }),
         makeTask({ id: "t2", title: "Current item", dueDate: todayDateStr() }),
@@ -533,7 +458,6 @@ describe("MyTasks", () => {
         expect(screen.getByText("Late item")).toBeInTheDocument();
       });
 
-      // Switch to "Overdue" tab
       await user.click(findFilterTab("Overdue"));
 
       await waitFor(() => {
@@ -543,10 +467,6 @@ describe("MyTasks", () => {
       });
     });
   });
-
-  // -------------------------------------------------------------------------
-  // 5. Pagination / Load more
-  // -------------------------------------------------------------------------
 
   describe("pagination", () => {
     it('shows "Load more tasks" button when hasNextPage is true', async () => {
@@ -623,20 +543,14 @@ describe("MyTasks", () => {
         expect(screen.getByText("Page 2 task")).toBeInTheDocument();
       });
 
-      // Both pages should be visible
       expect(screen.getByText("Page 1 task")).toBeInTheDocument();
 
-      // The second call should include the cursor
       const secondCall = mockGet.mock.calls.find((c: unknown[]) =>
         (c[0] as string).includes("cursor=cursor-1")
       );
       expect(secondCall).toBeDefined();
     });
   });
-
-  // -------------------------------------------------------------------------
-  // 6. Task detail dialog
-  // -------------------------------------------------------------------------
 
   describe("task detail dialog", () => {
     it("opens TaskDetailDialog when clicking a task name", async () => {
@@ -655,7 +569,6 @@ describe("MyTasks", () => {
         expect(screen.getByText("Clickable task")).toBeInTheDocument();
       });
 
-      // Click the task title button
       await user.click(screen.getByText("Clickable task"));
 
       await waitFor(() => {
@@ -681,13 +594,11 @@ describe("MyTasks", () => {
         expect(screen.getByText("Task to close")).toBeInTheDocument();
       });
 
-      // Open dialog
       await user.click(screen.getByText("Task to close"));
       await waitFor(() => {
         expect(screen.getByTestId("task-detail-dialog")).toBeInTheDocument();
       });
 
-      // Close dialog
       await user.click(screen.getByText("Close dialog"));
 
       await waitFor(() => {
@@ -695,10 +606,6 @@ describe("MyTasks", () => {
       });
     });
   });
-
-  // -------------------------------------------------------------------------
-  // 7. Task count summary
-  // -------------------------------------------------------------------------
 
   describe("task count summary", () => {
     it("displays correct task count (plural) after loading", async () => {
@@ -753,12 +660,10 @@ describe("MyTasks", () => {
         </Wrapper>
       );
 
-      // Default "This Week" tab shows all 3 from the API
       await waitFor(() => {
         expect(screen.getByText("3 tasks")).toBeInTheDocument();
       });
 
-      // Switch to "Today" tab — only 1 task is due today
       await user.click(findFilterTab("Today"));
 
       await waitFor(() => {
@@ -786,25 +691,38 @@ describe("MyTasks", () => {
         expect(screen.getByText("Item A")).toBeInTheDocument();
       });
 
-      // The "All" tab badge should show 4 (total)
       const allTab = findFilterTab("All");
       expect(within(allTab).getByText("4")).toBeInTheDocument();
 
-      // The "Today" tab badge should show 2
       const todayTab = findFilterTab("Today");
       expect(within(todayTab).getByText("2")).toBeInTheDocument();
 
-      // The "Overdue" tab badge should show 1
       const overdueTab = findFilterTab("Overdue");
       expect(within(overdueTab).getByText("1")).toBeInTheDocument();
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Error state
-  // -------------------------------------------------------------------------
-
   describe("error state", () => {
+    it("says the projects to filter by didn't load, and loads them on retry", async () => {
+      setupMockGet([]);
+      const answer = mockGet.getMockImplementation() as (url: string) => unknown;
+      let projectsFail = true;
+      mockGet.mockImplementation((url: string): unknown =>
+        url.endsWith("/projects") && projectsFail
+          ? Promise.reject(new Error("Broken"))
+          : answer(url)
+      );
+      const Wrapper = createWrapper();
+      render(<MyTasks />, { wrapper: Wrapper });
+
+      expect(await screen.findByText("Projects didn’t load.")).toBeInTheDocument();
+      projectsFail = false;
+      await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+      await waitFor(() =>
+        expect(screen.queryByText("Projects didn’t load.")).not.toBeInTheDocument()
+      );
+    });
+
     it("shows error message when API request fails", async () => {
       mockGet.mockImplementation((url: string): unknown => {
         if (url.includes("/dashboard/my-tasks")) {
@@ -825,10 +743,6 @@ describe("MyTasks", () => {
       });
     });
   });
-
-  // -------------------------------------------------------------------------
-  // Inline completion checkbox
-  // -------------------------------------------------------------------------
 
   describe("inline completion checkbox", () => {
     it("renders a checkbox in each task row", async () => {
@@ -886,7 +800,6 @@ describe("MyTasks", () => {
       const task2 = makeTask({ id: "t2", title: "Will stay" });
       setupMockGet([task1, task2]);
       mockPost.mockImplementation((): unknown => {
-        // After completion, subsequent fetches should exclude the completed task
         setupMockGet([task2]);
         return Promise.resolve({ task: { id: "t1", completed: true } });
       });
@@ -933,10 +846,9 @@ describe("MyTasks", () => {
       await user.click(checkbox);
 
       await waitFor(() => {
-        expect(mockToast).toHaveBeenCalledWith("Failed to complete task", { variant: "error" });
+        expect(mockToast).toHaveBeenCalledWith("Failed to update task", { variant: "error" });
       });
 
-      // Task should still be visible after rollback
       expect(screen.getByText("Fail to complete")).toBeInTheDocument();
     });
 
@@ -960,14 +872,9 @@ describe("MyTasks", () => {
       const checkbox = screen.getByRole("checkbox");
       await user.click(checkbox);
 
-      // Dialog should NOT open
       expect(screen.queryByTestId("task-detail-dialog")).not.toBeInTheDocument();
     });
   });
-
-  // -------------------------------------------------------------------------
-  // Breadcrumbs
-  // -------------------------------------------------------------------------
 
   describe("breadcrumbs", () => {
     it("renders workspace name and 'My Tasks' breadcrumbs", async () => {
@@ -980,27 +887,12 @@ describe("MyTasks", () => {
         </Wrapper>
       );
 
-      // Breadcrumb navigation has aria-label="Breadcrumb"
       const nav = await waitFor(() => screen.getByLabelText("Breadcrumb"));
       expect(within(nav).getByText("Test Workspace")).toBeInTheDocument();
       expect(within(nav).getByText("My Tasks")).toBeInTheDocument();
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Filter bar: priority / due date / label dimensions
-  // -------------------------------------------------------------------------
-
-  /**
-   * These tests pin the URL-param ↔ API-param contract of the new filter
-   * dimensions (web `label` → API `labelNames`; the rest map 1:1) and the
-   * batched-single-update behavior of multi-param writes. Two bugs in this
-   * filtering bundle were found at QA gates because react-router's functional
-   * `setSearchParams` updater closes over render-time params — back-to-back
-   * per-key calls in one handler silently lose all but the last write. The
-   * quick-pick, range-chip-removal, and clear-all tests below MUST fail if
-   * anyone reverts the batched single-call writes to per-key calls.
-   */
   describe("filter bar (priority / due date / label)", () => {
     const LABELS = [
       { name: "Bug", color: "#ef4444" },
@@ -1019,9 +911,6 @@ describe("MyTasks", () => {
       },
     ];
 
-    // Task titles deliberately avoid the filter trigger names ("Priority",
-    // "Due date", "Label"): task titles render as <button>s, so a title
-    // starting with a trigger name would collide with getByRole queries.
     const ROW = makeTask({ id: "t1", title: "Row item" });
 
     describe("URL → API mapping", () => {
@@ -1048,7 +937,6 @@ describe("MyTasks", () => {
         expect(params.get("noDueDate")).toBe("true");
         expect(params.get("labelNames")).toBe("Bug,Frontend");
         expect(params.get("noLabel")).toBe("true");
-        // The web-side param name must not leak through to the API.
         expect(params.get("label")).toBeNull();
       });
 
@@ -1056,9 +944,6 @@ describe("MyTasks", () => {
         setupMockGet([ROW]);
 
         const Wrapper = createWrapper([
-          // banana is not a priority; 2026-02-30 is date-shaped but not a
-          // real calendar day; bare text is not a date at all. The server
-          // rejects all three with a 400, so the client must drop them.
           "/?priority=banana,urgent&dueDateFrom=2026-02-30&dueDateTo=banana",
         ]);
         render(
@@ -1091,8 +976,6 @@ describe("MyTasks", () => {
           expect(screen.getByText("Row item")).toBeInTheDocument();
         });
 
-        // "none" is a legal user-entered label name; absence-of-label only
-        // ever travels via the dedicated noLabel param.
         const params = lastMyTasksParams();
         expect(params.get("labelNames")).toBe("none");
         expect(params.get("noLabel")).toBeNull();
@@ -1147,9 +1030,6 @@ describe("MyTasks", () => {
         await screen.findByText("Filter by due date");
         await user.click(screen.getByRole("button", { name: "This week" }));
 
-        // Both bounds must land in the SAME request: the quick-pick emits one
-        // from+to patch, and a per-key setSearchParams regression would drop
-        // `from` (last write wins over the stale closure).
         await waitFor(() => {
           const params = lastMyTasksParams();
           expect(params.get("dueDateFrom")).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -1204,9 +1084,6 @@ describe("MyTasks", () => {
           expect(params.get("noLabel")).toBeNull();
         });
 
-        // The pinned option adds the FILTER_NONE sentinel to the popover's
-        // selection; the page must split it into noLabel=true and keep the
-        // sentinel OUT of the names param ("none" is a legal label name).
         await user.click(screen.getByRole("checkbox", { name: "No label" }));
 
         await waitFor(() => {
@@ -1281,9 +1158,6 @@ describe("MyTasks", () => {
 
         await user.click(screen.getByRole("button", { name: "Remove due date filter" }));
 
-        // Regression: a per-key remover would resurrect one bound (stale
-        // closure, last write wins) — both must vanish together, while the
-        // independent noDueDate absence sub-filter must survive.
         await waitFor(() => {
           const params = lastMyTasksParams();
           expect(params.get("dueDateFrom")).toBeNull();
@@ -1335,8 +1209,6 @@ describe("MyTasks", () => {
 
         await user.click(screen.getByRole("button", { name: "Remove no label filter" }));
 
-        // Absence OR-composes with names within the dimension: dropping the
-        // absence flag must not take the real label selection with it.
         await waitFor(() => {
           const params = lastMyTasksParams();
           expect(params.get("noLabel")).toBeNull();
@@ -1392,8 +1264,6 @@ describe("MyTasks", () => {
           expect(screen.getByText("Row item")).toBeInTheDocument();
         });
 
-        // Sanity: the initial request carried every dimension, so the
-        // assertions below prove clearing (not that filters never applied).
         const before = lastMyTasksParams();
         expect(before.get("projectIds")).toBe("proj-1");
         expect(before.get("taskGroupIds")).toBe("g1");
@@ -1402,12 +1272,6 @@ describe("MyTasks", () => {
 
         await user.click(screen.getByRole("button", { name: "Clear filters" }));
 
-        // Regression pin: clearAllFilters must delete ALL params in ONE
-        // setSearchParams call. If someone reverts to calling the per-key
-        // setters back-to-back, react-router's stale-closure semantics make
-        // the last write win and earlier deletions resurrect — the request
-        // below would then still carry projectIds/priority/etc. and this
-        // waitFor would time out.
         await waitFor(() => {
           const params = lastMyTasksParams();
           for (const param of [
@@ -1424,7 +1288,6 @@ describe("MyTasks", () => {
           }
         });
 
-        // The bar reflects the cleared state: no chips, no Clear button.
         expect(screen.queryByText("Clear filters")).not.toBeInTheDocument();
         expect(screen.queryByText("No label")).not.toBeInTheDocument();
         expect(screen.queryByText("Urgent")).not.toBeInTheDocument();

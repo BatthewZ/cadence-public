@@ -6,7 +6,8 @@ import { useOnlineOnly } from "@/web/components/sync/use-online-only";
 import { Button, Dialog, Text } from "@/web/components/ui";
 import { useToast } from "@/web/components/ui/ToastContext";
 import type { WorkspaceProject } from "@/web/contexts/WorkspaceContext";
-import { api } from "@/web/lib/api/client";
+import { api, apiErrorMessage } from "@/web/lib/api/client";
+import { whenEditsAreSaved } from "@/web/lib/api/client-saved-edits";
 
 export function DuplicateProjectDialog({
   duplicateTarget,
@@ -26,14 +27,15 @@ export function DuplicateProjectDialog({
     if (!duplicateTarget) return;
     setDuplicating(true);
     try {
+      await whenEditsAreSaved();
       const result = await api.post<{ project: { id: string } }>(
         `/api/projects/${duplicateTarget.id}/duplicate`,
         { includeMembers }
       );
       toast("Project duplicated", { variant: "success" });
       onDuplicated(result.project.id);
-    } catch {
-      toast("Failed to duplicate project", { variant: "error" });
+    } catch (error) {
+      toast(apiErrorMessage(error, "Failed to duplicate project"), { variant: "error" });
     } finally {
       setDuplicating(false);
     }

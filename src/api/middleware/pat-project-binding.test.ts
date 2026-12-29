@@ -1,34 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * End-to-end tests for the PAT binding policy on the routes that resolve
- * project access INLINE rather than through middleware.
- *
- * Why this file exists (multi-user audit, finding 09): three route families
- * carry neither `:projectId` nor `:taskId` in their URL —
- * `/subtasks/:subtaskId`, `/comments/:commentId` and
- * `/task-groups/:taskGroupId`. They therefore cannot mount
- * `requireProjectAccess` / `requireTaskAccess`, and used to discover the
- * owning project themselves via `resolveProjectAccess`, which answers only
- * "may this HUMAN reach this project?". They do mount the `task:*` scope
- * middleware, but capability scope is not project selection. The result was
- * that a Personal Access Token minted in workspace A and narrowed to a single
- * project could mutate subtasks, comments and task groups anywhere its owning
- * human happened to be a member — silently voiding the containment boundary
- * that is the whole reason to mint a narrow token, and contradicting the
- * invariant `authorize.ts` documents: the token is the workspace boundary,
- * not the user.
- *
- * These tests drive the REAL route modules (not just the handler functions)
- * against a real in-memory D1, because the bug was a wiring gap: a test that
- * called handlers directly with a hand-built context could pass while the
- * mounted route still leaked. The priming middleware below seeds exactly what
- * `middleware/auth.ts` seeds on a verified PAT request — `user`, `apiToken`
- * and `db` — and nothing else, so the routes run their own real guards.
- *
- * Every denial assertion is paired with a POST-CONDITION read: a 403 that
- * still wrote the row would be a worse bug than the one being fixed, and a
- * status-code-only assertion cannot tell the difference.
- */
 
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -37,8 +7,9 @@ import type { ApiToken } from "../../db/schema";
 import type { AppEnv } from "../env";
 import taskGroupRoutes from "../routes/task-groups/task-groups.routes";
 import taskRoutes from "../routes/tasks/tasks.routes";
+import uploadRoutes from "../routes/uploads/uploads.routes";
 import {
-  createTestD1,
+  createTestD1WithR2,
   fakeAuth,
   fakePat,
   jsonRequest,
@@ -55,26 +26,17 @@ import {
   TEST_USER_2,
 } from "../test-utils";
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 let d1: D1Database;
+let storage: R2Bucket;
 let dispose: () => Promise<void>;
 
-/** Workspace A — TEST_USER is the owner. The token's home workspace. */
 let wsA: string;
-/** The one project workspace-A's narrow token is allowed to touch. */
 let projSelected: string;
-/** A sibling project in the SAME workspace, deliberately outside the list. */
 let projSibling: string;
 
-/** Workspace B — owned by TEST_USER_2, with TEST_USER as a member. */
 let wsB: string;
-/** A project in workspace B that TEST_USER administers. */
 let projOther: string;
 
-/** Task groups + parent tasks, one set per project. */
 let groupSelected: string;
 let groupSibling: string;
 let groupOther: string;
@@ -83,21 +45,15 @@ let taskSibling: string;
 let taskOther: string;
 
 beforeAll(async () => {
-  ({ d1, dispose } = await createTestD1());
+  ({ d1, storage, dispose } = await createTestD1WithR2());
 
   await seedUser(d1, TEST_USER);
   await seedUser(d1, TEST_USER_2);
 
-  // --- Workspace A: TEST_USER owns it, so they are elevated to admin on
-  // every project in it. That elevation is exactly what made the bug
-  // exploitable — the human check always passes here.
   wsA = await seedWorkspace(d1, TEST_USER.id, { name: "Workspace A" });
   projSelected = await seedProject(d1, wsA, { name: "Selected Project" });
   projSibling = await seedProject(d1, wsA, { name: "Sibling Project" });
 
-  // --- Workspace B: a DIFFERENT workspace the same human also belongs to.
-  // A token bound to workspace A must not reach in here, even though the
-  // human's cookie session may.
   wsB = await seedWorkspace(d1, TEST_USER_2.id, { name: "Workspace B" });
   await seedWorkspaceMember(d1, wsB, TEST_USER.id, "member");
   projOther = await seedProject(d1, wsB, { name: "Other-Workspace Project" });
@@ -116,17 +72,6 @@ afterAll(async () => {
   await dispose();
 });
 
-// ---------------------------------------------------------------------------
-// Token + app helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Build a PAT row as `middleware/auth.ts` would hand it to downstream
- * middleware after a successful verification. Scopes are always the full
- * task triple so a scope failure can never be mistaken for a binding
- * failure — these tests are about project selection and workspace binding
- * only, and both denials share the same 403 status.
- */
 function pat(overrides: Partial<ApiToken>): ApiToken {
   return fakePat({
     id: "tok_binding_test",
@@ -137,7 +82,6 @@ function pat(overrides: Partial<ApiToken>): ApiToken {
   });
 }
 
-/** A token bound to workspace A and narrowed to `projSelected` alone. */
 const narrowToken = () =>
   pat({
     workspaceId: wsA,
@@ -145,15 +89,8 @@ const narrowToken = () =>
     projectIds: JSON.stringify([projSelected]),
   });
 
-/** A token bound to workspace A with no project narrowing at all. */
 const workspaceAToken = () => pat({ workspaceId: wsA, projectScope: "all" });
 
-/**
- * Mount the real task + task-group route modules behind a middleware that
- * primes only what the auth middleware primes. `token: null` reproduces a
- * cookie session exactly (`auth.ts` always writes `apiToken: null` on the
- * session branch, so `null` means "this is a human").
- */
 function appWith(token: ApiToken | null) {
   const app = new Hono<AppEnv>();
   app.use("*", fakeAuth(d1, TEST_USER, { apiToken: token, requestId: "pat-binding-test" }));
@@ -161,10 +98,6 @@ function appWith(token: ApiToken | null) {
   app.route("/", taskGroupRoutes);
   return app;
 }
-
-// ---------------------------------------------------------------------------
-// Post-condition readers — a 403 that still wrote is not a fix.
-// ---------------------------------------------------------------------------
 
 async function readSubtaskTitle(id: string): Promise<string | null> {
   const row = await d1
@@ -190,11 +123,7 @@ async function readGroupName(id: string): Promise<string | null> {
   return row?.name ?? null;
 }
 
-// ---------------------------------------------------------------------------
-// Project selection: same workspace, project outside the token's list
-// ---------------------------------------------------------------------------
-
-describe("PAT project selection on inline-resolving routes", () => {
+describe("PAT project selection on by-id routes", () => {
   it("refuses to PATCH a subtask in a project outside the token's selected list", async () => {
     const subtaskId = await seedSubtask(d1, taskSibling, { title: "untouched" });
 
@@ -205,7 +134,6 @@ describe("PAT project selection on inline-resolving routes", () => {
 
     expect(res.status).toBe(403);
     expect(await res.json<{ error: string }>()).toMatchObject({ error: "Forbidden" });
-    // Post-condition: the write must not have landed.
     expect(await readSubtaskTitle(subtaskId)).toBe("untouched");
   });
 
@@ -221,8 +149,6 @@ describe("PAT project selection on inline-resolving routes", () => {
   });
 
   it("refuses to PATCH a comment in a project outside the token's selected list", async () => {
-    // Authored by the token's OWN user — the author check passes, so only the
-    // binding guard can stop this.
     const commentId = await seedComment(d1, taskSibling, TEST_USER.id, {
       body: "original",
     });
@@ -237,10 +163,6 @@ describe("PAT project selection on inline-resolving routes", () => {
   });
 
   it("refuses to DELETE a comment the token's own user authored in an unselected project", async () => {
-    // `deleteComment` once let the comment's own author skip the human project
-    // check; that short-circuit is gone, but the author path is still the one a
-    // naive PAT fix would miss, because it is the branch with the fewest human
-    // checks left in front of the credential guard.
     const commentId = await seedComment(d1, taskSibling, TEST_USER.id, {
       body: "survivor",
     });
@@ -295,15 +217,8 @@ describe("PAT project selection on inline-resolving routes", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Workspace binding: token from workspace A, resource in workspace B
-// ---------------------------------------------------------------------------
-
-describe("PAT workspace binding on inline-resolving routes", () => {
+describe("PAT workspace binding on by-id routes", () => {
   it("refuses a workspace-A token on a subtask in workspace B", async () => {
-    // `projectScope: "all"` means "all projects in MY workspace". The human
-    // IS a project admin in workspace B, so nothing but the workspace binding
-    // can produce this denial.
     const subtaskId = await seedSubtask(d1, taskOther, { title: "untouched" });
 
     const res = await appWith(workspaceAToken()).request(
@@ -341,10 +256,6 @@ describe("PAT workspace binding on inline-resolving routes", () => {
     expect(await readGroupName(groupId)).toBe("untouched");
   });
 });
-
-// ---------------------------------------------------------------------------
-// The guard must not be a blanket deny
-// ---------------------------------------------------------------------------
 
 describe("a correctly scoped PAT still works", () => {
   it("PATCHes a subtask inside the token's selected project", async () => {
@@ -396,10 +307,6 @@ describe("a correctly scoped PAT still works", () => {
     expect(await readSubtaskTitle(subtaskId)).toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// Cookie sessions must be completely unaffected
-// ---------------------------------------------------------------------------
 
 describe("cookie sessions are unaffected by the PAT binding policy", () => {
   it("PATCHes a subtask in a project no token was ever scoped to", async () => {
@@ -457,5 +364,82 @@ describe("cookie sessions are unaffected by the PAT binding policy", () => {
 
     expect(res.status).toBe(200);
     expect(await readCommentBody(commentId)).toBeNull();
+  });
+});
+
+describe("DELETE /uploads/:id", () => {
+  async function seedUpload(purpose: string): Promise<{ id: string; key: string }> {
+    const id = crypto.randomUUID();
+    const key = `${purpose}/${TEST_USER.id}/${id}.png`;
+    await storage.put(key, "bytes");
+    await d1
+      .prepare(
+        "INSERT INTO upload (id, userId, key, filename, mimeType, size, purpose, createdAt) VALUES (?, ?, ?, 'f.png', 'image/png', 5, ?, ?)"
+      )
+      .bind(id, TEST_USER.id, key, purpose, Math.floor(Date.now() / 1000))
+      .run();
+    return { id, key };
+  }
+
+  async function attachTo(taskId: string): Promise<string> {
+    const { id } = await seedUpload("task-attachment");
+    await d1
+      .prepare("INSERT INTO task_attachment (id, taskId, uploadId, createdAt) VALUES (?, ?, ?, ?)")
+      .bind(crypto.randomUUID(), taskId, id, Math.floor(Date.now() / 1000))
+      .run();
+    return id;
+  }
+
+  async function coverOf(table: "task" | "project", rowId: string): Promise<string> {
+    const { id, key } = await seedUpload(`${table}-cover`);
+    await d1.prepare(`UPDATE ${table} SET cover_image_key = ? WHERE id = ?`).bind(key, rowId).run();
+    return id;
+  }
+
+  async function deleteAs(token: ApiToken | null, id: string) {
+    const app = new Hono<AppEnv>();
+    app.use("*", fakeAuth(d1, TEST_USER, { apiToken: token, env: { STORAGE: storage } }));
+    app.route("/", uploadRoutes);
+    const { status } = await app.request(`/uploads/${id}`, { method: "DELETE" });
+    const row = await d1.prepare("SELECT id FROM upload WHERE id = ?").bind(id).first();
+    return { status, kept: row !== null };
+  }
+
+  const uploadToken = () =>
+    pat({
+      projectScope: "selected",
+      projectIds: JSON.stringify([projSelected]),
+      scopes: JSON.stringify(["attachment:write"]),
+    });
+  const REFUSED = { status: 403, kept: true };
+  const DELETED = { status: 200, kept: false };
+
+  it.each([
+    ["an attachment", () => attachTo(taskSibling), () => attachTo(taskSelected)],
+    ["a task cover", () => coverOf("task", taskSibling), () => coverOf("task", taskSelected)],
+    [
+      "a project cover",
+      () => coverOf("project", projSibling),
+      () => coverOf("project", projSelected),
+    ],
+  ])("lets a token delete %s only in its own projects", async (_what, outside, inside) => {
+    expect(await deleteAs(uploadToken(), await outside())).toEqual(REFUSED);
+    expect(await deleteAs(uploadToken(), await inside())).toEqual(DELETED);
+  });
+
+  it("refuses a workspace-A token on an attachment in workspace B", async () => {
+    const id = await attachTo(taskOther);
+    expect(await deleteAs(uploadToken(), id)).toEqual(REFUSED);
+  });
+
+  it("lets any of the person's tokens delete their avatar", async () => {
+    const { id } = await seedUpload("avatar");
+    expect(await deleteAs(uploadToken(), id)).toEqual(DELETED);
+  });
+
+  it("refuses a token on a file no task or project holds any more, but not a session", async () => {
+    const { id } = await seedUpload("task-attachment");
+    expect(await deleteAs(uploadToken(), id)).toEqual(REFUSED);
+    expect(await deleteAs(null, id)).toEqual(DELETED);
   });
 });

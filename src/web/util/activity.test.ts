@@ -1,19 +1,31 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { formatTokenAttribution } from "./activity";
+import { type ActivityItem, formatActivityMessage, formatTokenAttribution } from "./activity";
 
-/**
- * `formatTokenAttribution` drives the "(via <TokenName>)" suffix that
- * lets humans tell apart actions taken by integrations vs. real user
- * sessions in the activity feed.
- *
- * The three branches matter for distinct reasons:
- *  - present + named → shows the integration's name (e.g. Slackbot)
- *  - present + null name → token was hard-deleted, we still want to flag
- *    the row as integration-attributed so it isn't silently dropped
- *  - absent → cookie-auth, return null so the UI omits the suffix entirely
- *    (rendering an empty pair of parens would look broken)
- */
+describe("formatActivityMessage for dates", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  const dateChange = (action: string, newValue: string) =>
+    formatActivityMessage({ action, newValue, oldValue: null } as ActivityItem, []);
+
+  const zones = ["America/New_York", "UTC", "Australia/Sydney"];
+  const stored = ["2026-03-08", "2026-03-08T00:00:00.000Z"];
+  const cases = zones.flatMap((zone) => stored.map((value) => ({ zone, value })));
+
+  it.each(cases)("names the day that was set: $value in $zone", ({ zone, value }) => {
+    vi.stubEnv("TZ", zone);
+    expect(dateChange("due_date_changed", value)).toBe("set due date to Mar 8, 2026");
+    expect(dateChange("start_date_changed", value)).toBe("set start date to Mar 8, 2026");
+  });
+
+  it("names no day when the stored value isn't a calendar day", () => {
+    expect(dateChange("due_date_changed", "2026-03-08T09:30:00+10:00")).toBe(
+      "changed the due date"
+    );
+    expect(dateChange("start_date_changed", "soon")).toBe("changed the start date");
+  });
+});
+
 describe("formatTokenAttribution", () => {
   it("returns '(via <name>)' when both apiTokenId and tokenName are present", () => {
     expect(formatTokenAttribution({ apiTokenId: "tok_1", tokenName: "Slackbot" })).toBe(

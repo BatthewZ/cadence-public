@@ -10,14 +10,6 @@ import {
   viewStateToSearch,
 } from "./view-state";
 
-/**
- * These tests pin the normalization contract that the Saved Views "dirty"
- * indicator depends on. A regression here does not throw — it silently shows
- * "Edited" on untouched views (false positive) or hides real edits (false
- * negative), neither of which any integration test of the ViewSwitcher would
- * reliably catch across every param combination. They are also, until the
- * ViewSwitcher wave lands, the only consumer of `view-state.ts`.
- */
 describe("captureViewState", () => {
   it("captures every canonical view param present in the URL", () => {
     const params = new URLSearchParams({
@@ -99,7 +91,6 @@ describe("viewStateToSearch", () => {
       {
         tab: "board",
         params: {
-          // Deliberately scrambled insertion order.
           zeta: "z",
           groupBy: "assignee",
           assignee: "u1",
@@ -135,19 +126,16 @@ describe("viewStateToSearch", () => {
       params: {
         assignee: "u1,none",
         dueDateFrom: "2026-06-01",
-        sort: "dueDate:asc", // unknown to this client
+        sort: "dueDate:asc",
       },
     };
     const url = new URLSearchParams(viewStateToSearch(state, "sv-1"));
 
-    // Canonical keys come back through capture...
     const recaptured = captureViewState("list", url);
     expect(recaptured.params.assignee).toBe("u1,none");
     expect(recaptured.params.dueDateFrom).toBe("2026-06-01");
-    // ...the view id is on the URL but never recaptured into state...
     expect(url.get("view")).toBe("sv-1");
     expect(recaptured.params.view).toBeUndefined();
-    // ...and the unknown key survived serialization verbatim.
     expect(url.get("sort")).toBe("dueDate:asc");
   });
 
@@ -195,14 +183,10 @@ describe("clearViewSearch", () => {
 
   it("preserves unrelated transient params (e.g. an open task panel)", () => {
     const search = new URLSearchParams("view=sv-1&priority=high&task=t-42");
-    // The open task must survive — clearing a view should not close a task the
-    // user is reading; only the view + its filters are dropped.
     expect(clearViewSearch(search)).toBe("task=t-42");
   });
 
   it("leaves unknown future-client keys untouched (whitelist semantics)", () => {
-    // This client can't know `sort` belongs to the view's filter state, so it
-    // is preserved rather than guessed-at and stripped.
     const search = new URLSearchParams("view=sv-1&assignee=u1&sort=created");
     expect(clearViewSearch(search)).toBe("sort=created");
   });
@@ -232,8 +216,8 @@ describe("resolveViewTab", () => {
 
   it('falls back to "board" for garbage input', () => {
     expect(resolveViewTab("")).toBe("board");
-    expect(resolveViewTab("Board")).toBe("board"); // case-sensitive: not a known tab
-    expect(resolveViewTab("settings")).toBe("board"); // a project tab, but not a view tab
+    expect(resolveViewTab("Board")).toBe("board");
+    expect(resolveViewTab("settings")).toBe("board");
   });
 });
 
@@ -310,7 +294,6 @@ describe("isViewStateEqual", () => {
   });
 
   it("does not split single-value params on commas", () => {
-    // dueDateFrom is not a multi-value key; "a,b" vs "b,a" must differ.
     const a: SavedViewState = { tab: "board", params: { dueDateFrom: "a,b" } };
     const b: SavedViewState = { tab: "board", params: { dueDateFrom: "b,a" } };
     expect(isViewStateEqual(a, b)).toBe(false);
@@ -336,21 +319,17 @@ describe("isViewStateEqual", () => {
   });
 
   it("dirty-checks a real apply-then-edit flow end to end", () => {
-    // User applies a view, URL now carries its params + view id.
     const stored: SavedViewState = {
       tab: "board",
       params: { assignee: "u1,u2", priority: "high" },
     };
     const url = new URLSearchParams(viewStateToSearch(stored, "sv-1"));
 
-    // Untouched URL: not dirty, even though the URL also carries view=sv-1.
     expect(isViewStateEqual(captureViewState("board", url), stored)).toBe(true);
 
-    // User toggles an assignee off and back on — URL value reordered only.
     url.set("assignee", "u2,u1");
     expect(isViewStateEqual(captureViewState("board", url), stored)).toBe(true);
 
-    // User actually changes a filter: dirty.
     url.set("priority", "low");
     expect(isViewStateEqual(captureViewState("board", url), stored)).toBe(false);
   });

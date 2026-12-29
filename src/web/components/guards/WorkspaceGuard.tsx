@@ -6,37 +6,22 @@ import { Center } from "@/web/components/layout";
 import { OfflineUnavailable } from "@/web/components/sync/OfflineUnavailable";
 import { isUnavailableOffline } from "@/web/components/sync/use-online-only";
 import { Spinner, Text } from "@/web/components/ui";
-import {
-  findWorkspaceBySlug,
-  type Workspace,
-  type WorkspacesResponse,
-} from "@/web/contexts/WorkspaceContext";
-import { api } from "@/web/lib/api/client";
-import { queryKeys } from "@/web/lib/query-keys";
+import { findWorkspaceBySlug } from "@/web/contexts/WorkspaceContext";
+import { workspaceQuery, workspacesQuery } from "@/web/lib/queries";
 
-/**
- * Gates workspace routes on a valid workspace slug.
- *
- * Resolves the URL slug to a workspace ID, then prefetches the workspace
- * detail query so that downstream `useWorkspace()` hooks read from a warm
- * React Query cache on first render — no context provider needed.
- */
 export function WorkspaceGuard({ children }: { children: ReactNode }) {
   const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
 
   const listQuery = useQuery({
-    queryKey: queryKeys.workspaces.all,
-    queryFn: () => api.get<WorkspacesResponse>("/api/workspaces"),
+    ...workspacesQuery(),
   });
   const { data, error, isLoading: loading } = listQuery;
 
   const workspaces = data?.workspaces ?? [];
   const workspace = workspaceSlug ? findWorkspaceBySlug(workspaces, workspaceSlug) : undefined;
 
-  // Prefetch workspace detail so useWorkspace() reads from warm cache
   const detailQuery = useQuery({
-    queryKey: queryKeys.workspaces.detail(workspace?.id ?? ""),
-    queryFn: () => api.get<{ workspace: Workspace }>(`/api/workspaces/${workspace!.id}`),
+    ...workspaceQuery(workspace?.id ?? ""),
     staleTime: 5 * 60_000,
     enabled: !!workspace?.id,
   });

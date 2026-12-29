@@ -2,40 +2,18 @@ import type { UnsplashCoverPayload } from "../../shared/schemas/unsplash";
 import type { NotificationType } from "../../shared/types/roles";
 import { TEST_USER, type TestUserFixture } from "./fakes";
 
-// ---------------------------------------------------------------------------
-// Data seeding helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Convert a millisecond epoch or Date to Unix seconds.
- * Drizzle ORM's `integer("col", { mode: "timestamp" })` stores dates as
- * seconds, so raw-SQL seed helpers must match that convention.
- */
 function toSec(ms: number): number;
 function toSec(d: Date): number;
 function toSec(v: number | Date): number {
   return Math.floor((typeof v === "number" ? v : v.getTime()) / 1000);
 }
 
-/**
- * Monotonic counter that produces unique, ascending fractional-index-
- * compatible position strings for seed helpers. Uniqueness matters because
- * the `task_group`, `task`, and `subtask` tables now have UNIQUE indexes
- * on (parentId, position) — tests that previously seeded multiple rows
- * with the hardcoded "a0" default would hit constraint violations.
- *
- * Callers that need specific positions (e.g. to assert ordering in a list
- * response) can still override via `opts.position`. The format mirrors
- * the dedup migration's `a` + zero-padded digits so visual debugging of
- * test output reads the same way as production data post-migration.
- */
 let __positionCounter = 0;
 function nextSeedPosition(): string {
   __positionCounter += 1;
   return `a${String(__positionCounter).padStart(6, "0")}`;
 }
 
-/** Insert a test user into the database. */
 export async function seedUser(d1: D1Database, user: TestUserFixture = TEST_USER) {
   await d1
     .prepare(
@@ -53,7 +31,6 @@ export async function seedUser(d1: D1Database, user: TestUserFixture = TEST_USER
     .run();
 }
 
-/** Insert a workspace and owner membership. Returns the workspace id. */
 export async function seedWorkspace(
   d1: D1Database,
   ownerId: string,
@@ -75,7 +52,6 @@ export async function seedWorkspace(
     )
     .run();
 
-  // Add owner as workspace member
   await d1
     .prepare(
       "INSERT INTO workspace_member (id, workspaceId, userId, role, joinedAt) VALUES (?, ?, ?, ?, ?)"
@@ -86,7 +62,6 @@ export async function seedWorkspace(
   return id;
 }
 
-/** Add a user as a workspace member with a given role. */
 export async function seedWorkspaceMember(
   d1: D1Database,
   workspaceId: string,
@@ -103,7 +78,6 @@ export async function seedWorkspaceMember(
   return id;
 }
 
-/** Create a project within a workspace. Returns the project id. */
 export async function seedProject(
   d1: D1Database,
   workspaceId: string,
@@ -145,7 +119,6 @@ export async function seedProject(
   return id;
 }
 
-/** Add a user as a project member. Returns the membership id. */
 export async function seedProjectMember(
   d1: D1Database,
   projectId: string,
@@ -162,7 +135,6 @@ export async function seedProjectMember(
   return id;
 }
 
-/** Create a label within a project. Returns the label id. */
 export async function seedLabel(
   d1: D1Database,
   projectId: string,
@@ -177,7 +149,6 @@ export async function seedLabel(
   return id;
 }
 
-/** Create a task group within a project. Returns the group id. */
 export async function seedTaskGroup(
   d1: D1Database,
   projectId: string,
@@ -201,7 +172,6 @@ export async function seedTaskGroup(
   return id;
 }
 
-/** Create a task within a project/task group. Returns the task id. */
 export async function seedTask(
   d1: D1Database,
   projectId: string,
@@ -252,7 +222,6 @@ export async function seedTask(
   return id;
 }
 
-/** Create a comment on a task. Returns the comment id. */
 export async function seedComment(
   d1: D1Database,
   taskId: string,
@@ -270,7 +239,6 @@ export async function seedComment(
   return id;
 }
 
-/** Create a subtask. Returns the subtask id. */
 export async function seedSubtask(
   d1: D1Database,
   taskId: string,
@@ -293,7 +261,6 @@ export async function seedSubtask(
   return id;
 }
 
-/** Create an invitation. Returns the invitation id. */
 export async function seedInvitation(
   d1: D1Database,
   workspaceId: string,
@@ -309,7 +276,7 @@ export async function seedInvitation(
 ): Promise<string> {
   const id = opts?.id ?? crypto.randomUUID();
   const now = toSec(Date.now());
-  const expiresAt = opts?.expiresAt ? toSec(opts.expiresAt) : now + 7 * 24 * 60 * 60; // 7 days in seconds
+  const expiresAt = opts?.expiresAt ? toSec(opts.expiresAt) : now + 7 * 24 * 60 * 60;
   await d1
     .prepare(
       `INSERT INTO invitation (id, workspaceId, email, role, invitedBy, token, status, expiresAt, createdAt)
@@ -330,7 +297,6 @@ export async function seedInvitation(
   return id;
 }
 
-/** Create a team. Returns the team id. */
 export async function seedTeam(
   d1: D1Database,
   workspaceId: string,
@@ -347,7 +313,6 @@ export async function seedTeam(
   return id;
 }
 
-/** Add a user to a team. Returns the membership id. */
 export async function seedTeamMember(
   d1: D1Database,
   teamId: string,
@@ -362,7 +327,6 @@ export async function seedTeamMember(
   return id;
 }
 
-/** Create a notification for a user. Returns the notification id. */
 export async function seedNotification(
   d1: D1Database,
   userId: string,
@@ -399,7 +363,6 @@ export async function seedNotification(
   return id;
 }
 
-/** Create a task activity record. Returns the activity id. */
 export async function seedTaskActivity(
   d1: D1Database,
   taskId: string,
@@ -436,7 +399,6 @@ export async function seedTaskActivity(
   return id;
 }
 
-/** Create a webhook for a workspace. Returns the created webhook object. */
 export async function seedWebhook(
   d1: D1Database,
   workspaceId: string,
@@ -500,7 +462,6 @@ export async function seedWebhook(
   };
 }
 
-/** Create a webhook delivery record. Returns the created delivery object. */
 export async function seedWebhookDelivery(
   d1: D1Database,
   webhookId: string,

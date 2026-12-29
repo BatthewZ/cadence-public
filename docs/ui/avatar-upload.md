@@ -2,18 +2,7 @@
 
 A circular avatar upload component that wraps the [`Avatar`](avatar.md) component with click-to-upload behavior, optimistic preview, and a hover overlay.
 
-**Source:** `src/web/components/ui/AvatarUpload.tsx`
-
-## Props
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `src` | `string \| null` | -- | Current avatar image URL. |
-| `name` | `string` | -- | User display name (used for initials fallback). |
-| `size` | `"xs" \| "sm" \| "md" \| "lg" \| "xl"` | `"xl"` | Avatar size. |
-| `onUploadComplete` | `(data: UploadResult) => void` | -- | Called after a successful upload with the response data. |
-| `className` | `string` | -- | Additional CSS classes. |
-| `ref` | `Ref<HTMLDivElement>` | -- | Forwarded ref to the root element. |
+**Source:** `src/web/pages/Settings/components/AvatarUpload.tsx`
 
 ## Behavior
 
@@ -36,12 +25,12 @@ Validation and upload errors appear as a tooltip below the avatar via `role="ale
 
 - [`Avatar`](avatar.md) -- renders the avatar image/initials
 - [`useFileUpload`](hooks.md#usefileupload) -- manages upload state and API call
-- [`upload` validation schemas](../api/storage.md#validation-schemas) -- `ALLOWED_IMAGE_TYPES`, `MAX_AVATAR_SIZE`
+- `src/shared/schemas/upload.ts` -- `ALLOWED_IMAGE_TYPES`, `MAX_AVATAR_SIZE`
 
 ## Usage
 
 ```tsx
-import { AvatarUpload } from "@/web/components/ui";
+import { AvatarUpload } from "@/web/pages/Settings/components/AvatarUpload";
 
 function ProfileSettings({ user }) {
   return (

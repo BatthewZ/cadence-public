@@ -2,13 +2,6 @@ import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlit
 
 import { user } from "./auth";
 
-/**
- * One row per `Idempotency-Key` a user has sent on a mutation. Owned by
- * `src/api/middleware/idempotency.ts`; semantics in docs/api/api.md.
- *
- * `status` NULL means pending: the first request with this key is still
- * running, or crashed before it could record its response.
- */
 export const idempotencyKey = sqliteTable(
   "idempotency_key",
   {

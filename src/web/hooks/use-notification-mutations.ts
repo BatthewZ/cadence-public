@@ -1,7 +1,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 
-import type { Notification } from "@/web/components/layout/NotificationPanel";
+import type { Notification } from "@/web/components/notification/NotificationPanel";
 import { api } from "@/web/lib/api/client";
+import { unreadCountQuery } from "@/web/lib/queries";
 import { queryKeys } from "@/web/lib/query-keys";
 
 interface NotificationsPage {
@@ -11,50 +12,28 @@ interface NotificationsPage {
 
 type FlatListData = { notifications: Notification[] };
 type InfiniteListData = { pages: NotificationsPage[]; pageParams: unknown[] };
-type CountData = { count: number };
 
-/**
- * Shared optimistic mark-read and mark-all-read mutations for notifications.
- *
- * Both the NotificationBell (flat list query) and the Notifications page
- * (infinite query) need identical optimistic update logic for the unread
- * count and the bell's flat list cache. The Notifications page additionally
- * updates its own infinite query pages. By centralising here we avoid
- * duplicating ~60 lines of cache manipulation in each consumer.
- */
-export function useNotificationMutations(opts?: {
-  /** When provided, the infinite list for this filter set is also optimistically updated. */
-  infiniteListFilter?: { unreadOnly: boolean };
-}) {
+export function useNotificationMutations(opts?: { infiniteListFilter?: { unreadOnly: boolean } }) {
   const qc = useQueryClient();
   const infiniteKey =
     opts?.infiniteListFilter != null ? queryKeys.notifications.list(opts.infiniteListFilter) : null;
 
-  /** Invalidate all notification caches after the server responds. */
   function invalidateAll() {
     void qc.invalidateQueries({ queryKey: queryKeys.notifications.unreadCount });
     void qc.invalidateQueries({ queryKey: queryKeys.notifications.list() });
   }
 
-  // -----------------------------------------------------------------------
-  // Mark a single notification as read
-  // -----------------------------------------------------------------------
-
   const markReadMutation = useMutation({
     mutationFn: (id: string) => api.patch(`/api/notifications/${id}/read`, {}),
     onMutate: async (id) => {
-      // Capture the current infiniteKey so rollback targets the correct query key
-      // even if the user toggles the filter while the mutation is in-flight.
       const capturedInfiniteKey = infiniteKey;
       await qc.cancelQueries({ queryKey: queryKeys.notifications.all });
       const previousFlatList = qc.getQueryData<FlatListData>(queryKeys.notifications.list());
-      const previousCount = qc.getQueryData<CountData>(queryKeys.notifications.unreadCount);
+      const previousCount = qc.getQueryData(unreadCountQuery().queryKey);
       const previousInfinite = capturedInfiniteKey
         ? qc.getQueryData<InfiniteListData>(capturedInfiniteKey)
         : undefined;
 
-      // Only decrement the count if the notification was not already read.
-      // Check both flat list and infinite list since only one may be populated.
       let wasAlreadyRead = false;
       if (previousFlatList) {
         wasAlreadyRead = previousFlatList.notifications.find((n) => n.id === id)?.read ?? false;
@@ -68,7 +47,6 @@ export function useNotificationMutations(opts?: {
         }
       }
 
-      // Update flat list (bell popover)
       qc.setQueryData<FlatListData>(queryKeys.notifications.list(), (old) =>
         old
           ? {
@@ -77,7 +55,6 @@ export function useNotificationMutations(opts?: {
           : old
       );
 
-      // Update infinite list if applicable (full notifications page)
       if (capturedInfiniteKey) {
         qc.setQueryData<InfiniteListData>(capturedInfiniteKey, (old) =>
           old
@@ -94,9 +71,8 @@ export function useNotificationMutations(opts?: {
         );
       }
 
-      // Decrement count only when the notification was genuinely unread
       if (!wasAlreadyRead) {
-        qc.setQueryData<CountData>(queryKeys.notifications.unreadCount, (old) =>
+        qc.setQueryData(unreadCountQuery().queryKey, (old) =>
           old ? { count: Math.max(0, old.count - 1) } : old
         );
       }
@@ -107,16 +83,12 @@ export function useNotificationMutations(opts?: {
       if (context?.previousFlatList)
         qc.setQueryData(queryKeys.notifications.list(), context.previousFlatList);
       if (context?.previousCount)
-        qc.setQueryData(queryKeys.notifications.unreadCount, context.previousCount);
+        qc.setQueryData(unreadCountQuery().queryKey, context.previousCount);
       if (context?.previousInfinite && context.capturedInfiniteKey)
         qc.setQueryData(context.capturedInfiniteKey, context.previousInfinite);
     },
     onSettled: invalidateAll,
   });
-
-  // -----------------------------------------------------------------------
-  // Mark all notifications as read
-  // -----------------------------------------------------------------------
 
   const markAllReadMutation = useMutation({
     mutationFn: () => api.post("/api/notifications/mark-all-read", {}),
@@ -124,17 +96,15 @@ export function useNotificationMutations(opts?: {
       const capturedInfiniteKey = infiniteKey;
       await qc.cancelQueries({ queryKey: queryKeys.notifications.all });
       const previousFlatList = qc.getQueryData<FlatListData>(queryKeys.notifications.list());
-      const previousCount = qc.getQueryData<CountData>(queryKeys.notifications.unreadCount);
+      const previousCount = qc.getQueryData(unreadCountQuery().queryKey);
       const previousInfinite = capturedInfiniteKey
         ? qc.getQueryData<InfiniteListData>(capturedInfiniteKey)
         : undefined;
 
-      // Update flat list (bell popover)
       qc.setQueryData<FlatListData>(queryKeys.notifications.list(), (old) =>
         old ? { notifications: old.notifications.map((n) => ({ ...n, read: true })) } : old
       );
 
-      // Update infinite list if applicable (full notifications page)
       if (capturedInfiniteKey) {
         qc.setQueryData<InfiniteListData>(capturedInfiniteKey, (old) =>
           old
@@ -149,8 +119,7 @@ export function useNotificationMutations(opts?: {
         );
       }
 
-      // Zero out count
-      qc.setQueryData<CountData>(queryKeys.notifications.unreadCount, () => ({ count: 0 }));
+      qc.setQueryData(unreadCountQuery().queryKey, () => ({ count: 0 }));
 
       return { previousFlatList, previousCount, previousInfinite, capturedInfiniteKey };
     },
@@ -158,7 +127,7 @@ export function useNotificationMutations(opts?: {
       if (context?.previousFlatList)
         qc.setQueryData(queryKeys.notifications.list(), context.previousFlatList);
       if (context?.previousCount)
-        qc.setQueryData(queryKeys.notifications.unreadCount, context.previousCount);
+        qc.setQueryData(unreadCountQuery().queryKey, context.previousCount);
       if (context?.previousInfinite && context.capturedInfiniteKey)
         qc.setQueryData(context.capturedInfiniteKey, context.previousInfinite);
     },

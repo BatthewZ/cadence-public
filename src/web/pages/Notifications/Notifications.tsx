@@ -3,10 +3,9 @@ import { ArrowLeft, Bell, FolderKanban } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
-import type { Invitation } from "@/shared/types/invitations";
 import { Container, Row } from "@/web/components/layout";
-import { NotificationItem } from "@/web/components/layout/NotificationItem";
-import { type Notification } from "@/web/components/layout/NotificationPanel";
+import { NotificationItem } from "@/web/components/notification/NotificationItem";
+import { type Notification } from "@/web/components/notification/NotificationPanel";
 import { OfflineUnavailable } from "@/web/components/sync/OfflineUnavailable";
 import { isUnavailableOffline, useOnlineOnly } from "@/web/components/sync/use-online-only";
 import {
@@ -21,12 +20,13 @@ import {
 } from "@/web/components/ui";
 import { Breadcrumbs } from "@/web/components/ui/Breadcrumbs";
 import { QueryErrorRetry } from "@/web/components/ui/QueryErrorRetry";
-import { useOptionalWorkspace, type WorkspacesResponse } from "@/web/contexts/WorkspaceContext";
+import { useOptionalWorkspace } from "@/web/contexts/WorkspaceContext";
 import { useDocumentTitle } from "@/web/hooks/use-document-title";
 import { useInvitationActions } from "@/web/hooks/use-invitation-actions";
 import { useNotificationMutations } from "@/web/hooks/use-notification-mutations";
 import { api } from "@/web/lib/api/client";
 import { useSession } from "@/web/lib/auth/auth-client";
+import { pendingInvitationsQuery, unreadCountQuery, workspacesQuery } from "@/web/lib/queries";
 import { queryKeys } from "@/web/lib/query-keys";
 
 import {
@@ -45,21 +45,15 @@ export default function Notifications() {
   const { data: session } = useSession();
   const [unreadOnly, setUnreadOnly] = useState(false);
 
-  // When rendered under WorkspaceLayout, workspace context is available.
-  // When rendered at the standalone /notifications route, it is null.
   const workspaceCtx = useOptionalWorkspace();
   const isInsideWorkspace = workspaceCtx !== null;
 
-  // Prefix the workspace name when this page is mounted inside a workspace so
-  // the tab reads "Acme — Notifications"; on the standalone /notifications
-  // route there is no workspace context, so fall back to the plain label.
   useDocumentTitle(
     workspaceCtx ? `${workspaceCtx.workspace.name} — Notifications` : "Notifications"
   );
 
   const { data: wsData } = useQuery({
-    queryKey: queryKeys.workspaces.all,
-    queryFn: () => api.get<WorkspacesResponse>("/api/workspaces"),
+    ...workspacesQuery(),
   });
 
   const slugMap = useMemo(
@@ -87,23 +81,15 @@ export default function Notifications() {
   });
 
   const { data: countData } = useQuery({
-    queryKey: queryKeys.notifications.unreadCount,
-    queryFn: () => api.get<{ count: number }>("/api/notifications/unread-count"),
+    ...unreadCountQuery(),
   });
   const unreadCount = countData?.count ?? 0;
 
-  // Fetch pending invitations so we can offer Accept/Dismiss on invitation notifications
   const { data: pendingData } = useQuery({
-    queryKey: queryKeys.invitations.pending,
-    queryFn: () => api.get<{ invitations: Invitation[] }>("/api/invitations/pending"),
+    ...pendingInvitationsQuery(),
     staleTime: 2 * 60_000,
   });
 
-  // Which invitation notifications still have a live invitation behind them.
-  // Previously this was an id → token map built from the pending list; the
-  // pending endpoint no longer returns tokens (audit finding 04), and none is
-  // needed — acceptance goes by id. The set still gates the Accept button so
-  // a notification for a revoked or expired invitation renders without one.
   const pendingInvitationIds = useMemo(
     () => new Set((pendingData?.invitations ?? []).map((inv) => inv.id)),
     [pendingData]
@@ -165,7 +151,6 @@ export default function Notifications() {
             <Breadcrumbs.Item current>Notifications</Breadcrumbs.Item>
           </Breadcrumbs>
         )}
-        {/* Header */}
         <Row justify="between" align="center" className="pt-r2 pb-r3">
           <Row gap="r4" align="center">
             <Text variant="h3" className="tracking-tight">
@@ -183,14 +168,12 @@ export default function Notifications() {
           </Button>
         </Row>
 
-        {/* Filter tabs */}
         <NotificationFilters
           unreadOnly={unreadOnly}
           setUnreadOnly={setUnreadOnly}
           unreadCount={unreadCount}
         />
 
-        {/* Notification list */}
         <div className="bg-surface-0 rounded-xl border border-border-default overflow-hidden">
           {isUnavailableOffline(listQuery) ? (
             <OfflineUnavailable what="Your notifications" className="min-h-0 py-r1" />
@@ -236,7 +219,6 @@ export default function Notifications() {
           )}
         </div>
 
-        {/* Load more */}
         {hasNextPage && (
           <div className="flex justify-center mt-r4">
             <Button
@@ -253,12 +235,10 @@ export default function Notifications() {
     </>
   );
 
-  // When rendered inside WorkspaceLayout, skip the standalone top bar
   if (isInsideWorkspace) {
     return notificationContent;
   }
 
-  // Standalone mode: render with its own top bar
   return (
     <div className="min-h-screen bg-surface-1">
       <div className="bg-surface-0 border-b border-border-default">

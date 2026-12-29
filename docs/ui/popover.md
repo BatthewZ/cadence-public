@@ -7,31 +7,11 @@ Floating dialog panel built on `@floating-ui/react`. Uses a compound component p
 
 ## Compound API
 
-| Component | Element | Purpose |
-| --- | --- | --- |
-| `Popover` | -- | Root provider. Manages open state and floating context. |
-| `Popover.Trigger` | `<button>` | Clickable trigger that toggles the popover. |
-| `Popover.Content` | `<div>` | Floating content panel rendered in a portal. |
-
-## Props
-
-### Popover (root)
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `open` | `boolean` | -- | Controlled open state. |
-| `onOpenChange` | `(open: boolean) => void` | -- | Callback when open state should change. |
-| `defaultOpen` | `boolean` | `false` | Initial open state (uncontrolled). |
-| `placement` | `Placement` | `"bottom"` | Where to position the content relative to the trigger. |
-| `offset` | `number` | `8` | Distance in pixels between trigger and content. |
-
-### Popover.Trigger
-
-Accepts all `<button>` props. Sets `aria-expanded`, `aria-haspopup="dialog"`, and `aria-controls` automatically.
-
-### Popover.Content
-
-Accepts all `<div>` props. Additional `className` and `style` are merged with the floating styles.
+| Component         | Element    | Purpose                                                 |
+| ----------------- | ---------- | ------------------------------------------------------- |
+| `Popover`         | --         | Root provider. Manages open state and floating context. |
+| `Popover.Trigger` | `<button>` | Clickable trigger that toggles the popover.             |
+| `Popover.Content` | `<div>`    | Floating content panel rendered in a portal.            |
 
 ## Behavior
 
@@ -45,6 +25,7 @@ Accepts all `<div>` props. Additional `className` and `style` are merged with th
 ## Styling
 
 The `.popover-content` class applies:
+
 - `--C-SURFACE-0` background, `--C-BORDER-DEFAULT` border
 - `--RADIUS-MD` border radius, `--SHADOW-LG` elevation
 - `--R-SIZE-3` padding
@@ -66,13 +47,15 @@ import { Text } from "@/web/components/ui/Text";
   </Popover.Trigger>
   <Popover.Content>
     <Stack gap="r5">
-      <Text variant="body-1" className="font-semibold">Details</Text>
+      <Text variant="body-1" className="font-semibold">
+        Details
+      </Text>
       <Text variant="body-2" color="secondary">
         Additional context shown inside the popover panel.
       </Text>
     </Stack>
   </Popover.Content>
-</Popover>
+</Popover>;
 ```
 
 ### Controlled

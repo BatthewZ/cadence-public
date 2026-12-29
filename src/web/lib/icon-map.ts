@@ -159,10 +159,6 @@ import {
   Zap,
 } from "lucide-react";
 
-/**
- * Static mapping from curated icon names (kebab-case) to their lucide-react components.
- * This keeps the icon set bounded and avoids dynamic imports.
- */
 export const ICON_MAP: Record<string, LucideIcon> = {
   rocket: Rocket,
   target: Target,
@@ -199,12 +195,10 @@ export const ICON_MAP: Record<string, LucideIcon> = {
   "trending-up": TrendingUp,
   music: Music,
   "gamepad-2": Gamepad2,
-  // Communication
   phone: Phone,
   video: Video,
   "at-sign": AtSign,
   send: Send,
-  // Development
   terminal: Terminal,
   "git-branch": GitBranch,
   "git-merge": GitMerge,
@@ -213,7 +207,6 @@ export const ICON_MAP: Record<string, LucideIcon> = {
   cloud: Cloud,
   wifi: Wifi,
   "hard-drive": HardDrive,
-  // Documents
   file: File,
   "folder-open": FolderOpen,
   archive: Archive,
@@ -221,127 +214,103 @@ export const ICON_MAP: Record<string, LucideIcon> = {
   "book-open": BookOpen,
   scroll: Scroll,
   newspaper: Newspaper,
-  // Nature / Weather
   sun: Sun,
   moon: Moon,
   "cloud-rain": CloudRain,
   flame: Flame,
   leaf: Leaf,
   "tree-pine": TreePine,
-  // Navigation
   compass: Compass,
   map: Map,
   "map-pin": MapPin,
   navigation: Navigation,
   signpost: Signpost,
-  // Objects
   gift: Gift,
   package: Package,
   scissors: Scissors,
   tag: Tag,
   paperclip: Paperclip,
   pin: Pin,
-  // People / Social
   "user-check": UserCheck,
   "user-plus": UserPlus,
   "thumbs-up": ThumbsUp,
-  // Finance
   wallet: Wallet,
   "credit-card": CreditCard,
   coins: Coins,
   "piggy-bank": PiggyBank,
-  // Science
   "flask-conical": FlaskConical,
   microscope: Microscope,
   atom: Atom,
   dna: Dna,
   brain: Brain,
-  // Misc
   sparkles: Sparkles,
   bell: Bell,
-  // Status / Progress
   "check-circle": CheckCircle,
   "alert-triangle": AlertTriangle,
   "circle-dot": CircleDot,
   hourglass: Hourglass,
-  // Analytics / Charts
   "bar-chart-2": BarChart2,
   "pie-chart": PieChart,
   activity: Activity,
   gauge: Gauge,
-  // Business / Work
   trophy: Trophy,
   crown: Crown,
   presentation: Presentation,
   "building-2": Building2,
   handshake: Handshake,
-  // Creative / Media
   camera: Camera,
   film: Film,
   headphones: Headphones,
   mic: Mic,
   "pen-tool": PenTool,
   brush: Brush,
-  // Education / Writing
   "graduation-cap": GraduationCap,
   pencil: Pencil,
   "book-marked": BookMarked,
-  // Tech / Devices
   laptop: Laptop,
   monitor: Monitor,
   smartphone: Smartphone,
   link: Link,
   "qr-code": QrCode,
-  // Essentials
   home: Home,
   search: Search,
   eye: Eye,
   coffee: Coffee,
   hammer: Hammer,
   "refresh-cw": RefreshCw,
-  // Transport
   plane: Plane,
   car: Car,
-  // Healthcare / Medical
   stethoscope: Stethoscope,
   "heart-pulse": HeartPulse,
   syringe: Syringe,
   pill: Pill,
   hospital: Hospital,
-  // Legal / Compliance
   scale: Scale,
   gavel: Gavel,
   "file-check": FileCheck,
-  // HR / People Ops
   "user-round": UserRound,
   contact: Contact,
   "badge-check": BadgeCheck,
   "id-card": IdCard,
-  // Construction / Physical Ops
   "hard-hat": HardHat,
   ruler: Ruler,
   warehouse: Warehouse,
   fence: Fence,
-  // Food / Hospitality
   utensils: Utensils,
   "chef-hat": ChefHat,
   store: Store,
   receipt: Receipt,
-  // Sustainability / Environment
   recycle: Recycle,
   wind: Wind,
   droplets: Droplets,
   earth: Earth,
-  // Security / Infosec
   scan: Scan,
   "fingerprint-pattern": FingerprintPattern,
   "shield-alert": ShieldAlert,
   radar: Radar,
-  // Accessibility / Inclusion
   accessibility: Accessibility,
   ear: Ear,
   hand: Hand,
-  // Workflow / Process
   workflow: Workflow,
   "git-pull-request": GitPullRequest,
   kanban: Kanban,
@@ -350,10 +319,6 @@ export const ICON_MAP: Record<string, LucideIcon> = {
   merge: Merge,
 };
 
-/**
- * Resolves a curated icon name to its lucide-react component.
- * Returns null for unknown or empty names so callers can render a fallback.
- */
 export function getIconComponent(name: string | null | undefined): LucideIcon | null {
   if (!name) return null;
   return ICON_MAP[name] ?? null;

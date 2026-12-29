@@ -61,14 +61,6 @@ describe("myTasksQuerySchema", () => {
     expect(result.success).toBe(false);
   });
 
-  // -------------------------------------------------------------------------
-  // Filter params (priority, due dates, labels)
-  //
-  // These params drive server-side SQL filtering on a cursor-paginated
-  // endpoint, so the schema is the only line of defense between raw query
-  // strings and the IN (...) / date-boundary clauses the handler builds.
-  // -------------------------------------------------------------------------
-
   it("defaults filter params when absent", () => {
     const result = myTasksQuerySchema.safeParse({});
     expect(result.success).toBe(true);
@@ -124,17 +116,11 @@ describe("myTasksQuerySchema", () => {
   });
 
   it("rejects calendar-impossible dates that pass a shape check", () => {
-    // These match `\d{4}-\d{2}-\d{2}` but are not real days. A bare regex would
-    // wave them through, then `new Date()` would silently roll them forward
-    // ("2030-02-30" → "2030-03-02", wrong rows) or yield Invalid Date → NaN
-    // when bound to the timestamp column. Calendar-aware validation rejects
-    // them at the boundary.
     const impossible = ["2030-02-30", "2030-13-45", "2030-00-10", "2023-02-29"];
     for (const bad of impossible) {
       expect(myTasksQuerySchema.safeParse({ dueDateFrom: bad }).success).toBe(false);
       expect(myTasksQuerySchema.safeParse({ dueDateTo: bad }).success).toBe(false);
     }
-    // Leap day in an actual leap year is a real date and must still pass.
     expect(myTasksQuerySchema.safeParse({ dueDateFrom: "2024-02-29" }).success).toBe(true);
   });
 
@@ -158,8 +144,6 @@ describe("myTasksQuerySchema", () => {
     const result = myTasksQuerySchema.safeParse({ labelNames: "Bug, Frontend,,none," });
     expect(result.success).toBe(true);
     if (result.success) {
-      // "none" is a legal label *name* here — absence-of-label is the
-      // separate noLabel flag, never a sentinel inside labelNames.
       expect(result.data.labelNames).toEqual(["Bug", "Frontend", "none"]);
     }
   });

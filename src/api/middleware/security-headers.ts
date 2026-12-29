@@ -21,17 +21,13 @@ const API_CSP = [
   "form-action 'self'",
 ].join("; ");
 
-/**
- * SPA CSP allows 'unsafe-inline' for scripts because the FOUC prevention
- * script in index.html must run before any external resources load.
- */
+// 'unsafe-inline' for scripts: index.html sets the theme inline before anything loads.
 const SPA_CSP = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline' https://static.cloudflareinsights.com",
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob: https://images.unsplash.com",
   "font-src 'self'",
-  // images.unsplash.com: the service worker fetches cover images itself, under connect-src.
   "connect-src 'self' https://cloudflareinsights.com https://static.cloudflareinsights.com https://images.unsplash.com",
   "worker-src 'self'",
   "manifest-src 'self'",
@@ -40,7 +36,6 @@ const SPA_CSP = [
   "form-action 'self'",
 ].join("; ");
 
-/** Content types for the PWA's root-level files, which are not under /assets/. */
 const PWA_CONTENT_TYPES: ReadonlyArray<readonly [RegExp, string]> = [
   [/^\/manifest\.webmanifest$/, "application/manifest+json"],
   [/^\/(?:sw|registerSW|workbox-[\w-]+)\.js$/, "text/javascript; charset=utf-8"],
@@ -50,7 +45,6 @@ function isHtml(response: Response): boolean {
   return response.headers.get("Content-Type")?.toLowerCase().startsWith("text/html") ?? false;
 }
 
-/** Returns true for paths that serve the interactive API documentation UI (Scalar). */
 function isDocsPath(path: string): boolean {
   return path === "/api/docs" || path.startsWith("/api/docs/") || path === "/api/openapi.json";
 }
@@ -75,20 +69,6 @@ export const securityHeadersMiddleware = createMiddleware(async (c, next) => {
   c.header("Content-Security-Policy", isDocsPath(c.req.path) ? DOCS_CSP : API_CSP);
 });
 
-/**
- * Wraps an ASSETS fetch response with security headers and cache-control.
- *
- * Cache strategy:
- * - Hashed assets (`/assets/*`) are immutable and cached for 1 year.
- * - An `/assets/*` path answered with HTML (the SPA fallback for a hash that no
- *   longer exists) becomes a `no-store` 404, so no cache keeps HTML as a script.
- * - Everything else, including the service worker and manifest, uses `no-cache`
- *   so the browser always revalidates, preventing stale index.html from
- *   referencing outdated asset hashes.
- *
- * The SPA CSP differs from the API CSP: it allows the inline FOUC prevention
- * script via 'unsafe-inline' in script-src.
- */
 export function withSpaSecurityHeaders(response: Response, requestPath: string): Response {
   const isAsset = requestPath.startsWith("/assets/");
   const missingAsset = isAsset && isHtml(response);

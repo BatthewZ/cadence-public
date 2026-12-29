@@ -5,11 +5,9 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import WorkspaceSettings from "./WorkspaceSettings";
+import { ApiError } from "@/web/lib/api/client";
 
-// ---------------------------------------------------------------------------
-// Mocks
-// ---------------------------------------------------------------------------
+import WorkspaceSettings from "./WorkspaceSettings";
 
 const mockNavigate = vi.fn();
 
@@ -24,7 +22,8 @@ vi.mock("react-router-dom", async () => {
 const mockApiPatch = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 const mockApiDelete = vi.fn<(...args: unknown[]) => Promise<unknown>>();
 
-vi.mock("@/web/lib/api/client", () => ({
+vi.mock("@/web/lib/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/web/lib/api/client")>()),
   api: Object.assign(vi.fn(), {
     get: vi.fn(),
     post: vi.fn(),
@@ -49,8 +48,6 @@ vi.mock("@/web/components/ui/ToastContext", () => ({
   useToast: () => ({ toast: mockToast }),
 }));
 
-const mockRefetch = vi.fn();
-
 vi.mock("@/web/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({
     workspace: {
@@ -59,11 +56,6 @@ vi.mock("@/web/contexts/WorkspaceContext", () => ({
       slug: "test-workspace",
       description: "A test workspace",
       theme: "default",
-      // Always present, matching `WorkspaceDetail` and the wire format: the
-      // server resolves every toggle before responding. The card reads
-      // `policy.allowMemberProjectCreation` directly and deliberately carries
-      // no client-side fallback, because a second copy of the default is the
-      // thing that drifts from the server's.
       policy: { allowMemberProjectCreation: true },
     },
     members: [
@@ -75,27 +67,25 @@ vi.mock("@/web/contexts/WorkspaceContext", () => ({
       },
     ],
     projects: [],
-    teams: [],
-    refetch: mockRefetch,
+    refetch: vi.fn(),
     refetchProjects: vi.fn(),
     loading: false,
     error: null,
   }),
 }));
 
-vi.mock("@/web/hooks/use-permissions", () => ({
-  useWorkspacePermissions: () => ({
-    workspaceRole: "owner",
-    isWorkspaceOwner: true,
-    isWorkspaceAdmin: true,
-    canManageWorkspace: true,
-    canDeleteWorkspace: true,
-  }),
-}));
+const OWNER_PERMISSIONS = {
+  workspaceRole: "owner",
+  isWorkspaceOwner: true,
+  isWorkspaceAdmin: true,
+  canManageWorkspace: true,
+  canDeleteWorkspace: true,
+};
+const mockPermissions = { value: OWNER_PERMISSIONS };
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+vi.mock("@/web/hooks/use-permissions", () => ({
+  useWorkspacePermissions: () => mockPermissions.value,
+}));
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -121,16 +111,14 @@ function renderPage() {
   return { user };
 }
 
-// ---------------------------------------------------------------------------
-// Setup / teardown
-// ---------------------------------------------------------------------------
-
 beforeEach(() => {
   vi.clearAllMocks();
-  mockApiPatch.mockResolvedValue({});
+  mockPermissions.value = OWNER_PERMISSIONS;
+  mockApiPatch.mockImplementation((_path, body) =>
+    Promise.resolve({ workspace: { id: "ws-1", ...(body as object) } })
+  );
   mockApiDelete.mockResolvedValue({});
 
-  // jsdom does not implement HTMLDialogElement.showModal / .close
   HTMLDialogElement.prototype.showModal = vi.fn();
   HTMLDialogElement.prototype.close = vi.fn();
 });
@@ -139,19 +127,7 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
-/**
- * Tests for the WorkspaceSettings page, which provides the form to edit
- * general workspace info (name, slug, description), a theme selector, and
- * the danger zone for workspace deletion.
- *
- * Regressions here can prevent workspace owners from renaming or deleting
- * their workspaces, or cause incorrect data to be sent to the API.
- */
 describe("WorkspaceSettings", () => {
-  // -----------------------------------------------------------------------
-  // 1. Initial render & form pre-population
-  // -----------------------------------------------------------------------
-
   it("renders form with workspace name, slug, and description fields", () => {
     renderPage();
 
@@ -174,10 +150,6 @@ describe("WorkspaceSettings", () => {
     expect(screen.getByLabelText("Description")).toHaveValue("A test workspace");
   });
 
-  // -----------------------------------------------------------------------
-  // 2. Slug field is read-only
-  // -----------------------------------------------------------------------
-
   it("renders slug field as read-only", () => {
     renderPage();
 
@@ -192,10 +164,6 @@ describe("WorkspaceSettings", () => {
       screen.getByText("The workspace URL cannot be changed after creation.")
     ).toBeInTheDocument();
   });
-
-  // -----------------------------------------------------------------------
-  // 3. Save button triggers update mutation
-  // -----------------------------------------------------------------------
 
   it("renders a Save Changes button", () => {
     renderPage();
@@ -243,10 +211,6 @@ describe("WorkspaceSettings", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // 4. Validation: empty name is rejected client-side
-  // -----------------------------------------------------------------------
-
   it("does not submit when name is empty", async () => {
     const { user } = renderPage();
 
@@ -270,11 +234,7 @@ describe("WorkspaceSettings", () => {
     expect(mockApiPatch).not.toHaveBeenCalled();
   });
 
-  // -----------------------------------------------------------------------
-  // 5. Success toast on save
-  // -----------------------------------------------------------------------
-
-  it("calls toast and refetch after successful save", async () => {
+  it("says so after a successful save", async () => {
     const { user } = renderPage();
 
     await user.click(screen.getByRole("button", { name: "Save Changes" }));
@@ -282,16 +242,10 @@ describe("WorkspaceSettings", () => {
     await waitFor(() => {
       expect(mockToast).toHaveBeenCalledWith("Workspace settings updated.", { variant: "success" });
     });
-
-    expect(mockRefetch).toHaveBeenCalled();
   });
 
-  // -----------------------------------------------------------------------
-  // 6. Error display on save failure
-  // -----------------------------------------------------------------------
-
   it("shows error alert when save fails", async () => {
-    mockApiPatch.mockRejectedValueOnce(new Error("Slug already taken"));
+    mockApiPatch.mockRejectedValueOnce(new ApiError(409, "Slug already taken"));
     const { user } = renderPage();
 
     await user.click(screen.getByRole("button", { name: "Save Changes" }));
@@ -300,10 +254,6 @@ describe("WorkspaceSettings", () => {
       expect(screen.getByText("Slug already taken")).toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 7. Loading state during save
-  // -----------------------------------------------------------------------
 
   it("shows Saving... text and disables button during save", async () => {
     let resolveApi!: (value: unknown) => void;
@@ -321,25 +271,35 @@ describe("WorkspaceSettings", () => {
       expect(screen.getByRole("button", { name: "Saving..." })).toBeDisabled();
     });
 
-    resolveApi({});
+    resolveApi({ workspace: { id: "ws-1" } });
 
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Save Changes" })).toBeEnabled();
     });
   });
 
-  // -----------------------------------------------------------------------
-  // 8. Theme grid renders and is interactive
-  // -----------------------------------------------------------------------
-
   it("renders Workspace Theme section with theme buttons", () => {
     renderPage();
 
     expect(screen.getByText("Workspace Theme")).toBeInTheDocument();
-    // ThemeGrid renders a button for each theme — verify at least a few
     expect(screen.getByText("Minimal")).toBeInTheDocument();
     expect(screen.getByText("Noir")).toBeInTheDocument();
     expect(screen.getByText("Botanical")).toBeInTheDocument();
+  });
+
+  it("offers the theme only to people the permission hook lets manage the workspace", () => {
+    mockPermissions.value = {
+      workspaceRole: "member",
+      isWorkspaceOwner: false,
+      isWorkspaceAdmin: false,
+      canManageWorkspace: false,
+      canDeleteWorkspace: false,
+    };
+    renderPage();
+
+    expect(screen.getByRole("heading", { name: "Workspace Settings" })).toBeInTheDocument();
+    expect(screen.queryByText("Workspace Theme")).not.toBeInTheDocument();
+    expect(screen.queryByText("Noir")).not.toBeInTheDocument();
   });
 
   it("calls API patch with selected theme when a theme is clicked", async () => {
@@ -357,8 +317,6 @@ describe("WorkspaceSettings", () => {
   it("sends null theme when default is selected", async () => {
     const { user } = renderPage();
 
-    // "default" theme maps to "Minimal" label — and since it's already active,
-    // clicking it still triggers the onSelect callback
     await user.click(screen.getByText("Minimal"));
 
     await waitFor(() => {
@@ -377,10 +335,6 @@ describe("WorkspaceSettings", () => {
       expect(mockToast).toHaveBeenCalledWith("Workspace theme updated.", { variant: "success" });
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 9. Danger zone - delete workspace
-  // -----------------------------------------------------------------------
 
   it("renders Danger Zone section with Delete Workspace button", () => {
     renderPage();
@@ -404,19 +358,14 @@ describe("WorkspaceSettings", () => {
   it("disables confirm button until DELETE is typed", async () => {
     const { user } = renderPage();
 
-    // The dialog's content is always in the DOM (jsdom doesn't hide <dialog> children).
-    // Find the dialog element and its confirm button.
     const dialog = document.querySelector("dialog");
     expect(dialog).not.toBeNull();
 
-    // The confirm button inside the dialog should be disabled initially
-    // because confirmText is empty (confirmText !== "DELETE" is true).
     const dialogDeleteButton = dialog!.querySelector("button[disabled]");
     expect(dialogDeleteButton).not.toBeNull();
     expect(dialogDeleteButton).toBeDisabled();
     expect(dialogDeleteButton).toHaveTextContent("Delete Workspace");
 
-    // Open the dialog so we can interact with the confirmation input
     await user.click(screen.getByRole("button", { name: "Delete Workspace" }));
 
     await waitFor(() => {
@@ -426,7 +375,6 @@ describe("WorkspaceSettings", () => {
     await user.type(screen.getByLabelText("Confirmation"), "DELETE");
 
     await waitFor(() => {
-      // After typing DELETE, the button inside the dialog should be enabled
       const buttons = dialog!.querySelectorAll("button");
       const confirmBtn = Array.from(buttons).find((b) => b.textContent === "Delete Workspace");
       expect(confirmBtn).toBeDefined();
@@ -445,7 +393,6 @@ describe("WorkspaceSettings", () => {
 
     await user.type(screen.getByLabelText("Confirmation"), "DELETE");
 
-    // Click the confirm button inside the dialog
     const dialog = document.querySelector("dialog");
     const dialogButtons = Array.from(dialog!.querySelectorAll("button"));
     const confirmButton = dialogButtons.find((b) => b.textContent === "Delete Workspace");
@@ -472,7 +419,6 @@ describe("WorkspaceSettings", () => {
 
     await user.type(screen.getByLabelText("Confirmation"), "WRONG");
 
-    // The confirm button inside the dialog should remain disabled
     const dialog = document.querySelector("dialog");
     const dialogButtons = Array.from(dialog!.querySelectorAll("button"));
     const confirmButton = dialogButtons.find((b) => b.textContent === "Delete Workspace");
@@ -482,22 +428,12 @@ describe("WorkspaceSettings", () => {
     expect(mockApiDelete).not.toHaveBeenCalled();
   });
 
-  // -----------------------------------------------------------------------
-  // 10. Settings navigation renders
-  // -----------------------------------------------------------------------
-
   it("renders the settings navigation with General and Members tabs", () => {
     renderPage();
 
-    // "General" appears both in the nav and as a form section heading.
-    // Use getByRole("link") to specifically target the nav links.
     expect(screen.getByRole("link", { name: "General" })).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Members" })).toBeInTheDocument();
   });
-
-  // -----------------------------------------------------------------------
-  // 11. Breadcrumbs render
-  // -----------------------------------------------------------------------
 
   it("renders breadcrumbs showing workspace name and Settings", () => {
     renderPage();

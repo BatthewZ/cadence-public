@@ -13,10 +13,6 @@ import { cn } from "@/web/util/style/style";
 
 const defaultFormat = new Intl.NumberFormat();
 
-/* ------------------------------------------------------------------ */
-/*  StatCard (root)                                                    */
-/* ------------------------------------------------------------------ */
-
 type StatCardRootProps = ComponentPropsWithRef<"div">;
 
 const StatCardRoot = forwardRef<HTMLDivElement, StatCardRootProps>(function StatCard(
@@ -25,10 +21,6 @@ const StatCardRoot = forwardRef<HTMLDivElement, StatCardRootProps>(function Stat
 ) {
   return <div ref={ref} className={cn("stat-card", className)} {...props} />;
 });
-
-/* ------------------------------------------------------------------ */
-/*  StatCard.Value                                                     */
-/* ------------------------------------------------------------------ */
 
 type StatCardValueProps = {
   animateValue?: boolean;
@@ -52,7 +44,6 @@ const StatCardValue = forwardRef<HTMLSpanElement, StatCardValueProps>(function S
     [format]
   );
 
-  // Reduced motion: derive final value directly without effect
   const reducedMotionValue =
     animateValue && to !== undefined && reducedMotion ? formatValue(to) : null;
 
@@ -69,7 +60,6 @@ const StatCardValue = forwardRef<HTMLSpanElement, StatCardValueProps>(function S
         hasAnimated.current = true;
         observer.disconnect();
 
-        // Read duration from CSS custom property or use prop
         const ms =
           duration ??
           (parseFloat(getComputedStyle(el).getPropertyValue("--MOTION-DURATION-SHIFT")) || 400);
@@ -80,7 +70,6 @@ const StatCardValue = forwardRef<HTMLSpanElement, StatCardValueProps>(function S
         function tick(now: number) {
           const elapsed = now - startTime;
           const t = Math.min(elapsed / ms, 1);
-          // Cubic ease-out: 1 - (1 - t)^3
           const eased = 1 - Math.pow(1 - t, 3);
           const current = from + range * eased;
 
@@ -111,10 +100,6 @@ const StatCardValue = forwardRef<HTMLSpanElement, StatCardValueProps>(function S
   );
 });
 
-/* ------------------------------------------------------------------ */
-/*  StatCard.Label                                                     */
-/* ------------------------------------------------------------------ */
-
 type StatCardLabelProps = ComponentPropsWithRef<"span">;
 
 const StatCardLabel = forwardRef<HTMLSpanElement, StatCardLabelProps>(function StatCardLabel(
@@ -123,10 +108,6 @@ const StatCardLabel = forwardRef<HTMLSpanElement, StatCardLabelProps>(function S
 ) {
   return <span ref={ref} className={cn("stat-card__label", className)} {...props} />;
 });
-
-/* ------------------------------------------------------------------ */
-/*  StatCard.Trend                                                     */
-/* ------------------------------------------------------------------ */
 
 type StatCardTrendProps = {
   value: number;
@@ -170,10 +151,6 @@ const StatCardTrend = forwardRef<HTMLSpanElement, StatCardTrendProps>(function S
   );
 });
 
-/* ------------------------------------------------------------------ */
-/*  StatCard.Icon                                                      */
-/* ------------------------------------------------------------------ */
-
 type StatCardIconProps = ComponentPropsWithRef<"div">;
 
 const StatCardIcon = forwardRef<HTMLDivElement, StatCardIconProps>(function StatCardIcon(
@@ -182,10 +159,6 @@ const StatCardIcon = forwardRef<HTMLDivElement, StatCardIconProps>(function Stat
 ) {
   return <div ref={ref} className={cn("stat-card__icon", className)} {...props} />;
 });
-
-/* ------------------------------------------------------------------ */
-/*  Compound export                                                    */
-/* ------------------------------------------------------------------ */
 
 export const StatCard = Object.assign(StatCardRoot, {
   Value: StatCardValue,

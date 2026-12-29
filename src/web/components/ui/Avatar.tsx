@@ -109,8 +109,6 @@ export const Avatar = forwardRef<HTMLSpanElement, AvatarProps>(function Avatar(
   );
 });
 
-// --- AvatarGroup ---
-
 const groupOverlapMap: Record<AvatarSize, string> = {
   xs: "-space-x-1.5",
   sm: "-space-x-2",

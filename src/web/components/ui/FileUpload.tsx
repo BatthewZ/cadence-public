@@ -10,42 +10,21 @@ import {
 import { formatBytes } from "@/web/util/format";
 import { cn } from "@/web/util/style/style";
 
-/* ------------------------------------------------------------------ */
-/*  Types                                                              */
-/* ------------------------------------------------------------------ */
-
 type FileUploadProps = {
-  /** Accepted MIME types (e.g. `["image/png", "image/jpeg"]`). */
   accept?: string[];
-  /** Maximum file size in bytes. */
   maxSize?: number;
-  /** Allow selecting multiple files. */
   multiple?: boolean;
-  /** Called when files are selected (via drop or browse). */
   onFilesSelected?: (files: File[]) => void;
-  /** Disable the dropzone. */
   disabled?: boolean;
-  /** Hint text shown below the main prompt. */
   hint?: string;
-  /** Error message to display (overrides internal state). */
   error?: string | null;
-  /** Success message to display. */
   success?: string | null;
-  /** Whether the component is in an uploading state. */
   uploading?: boolean;
 } & Omit<ComponentPropsWithRef<"div">, "onDrop">;
-
-/* ------------------------------------------------------------------ */
-/*  Helpers                                                            */
-/* ------------------------------------------------------------------ */
 
 function buildAcceptString(accept?: string[]): string | undefined {
   return accept && accept.length > 0 ? accept.join(",") : undefined;
 }
-
-/* ------------------------------------------------------------------ */
-/*  Component                                                          */
-/* ------------------------------------------------------------------ */
 
 export const FileUpload = forwardRef<HTMLDivElement, FileUploadProps>(function FileUpload(
   {
@@ -66,8 +45,6 @@ export const FileUpload = forwardRef<HTMLDivElement, FileUploadProps>(function F
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
 
-  /* ---- Validation ---- */
-
   const validateFiles = useCallback(
     (files: File[]): File[] => {
       return files.filter((file) => {
@@ -82,8 +59,6 @@ export const FileUpload = forwardRef<HTMLDivElement, FileUploadProps>(function F
     },
     [accept, maxSize]
   );
-
-  /* ---- Handlers ---- */
 
   const handleFiles = useCallback(
     (fileList: FileList | null) => {
@@ -140,17 +115,12 @@ export const FileUpload = forwardRef<HTMLDivElement, FileUploadProps>(function F
   const handleInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       handleFiles(e.target.files);
-      // Reset input so the same file can be re-selected.
       e.target.value = "";
     },
     [handleFiles]
   );
 
-  /* ---- Hint text ---- */
-
   const computedHint = hint ?? (maxSize ? `Max file size: ${formatBytes(maxSize)}` : undefined);
-
-  /* ---- Render ---- */
 
   return (
     <div
@@ -175,7 +145,6 @@ export const FileUpload = forwardRef<HTMLDivElement, FileUploadProps>(function F
       onDrop={handleDrop}
       {...props}
     >
-      {/* Icon */}
       <span className="file-upload__icon" aria-hidden="true">
         <svg
           width="32"
@@ -193,7 +162,6 @@ export const FileUpload = forwardRef<HTMLDivElement, FileUploadProps>(function F
         </svg>
       </span>
 
-      {/* Main text */}
       {uploading ? (
         <p className="file-upload__text">Uploading...</p>
       ) : (
@@ -202,16 +170,12 @@ export const FileUpload = forwardRef<HTMLDivElement, FileUploadProps>(function F
         </p>
       )}
 
-      {/* Hint / constraints */}
       {computedHint && !error && !success && <p className="file-upload__hint">{computedHint}</p>}
 
-      {/* Error message */}
       {error && <p className="file-upload__error">{error}</p>}
 
-      {/* Success message */}
       {success && <p className="file-upload__success">{success}</p>}
 
-      {/* Hidden file input */}
       <input
         ref={inputRef}
         type="file"

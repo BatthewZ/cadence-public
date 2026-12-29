@@ -6,10 +6,6 @@ import { Avatar, Badge, Text } from "@/web/components/ui";
 import { formatDueDate } from "@/web/util/date";
 import { getPriorityBadgeVariant } from "@/web/util/task-display";
 
-/**
- * Base shape for an overdue task — covers fields common to both
- * the workspace dashboard and per-project dashboard responses.
- */
 interface OverdueTask {
   id: string;
   title: string;
@@ -21,19 +17,14 @@ interface OverdueTask {
 
 interface OverdueTasksSectionProps<T extends OverdueTask> {
   overdueTasks: T[];
+  mayHaveMore: boolean;
   onTaskClick: (taskId: string) => void;
-  /** Optional renderer for extra context per row (e.g. project name). */
   renderContext?: (task: T) => ReactNode;
 }
 
-/**
- * Shared overdue-tasks alert banner used on both the workspace and project
- * dashboards. The optional `renderContext` prop lets the workspace dashboard
- * show the project name for each overdue task while the project dashboard
- * omits it, eliminating the previously duplicated component.
- */
 function OverdueTasksSection<T extends OverdueTask>({
   overdueTasks,
+  mayHaveMore,
   onTaskClick,
   renderContext,
 }: OverdueTasksSectionProps<T>) {
@@ -45,7 +36,10 @@ function OverdueTasksSection<T extends OverdueTask>({
         <Row gap="r5" align="center">
           <AlertTriangle size={16} className="text-status-error" />
           <Text variant="h6">Overdue</Text>
-          <Badge variant="error">{overdueTasks.length}</Badge>
+          <Badge variant="error">
+            {overdueTasks.length}
+            {mayHaveMore && "+"}
+          </Badge>
         </Row>
         <Stack gap="r6">
           {overdueTasks.map((task) => (
@@ -73,7 +67,7 @@ function OverdueTasksSection<T extends OverdueTask>({
                 <Avatar size="xs" name={task.assigneeName} src={task.assigneeImage ?? undefined} />
               )}
               <Text variant="body-3" className="shrink-0 text-status-error">
-                {formatDueDate(task.dueDate)}
+                {formatDueDate(task)}
               </Text>
             </button>
           ))}

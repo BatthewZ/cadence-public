@@ -2,6 +2,7 @@ import { z } from "zod";
 
 export const UNSPLASH_DEFAULT_APP_NAME = "cadence";
 export const UNSPLASH_UTM_MEDIUM = "referral";
+export const MAX_PHOTO_DESCRIPTION = 500;
 
 export const unsplashSearchSchema = z.object({
   query: z.string().trim().min(1).max(100),
@@ -16,66 +17,58 @@ export const unsplashCuratedQuerySchema = z.object({
 });
 
 export const unsplashCoverPayloadSchema = z.object({
-  id: z.string().min(1).max(64),
-  /**
-   * The imgix-backed raw URL (photo.urls.raw). Callers append their own
-   * query params (w, q, auto, fm, etc.) via `buildUnsplashDisplayUrl` to
-   * get context-appropriate renditions instead of always hotlinking the
-   * 1080px `regular` rendition.
-   */
-  rawUrl: z.url(),
-  /** photo.urls.regular — 1080px preset kept as a fallback for rows written
-   *  before `rawUrl` was introduced and for consumers that cannot compose
-   *  imgix URLs (e.g. plain <a> previews). */
-  url: z.url(),
-  /** photo.urls.thumb — 200px preset; kept for backward compatibility. */
-  thumbUrl: z.url(),
-  blurHash: z.string().max(64).nullable(),
-  color: z.string().max(16).nullable(),
-  description: z.string().max(500).nullable(),
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
-  photoUrl: z.url(),
-  downloadLocation: z.url(),
+  id: z.string().min(1).max(64).meta({ description: "Unsplash photo ID", example: "abc123" }),
+  rawUrl: z.url().meta({
+    description:
+      "The photo at full size. Show this one: add `w` (width in pixels), `q` (quality), `auto=format` and `fit=max` to get the size you need.",
+    example: "https://images.unsplash.com/photo-1501785888041?ixid=M3w",
+  }),
+  url: z.url().meta({
+    description: "A fixed width of 1080 pixels, for when `rawUrl` is missing",
+    example: "https://images.unsplash.com/photo-1501785888041?w=1080",
+  }),
+  thumbUrl: z.url().meta({
+    description: "A fixed width of 200 pixels, for when `rawUrl` is missing",
+    example: "https://images.unsplash.com/photo-1501785888041?w=200",
+  }),
+  blurHash: z.string().max(64).nullable().describe("BlurHash to show while the photo loads"),
+  color: z.string().max(16).nullable().describe("The photo's main color, as hex"),
+  description: z.string().max(MAX_PHOTO_DESCRIPTION).nullable(),
+  width: z.number().int().positive().meta({ example: 4000 }),
+  height: z.number().int().positive().meta({ example: 3000 }),
+  photoUrl: z.url().meta({
+    description:
+      "The photo's page on Unsplash. It carries the attribution parameters Unsplash requires, so link to it unchanged.",
+    example: "https://unsplash.com/photos/abc123?utm_source=cadence&utm_medium=referral",
+  }),
+  downloadLocation: z.url().meta({
+    description:
+      "The address the server calls when the photo becomes a cover, to report the download to Unsplash",
+    example: "https://api.unsplash.com/photos/abc123/download?ixid=M3w",
+  }),
   user: z.object({
-    name: z.string().max(200),
-    username: z.string().max(100),
-    profileUrl: z.url(),
+    name: z.string().max(200).describe("The photographer, to credit next to the photo"),
+    username: z.string().max(100).meta({ example: "janesmith" }),
+    profileUrl: z.url().meta({
+      description: "The photographer's page on Unsplash, with the attribution parameters",
+      example: "https://unsplash.com/@janesmith?utm_source=cadence&utm_medium=referral",
+    }),
   }),
 });
 
-/**
- * Persistence / read variant of {@link unsplashCoverPayloadSchema}.
- *
- * Identical to the strict schema EXCEPT `rawUrl` is OPTIONAL, because rows
- * written before `rawUrl` was introduced (see the `rawUrl` field doc above)
- * never stored it. This is the honest shape of every place that reads or
- * round-trips a STORED cover rather than accepting a freshly-picked one:
- *  - the `cover_unsplash` DB column (`$type`),
- *  - project/task API responses, and
- *  - workspace export → import round-trips.
- *
- * Why this is a SEPARATE schema and not just `rawUrl.optional()` on the one
- * above: the strict schema is the *write* contract. The `PUT .../cover/unsplash`
- * apply endpoints validate their request body with it, so every NEW cover is
- * guaranteed full-fidelity (carries `rawUrl`). Keeping the two distinct
- * preserves that creation guarantee while letting legacy rows round-trip
- * instead of failing import with
- * `coverUnsplash.rawUrl: expected string, received undefined`.
- *
- * The runtime read path already treats `rawUrl` as optional and falls back to
- * `url`/`thumbUrl` for these rows (see `buildUnsplashDisplayUrl`), so this
- * merely makes the type system agree with behavior that already shipped.
- */
 export const storedUnsplashCoverPayloadSchema = unsplashCoverPayloadSchema.extend({
-  rawUrl: z.url().optional(),
+  rawUrl: unsplashCoverPayloadSchema.shape.rawUrl
+    .optional()
+    .describe(
+      "The photo at full size, as in a search result. Missing on covers chosen before it was stored."
+    ),
 });
 
 export const unsplashSearchResponseSchema = z.object({
-  page: z.number().int().positive(),
-  perPage: z.number().int().positive(),
-  total: z.number().int().nonnegative(),
-  totalPages: z.number().int().nonnegative(),
+  page: z.number().int().positive().meta({ example: 1 }),
+  perPage: z.number().int().positive().meta({ example: 24 }),
+  total: z.number().int().nonnegative().meta({ example: 1200 }),
+  totalPages: z.number().int().nonnegative().meta({ example: 50 }),
   results: z.array(unsplashCoverPayloadSchema),
 });
 

@@ -6,7 +6,7 @@ type Variant = "primary" | "secondary" | "ghost" | "ghost-inverse" | "danger" | 
 type Size = "sm" | "md" | "lg";
 
 const baseClasses =
-  "inline-flex items-center justify-center font-semibold whitespace-nowrap duration-fast cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ring-2 ring-transparent focus-visible:ring-border-focus focus-visible:ring-offset-2";
+  "inline-flex items-center justify-center font-semibold whitespace-nowrap duration-fast cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed aria-busy:opacity-50 aria-busy:cursor-progress ring-2 ring-transparent focus-visible:ring-border-focus focus-visible:ring-offset-2";
 
 const variantClassMap: Record<Variant, string> = {
   primary: "bg-primary text-fg-on-primary hover:bg-primary-hover active:bg-primary-active",

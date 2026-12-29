@@ -7,15 +7,6 @@ import { useDocumentTitle } from "@/web/hooks/use-document-title";
 import { ApiTokensTab } from "./components/ApiTokensTab";
 import { SettingsNav } from "./SettingsNav";
 
-/* ------------------------------------------------------------------ */
-/*  WorkspaceApiTokens                                                 */
-/*                                                                     */
-/*  Thin page wrapper: provides the Settings chrome (breadcrumbs,      */
-/*  heading, tab nav) and delegates the tab body to ApiTokensTab.      */
-/*  Mirrors the WorkspaceWebhooks / WorkspaceMembers pattern so the    */
-/*  visual rhythm of the settings surface stays consistent.            */
-/* ------------------------------------------------------------------ */
-
 export default function WorkspaceApiTokens() {
   const { workspace } = useWorkspace();
   useDocumentTitle(`${workspace.name} — API Tokens`);

@@ -1,30 +1,5 @@
 import { escapeHtml } from "./utils";
 
-/**
- * Security-notification email sent whenever a Personal Access Token is
- * rotated.
- *
- * ## Why this template exists
- *
- * Rotation produces a brand-new plaintext credential under the same name
- * and scopes as the original. From a security-detection perspective it is
- * indistinguishable from a mint — if an attacker has compromised the
- * session that minted the original token, rotating that token is the
- * cheapest way for them to obtain a long-lived bearer that survives a
- * cookie reset. The owner needs to hear about every new plaintext via a
- * channel they control.
- *
- * The template intentionally:
- *  - Shows the old token's display prefix so a recipient who has many
- *    tokens can correlate the event against their integration logs.
- *  - Surfaces the `revokeAt` date so the recipient knows when the
- *    grace window closes and the old plaintext stops working — this is
- *    operational information they need to roll the secret cleanly.
- *  - Links to the settings page so an emergency revocation is one click
- *    away if the rotation was unexpected.
- *  - HTML-escapes every interpolated value because token names and
- *    workspace names are user-controlled.
- */
 export function apiTokenRotatedEmail(options: {
   recipientName: string;
   tokenName: string;

@@ -1,13 +1,3 @@
-/**
- * Tests for the public /config endpoint.
- *
- * This endpoint is how the web client discovers whether optional features
- * (currently just Unsplash) are enabled in the running deployment. The shape
- * is contractual — the client reads `features.unsplash` to decide whether to
- * render the Unsplash tab in the cover picker — so we guard both the true
- * and false paths and confirm the cache header is set.
- */
-
 import { describe, expect, it } from "vitest";
 
 import type { AppBindings } from "../../env";
@@ -58,9 +48,6 @@ describe("GET /config", () => {
   });
 
   it("returns features.unsplash=false when UNSPLASH_ACCESS_KEY is whitespace", async () => {
-    // Whitespace-only must match createUnsplashService's treatment (returns
-    // null), otherwise the client renders the Unsplash tab while /unsplash/*
-    // routes 503.
     const res = await configRoutes.request(
       "/config",
       { method: "GET" },
@@ -83,8 +70,6 @@ describe("GET /config", () => {
   });
 
   it("is accessible without authentication", async () => {
-    // Endpoint has no auth middleware attached; no Authorization header
-    // should not produce a 401.
     const res = await configRoutes.request("/config", { method: "GET" }, buildEnv());
     expect(res.status).toBe(200);
   });

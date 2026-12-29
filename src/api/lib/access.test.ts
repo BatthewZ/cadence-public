@@ -1,172 +1,171 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for resolveProjectAccess.
- *
- * Uses a real in-memory D1 database (via Miniflare) so the access resolution
- * logic — including the workspace-level elevation rules and project-level
- * membership lookup — is exercised against actual SQL. This is the single
- * source of truth for project authorization, so regressions here silently
- * break every protected project endpoint.
- */
-
+import type { Context } from "hono";
+import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import type { Database } from "../../db";
 import { createDb } from "../../db";
+import { project } from "../../db/schema/project";
+import type { AppEnv } from "../env";
 import {
   createTestD1,
+  makeTestUser,
+  seedComment,
   seedProject,
   seedProjectMember,
+  seedSubtask,
+  seedTask,
+  seedTaskGroup,
   seedUser,
   seedWorkspace,
   seedWorkspaceMember,
-  TEST_USER,
-  TEST_USER_2,
 } from "../test-utils";
-import { resolveProjectAccess } from "./access";
+import type { ProjectResource } from "./access";
+import {
+  currentProjectAccess,
+  currentWorkspaceMembership,
+  inIdList,
+  resolveAccess,
+} from "./access";
 
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
+const OWNER = makeTestUser("owner", "Owner");
+const WORKSPACE_ADMIN = makeTestUser("workspace-admin", "Workspace Admin");
+const PROJECT_ADMIN = makeTestUser("project-admin", "Project Admin");
+const PROJECT_MEMBER = makeTestUser("project-member", "Project Member");
+const PROJECT_VIEWER = makeTestUser("project-viewer", "Project Viewer");
+const WORKSPACE_MEMBER = makeTestUser("workspace-member", "Workspace Member");
+const OFFBOARDED = makeTestUser("offboarded", "Offboarded");
+const OTHER_WORKSPACE_OWNER = makeTestUser("other-owner", "Other Owner");
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
+let db: Database;
 let workspaceId: string;
 let projectId: string;
-
-const OUTSIDER_USER = {
-  id: "outsider-user-id",
-  name: "Outsider",
-  email: "outsider@example.com",
-  emailVerified: false,
-  image: null,
-  createdAt: new Date("2025-01-01"),
-  updatedAt: new Date("2025-01-01"),
-} as const;
-
-const ADMIN_USER = {
-  id: "admin-user-id",
-  name: "Admin User",
-  email: "admin@example.com",
-  emailVerified: false,
-  image: null,
-  createdAt: new Date("2025-01-01"),
-  updatedAt: new Date("2025-01-01"),
-} as const;
-
-const MEMBER_USER = {
-  id: "member-user-id",
-  name: "Member User",
-  email: "member@example.com",
-  emailVerified: false,
-  image: null,
-  createdAt: new Date("2025-01-01"),
-  updatedAt: new Date("2025-01-01"),
-} as const;
+let ids: Record<ProjectResource, string>;
 
 beforeAll(async () => {
-  const result = await createTestD1();
-  d1 = result.d1;
-  dispose = result.dispose;
-
-  // Seed users — seedUser only accepts TEST_USER / TEST_USER_2, so seed
-  // custom users via raw SQL to avoid type narrowing issues.
-  await seedUser(d1, TEST_USER);
-  await seedUser(d1, TEST_USER_2);
-  for (const u of [OUTSIDER_USER, ADMIN_USER, MEMBER_USER]) {
-    await d1
-      .prepare(
-        "INSERT INTO user (id, name, email, emailVerified, image, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)"
-      )
-      .bind(
-        u.id,
-        u.name,
-        u.email,
-        u.emailVerified ? 1 : 0,
-        u.image,
-        Math.floor(u.createdAt.getTime() / 1000),
-        Math.floor(u.updatedAt.getTime() / 1000)
-      )
-      .run();
+  ({ d1, dispose } = await createTestD1());
+  db = createDb(d1);
+  for (const user of [
+    OWNER,
+    WORKSPACE_ADMIN,
+    PROJECT_ADMIN,
+    PROJECT_MEMBER,
+    PROJECT_VIEWER,
+    WORKSPACE_MEMBER,
+    OFFBOARDED,
+    OTHER_WORKSPACE_OWNER,
+  ]) {
+    await seedUser(d1, user);
   }
 
-  // TEST_USER owns the workspace (seedWorkspace auto-creates owner membership)
-  workspaceId = await seedWorkspace(d1, TEST_USER.id);
+  const otherWorkspaceId = await seedWorkspace(d1, OTHER_WORKSPACE_OWNER.id, { slug: "other" });
+  await seedProject(d1, otherWorkspaceId);
+
+  workspaceId = await seedWorkspace(d1, OWNER.id);
+  await seedWorkspaceMember(d1, workspaceId, WORKSPACE_ADMIN.id, "admin");
+  for (const user of [PROJECT_ADMIN, PROJECT_MEMBER, PROJECT_VIEWER, WORKSPACE_MEMBER]) {
+    await seedWorkspaceMember(d1, workspaceId, user.id, "member");
+  }
+
   projectId = await seedProject(d1, workspaceId);
+  await seedProjectMember(d1, projectId, PROJECT_ADMIN.id, "admin");
+  await seedProjectMember(d1, projectId, PROJECT_MEMBER.id, "member");
+  await seedProjectMember(d1, projectId, PROJECT_VIEWER.id, "viewer");
+  await seedProjectMember(d1, projectId, OFFBOARDED.id, "admin");
 
-  // ADMIN_USER is a workspace admin
-  await seedWorkspaceMember(d1, workspaceId, ADMIN_USER.id, "admin");
-
-  // MEMBER_USER is a workspace member (not admin/owner) but has no project membership
-  await seedWorkspaceMember(d1, workspaceId, MEMBER_USER.id, "member");
-
-  // TEST_USER_2 is a direct project member with "member" role
-  await seedWorkspaceMember(d1, workspaceId, TEST_USER_2.id, "member");
-  await seedProjectMember(d1, projectId, TEST_USER_2.id, "member");
+  const taskGroup = await seedTaskGroup(d1, projectId);
+  const task = await seedTask(d1, projectId, taskGroup);
+  ids = {
+    project: projectId,
+    task,
+    taskGroup,
+    subtask: await seedSubtask(d1, task),
+    comment: await seedComment(d1, task, PROJECT_MEMBER.id),
+  };
 });
 
 afterAll(async () => {
   await dispose();
 });
 
-describe("resolveProjectAccess", () => {
-  it("returns null when project does not exist", async () => {
-    const db = createDb(d1);
-    const result = await resolveProjectAccess(db, "non-existent-project-id", TEST_USER.id);
-    expect(result).toBeNull();
+const RESOURCES: ProjectResource[] = ["project", "task", "subtask", "comment", "taskGroup"];
+
+describe.each(RESOURCES)("resolveAccess for a %s", (resource) => {
+  const resolveFor = (userId: string) => resolveAccess(db, resource, ids[resource], userId);
+
+  it("reports an id that does not exist as not found", async () => {
+    expect(await resolveAccess(db, resource, "no-such-id", OWNER.id)).toEqual({ found: false });
   });
 
-  it('returns { role: "admin", source: "workspace" } for workspace owners', async () => {
-    const db = createDb(d1);
-    const result = await resolveProjectAccess(db, projectId, TEST_USER.id);
-    expect(result).not.toBeNull();
-    expect(result!.role).toBe("admin");
-    expect(result!.source).toBe("workspace");
-    expect(result!.project).toEqual({ id: projectId, workspaceId });
+  it.each([OWNER, WORKSPACE_ADMIN])(
+    "makes $name a project admin through the workspace",
+    async (user) => {
+      expect(await resolveFor(user.id)).toEqual({
+        found: true,
+        access: { role: "admin", source: "workspace", project: { id: projectId, workspaceId } },
+      });
+    }
+  );
+
+  it.each([
+    [PROJECT_ADMIN, "admin"],
+    [PROJECT_MEMBER, "member"],
+    [PROJECT_VIEWER, "viewer"],
+  ] as const)("gives $name exactly their project role", async (user, role) => {
+    expect(await resolveFor(user.id)).toEqual({
+      found: true,
+      access: { role, source: "project", project: { id: projectId, workspaceId } },
+    });
   });
 
-  it('returns { role: "admin", source: "workspace" } for workspace admins', async () => {
-    const db = createDb(d1);
-    const result = await resolveProjectAccess(db, projectId, ADMIN_USER.id);
-    expect(result).not.toBeNull();
-    expect(result!.role).toBe("admin");
-    expect(result!.source).toBe("workspace");
-    expect(result!.project).toEqual({ id: projectId, workspaceId });
+  it.each([
+    ["a workspace member who is not on the project", WORKSPACE_MEMBER.id],
+    ["a project admin whose workspace membership is gone", OFFBOARDED.id],
+    ["the owner of another workspace", OTHER_WORKSPACE_OWNER.id],
+    ["an unknown user", "no-such-user"],
+  ])("finds it but grants nothing to %s", async (_who, userId) => {
+    expect(await resolveFor(userId)).toEqual({ found: true, access: null });
+  });
+});
+
+describe("inIdList", () => {
+  const visible = (list: string[]) =>
+    db.select({ id: project.id }).from(project).where(inIdList(project.id, list));
+
+  it("matches the listed ids among more than D1 could bind one by one", async () => {
+    const filler = Array.from({ length: 500 }, (_, i) => `absent-${i}`);
+    expect(await visible([...filler, projectId])).toEqual([{ id: projectId }]);
   });
 
-  it('returns { role: "member", source: "project" } for direct project members', async () => {
-    const db = createDb(d1);
-    const result = await resolveProjectAccess(db, projectId, TEST_USER_2.id);
-    expect(result).not.toBeNull();
-    expect(result!.role).toBe("member");
-    expect(result!.source).toBe("project");
-    expect(result!.project).toEqual({ id: projectId, workspaceId });
+  it("matches nothing for an empty list", async () => {
+    expect(await visible([])).toEqual([]);
   });
 
-  it('returns { role: "viewer", source: "project" } for project viewers', async () => {
-    const db = createDb(d1);
+  it("treats quotes and commas in an id as part of the id", async () => {
+    expect(await visible([`","${projectId}`, `${projectId}"]`])).toEqual([]);
+  });
+});
 
-    // Seed a viewer membership for OUTSIDER_USER
-    await seedWorkspaceMember(d1, workspaceId, OUTSIDER_USER.id, "member");
-    await seedProjectMember(d1, projectId, OUTSIDER_USER.id, "viewer");
+describe("reading access that no guard resolved", () => {
+  async function errorFrom(read: (c: Context<AppEnv>) => unknown): Promise<string> {
+    let message = "";
+    const app = new Hono<AppEnv>();
+    app.get("/", (c) => c.json(read(c) ?? null));
+    app.onError((error, c) => {
+      message = error.message;
+      return c.body(null, 500);
+    });
+    await app.request("/");
+    return message;
+  }
 
-    const result = await resolveProjectAccess(db, projectId, OUTSIDER_USER.id);
-    expect(result).not.toBeNull();
-    expect(result!.role).toBe("viewer");
-    expect(result!.source).toBe("project");
-    expect(result!.project).toEqual({ id: projectId, workspaceId });
+  it("throws for project access", async () => {
+    expect(await errorFrom(currentProjectAccess)).toMatch(/requireAccess/);
   });
 
-  it("returns null for workspace members with no project membership", async () => {
-    const db = createDb(d1);
-    // MEMBER_USER is a workspace member but has no project membership
-    const result = await resolveProjectAccess(db, projectId, MEMBER_USER.id);
-    expect(result).toBeNull();
-  });
-
-  it("returns null for users not in the workspace at all", async () => {
-    const db = createDb(d1);
-    // Use a completely unknown user ID
-    const result = await resolveProjectAccess(db, projectId, "totally-unknown-user-id");
-    expect(result).toBeNull();
+  it("throws for workspace membership", async () => {
+    expect(await errorFrom(currentWorkspaceMembership)).toMatch(/requireWorkspaceMember/);
   });
 });

@@ -1,21 +1,7 @@
 :root {
   --OVERLAY-SCRIM-COLOR: oklch(0 0 0 / 0.5);
-  --OVERLAY-GRADIENT-START: oklch(0 0 0 / 0);
-  --OVERLAY-GRADIENT-END: oklch(0 0 0 / 0.7);
-  --OVERLAY-BLUR: 0.5rem;
-  --OVERLAY-BLUR-HEAVY: 1.25rem;
 }
-
-/*
-* ------------
-*   Tailwind
-* ------------
-*/
 
 @theme inline {
   --overlay-scrim-color: var(--OVERLAY-SCRIM-COLOR);
-  --overlay-gradient-start: var(--OVERLAY-GRADIENT-START);
-  --overlay-gradient-end: var(--OVERLAY-GRADIENT-END);
-  --overlay-blur: var(--OVERLAY-BLUR);
-  --overlay-blur-heavy: var(--OVERLAY-BLUR-HEAVY);
 }

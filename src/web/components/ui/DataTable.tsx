@@ -6,63 +6,48 @@ import { Pagination } from "./Pagination";
 import { Skeleton } from "./Skeleton";
 import { Table } from "./Table";
 
-/* ------------------------------------------------------------------ */
-/*  Types                                                              */
-/* ------------------------------------------------------------------ */
+type SortValue = string | number | boolean | null | undefined;
 
 export interface ColumnDef<T> {
   key: string;
   header: ReactNode;
   render?: (row: T, index: number) => ReactNode;
   sortable?: boolean;
+  sortValue?: (row: T) => SortValue;
   width?: string | number;
   align?: "left" | "center" | "right";
-  /** Additional CSS class applied to both the header and body cells (e.g. responsive visibility) */
   className?: string;
 }
 
 type SortState = { key: string; direction: "asc" | "desc" };
 
 type DataTableProps<T> = {
-  // Data
   data: T[];
   columns: ColumnDef<T>[];
   rowKey: (row: T, index: number) => string | number;
 
-  // Sorting (controlled/uncontrolled)
   sort?: SortState;
   onSortChange?: (sort: SortState | null) => void;
-  sortComparator?: (a: T, b: T, columnKey: string, direction: "asc" | "desc") => number;
 
-  // Selection
   selectable?: boolean;
   selectedKeys?: Set<string | number>;
   onSelectionChange?: (keys: Set<string | number>) => void;
 
-  // Pagination
   page?: number;
   totalPages?: number;
   onPageChange?: (page: number) => void;
 
-  // Display
   density?: "dense" | "comfortable" | "spacious";
   striped?: boolean;
   stickyHeader?: boolean;
 
-  // Loading
   loading?: boolean;
   loadingRowCount?: number;
 
-  // Empty state
   emptyContent?: ReactNode;
 
-  // Row customization
   rowClassName?: (row: T, index: number) => string;
 };
-
-/* ------------------------------------------------------------------ */
-/*  Helpers                                                            */
-/* ------------------------------------------------------------------ */
 
 function cellToString(val: unknown): string {
   if (val == null) return "";
@@ -71,41 +56,34 @@ function cellToString(val: unknown): string {
   return "";
 }
 
-/* ------------------------------------------------------------------ */
-/*  Default sort comparator                                            */
-/* ------------------------------------------------------------------ */
-
-function defaultComparator<T>(a: T, b: T, columnKey: string, direction: "asc" | "desc"): number {
-  const aVal = (a as Record<string, unknown>)[columnKey];
-  const bVal = (b as Record<string, unknown>)[columnKey];
-
-  let result: number;
-  if (typeof aVal === "number" && typeof bVal === "number") {
-    result = aVal - bVal;
-  } else {
-    result = cellToString(aVal).localeCompare(cellToString(bVal));
-  }
-
-  return direction === "desc" ? -result : result;
+function compareValues(a: SortValue, b: SortValue): number {
+  return typeof a === "number" && typeof b === "number"
+    ? a - b
+    : cellToString(a).localeCompare(cellToString(b));
 }
 
-/* ------------------------------------------------------------------ */
-/*  DataTable                                                          */
-/* ------------------------------------------------------------------ */
+function sortRows<T>(
+  rows: T[],
+  sortValue: (row: T) => SortValue,
+  direction: SortState["direction"]
+): T[] {
+  const keyed = rows.map((row) => ({ row, value: sortValue(row) }));
+  const isEmpty = ({ value }: { value: SortValue }) => value == null || value === "";
+  const sign = direction === "desc" ? -1 : 1;
+  return [
+    ...keyed
+      .filter((entry) => !isEmpty(entry))
+      .sort((a, b) => sign * compareValues(a.value, b.value)),
+    ...keyed.filter(isEmpty),
+  ].map(({ row }) => row);
+}
 
-/**
- * Generic data table with sorting, selection, pagination, loading, and empty states.
- *
- * When pagination is server-side (page/totalPages provided without client data slicing),
- * sorting should use controlled mode via the `sort` and `onSortChange` props.
- */
 export function DataTable<T>({
   data,
   columns,
   rowKey,
   sort: sortProp,
   onSortChange,
-  sortComparator,
   selectable = false,
   selectedKeys,
   onSelectionChange,
@@ -120,7 +98,6 @@ export function DataTable<T>({
   emptyContent,
   rowClassName,
 }: DataTableProps<T>) {
-  // Uncontrolled sort state
   const [internalSort, setInternalSort] = useState<SortState | null>(null);
   const isControlledSort = sortProp !== undefined;
   const currentSort = isControlledSort ? sortProp : internalSort;
@@ -143,16 +120,16 @@ export function DataTable<T>({
     }
   }
 
-  // Sort data (only for client-side / uncontrolled)
   const sortedData = useMemo(() => {
     if (!currentSort) return data;
-    // If sort is controlled, assume server handles sorting
     if (isControlledSort) return data;
-    const comparator = sortComparator ?? defaultComparator;
-    return [...data].sort((a, b) => comparator(a, b, currentSort.key, currentSort.direction));
-  }, [data, currentSort, isControlledSort, sortComparator]);
+    const { key, direction } = currentSort;
+    const sortValue =
+      columns.find((col) => col.key === key)?.sortValue ??
+      ((row: T) => (row as Record<string, SortValue>)[key]);
+    return sortRows(data, sortValue, direction);
+  }, [data, columns, currentSort, isControlledSort]);
 
-  // Selection helpers
   const visibleKeys = useMemo(
     () => sortedData.map((row, i) => rowKey(row, i)),
     [sortedData, rowKey]
@@ -185,10 +162,8 @@ export function DataTable<T>({
     onSelectionChange(next);
   }
 
-  // Column count (including selection checkbox column)
   const totalColumns = columns.length + (selectable ? 1 : 0);
 
-  // Render loading skeleton
   if (loading) {
     return (
       <Table density={density} striped={false} stickyHeader={stickyHeader}>
@@ -226,7 +201,6 @@ export function DataTable<T>({
     );
   }
 
-  // Render empty state
   if (data.length === 0) {
     return (
       <div>
@@ -262,7 +236,6 @@ export function DataTable<T>({
     );
   }
 
-  // Render data
   return (
     <div>
       <Table density={density} striped={striped} stickyHeader={stickyHeader}>

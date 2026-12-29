@@ -16,6 +16,7 @@ const sync = vi.hoisted(() => ({
 
 vi.mock("@/web/lib/offline/hooks", () => ({
   useSyncStatus: () => sync.status,
+  useStorageIsOff: () => false,
   useOnline: () => sync.online,
   useQueuedWrites: () => sync.writes,
   useSyncActions: () => ({ retry: sync.retry, discard: sync.discard }),
@@ -25,7 +26,6 @@ vi.mock("react-router-dom", () => ({ useNavigate: () => sync.navigate }));
 
 import { SyncStatusBadge } from "./SyncStatusBadge";
 
-// jsdom implements neither showModal nor close; toggle `open` as they do.
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
     this.setAttribute("open", "");
@@ -42,6 +42,7 @@ function status(overrides: Partial<SyncStatus>): SyncStatus {
     sending: 0,
     state: "idle",
     blockedReason: null,
+    heldUntil: null,
     nextRetryAt: null,
     lastError: null,
     ...overrides,
@@ -164,9 +165,20 @@ describe("SyncStatusBadge", () => {
     const dialog = screen.getByText("Discard this change?").closest("dialog");
     expect(dialog).toHaveAttribute("open");
 
-    // The closing popover still marks the rest of the page aria-hidden during its exit transition.
     await userEvent.click(within(dialog!).getByRole("button", { name: "Discard", hidden: true }));
     expect(sync.discard).toHaveBeenCalledWith(7);
+  });
+
+  it("says teammates' changes are paused while a change is stuck", async () => {
+    sync.status = status({ pending: 1, state: "blocked", blockedReason: "stuck" });
+    sync.writes = [write({ stuck: true })];
+    render(<SyncStatusBadge />);
+
+    await userEvent.click(badge());
+
+    expect(
+      screen.getByText(/teammates' changes are paused until you retry or discard it/i)
+    ).toBeInTheDocument();
   });
 
   it("sends the person to sign in when the session ended mid-sync", async () => {

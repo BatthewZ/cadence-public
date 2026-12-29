@@ -10,21 +10,6 @@ Wrapper that groups a label, input, and error message into a vertical stack. Pro
 
 **Source:** `src/web/components/form/Field.tsx`
 
-### Props
-
-| Prop        | Type        | Default | Description            |
-| ----------- | ----------- | ------- | ---------------------- |
-| `className` | `string`    | --      | Additional CSS classes |
-| `children`  | `ReactNode` | --      | Label, input, error    |
-
-Also accepts all `div` props.
-
-### Base Classes
-
-```
-flex flex-col gap-r6
-```
-
 ### Context Exports
 
 The context primitives (`FieldContext`, `useFieldContext`, `useFieldErrorProps`, `FieldContextValue`) live in `src/web/components/form/field-context.ts`, separate from the `Field` component. They are split out so the component file only exports components — required by the `react-refresh/only-export-components` lint rule (mixing hook/context exports with a component breaks Fast Refresh). `Field.tsx` imports `FieldContext` from this module and renders the provider.
@@ -61,21 +46,6 @@ Standard form label with design-system typography.
 
 **Source:** `src/web/components/form/Label.tsx`
 
-### Props
-
-| Prop        | Type     | Default | Description                     |
-| ----------- | -------- | ------- | ------------------------------- |
-| `htmlFor`   | `string` | --      | ID of the associated form input |
-| `className` | `string` | --      | Additional CSS classes          |
-
-Also accepts all `label` props.
-
-### Base Classes
-
-```
-text-body-2 font-semibold text-fg-primary
-```
-
 ### Usage
 
 ```tsx
@@ -89,32 +59,6 @@ text-body-2 font-semibold text-fg-primary
 Text input with consistent sizing, focus ring, disabled state, and error styling. Integrates with `Field` context for accessible error linkage via `useFieldErrorProps`.
 
 **Source:** `src/web/components/form/Input.tsx`
-
-### Props
-
-| Prop        | Type      | Default | Description                       |
-| ----------- | --------- | ------- | --------------------------------- |
-| `error`     | `boolean` | --      | Apply error border and focus ring |
-| `className` | `string`  | --      | Additional CSS classes            |
-
-Also accepts all native `input` props (`type`, `placeholder`, `disabled`, `value`, `onChange`, etc.).
-
-### Base Classes
-
-```
-w-full px-r4 py-r5 text-body-2
-bg-surface-0 border border-border-strong rounded-md
-placeholder:text-fg-muted
-duration-fast
-focus:outline-none focus:ring-2 focus:ring-border-focus focus:ring-offset-0 focus:border-border-focus
-disabled:bg-surface-3 disabled:cursor-not-allowed
-```
-
-When `error` is `true`:
-
-```
-border-status-error focus:ring-status-error
-```
 
 ### Usage
 
@@ -153,23 +97,6 @@ Multi-line text input. Shares the same styling as `Input` with added minimum hei
 
 **Source:** `src/web/components/form/Textarea.tsx`
 
-### Props
-
-| Prop        | Type      | Default | Description                       |
-| ----------- | --------- | ------- | --------------------------------- |
-| `error`     | `boolean` | --      | Apply error border and focus ring |
-| `className` | `string`  | --      | Additional CSS classes            |
-
-Also accepts all native `textarea` props.
-
-### Base Classes
-
-Same as `Input`, plus:
-
-```
-min-h-[100px] resize-y
-```
-
 ### Usage
 
 ```tsx
@@ -197,22 +124,7 @@ Native select dropdown. Shares base styling with `Input` and adds a custom chevr
 
 **Source:** `src/web/components/form/Select.tsx`
 
-### Props
-
-| Prop        | Type      | Default | Description                       |
-| ----------- | --------- | ------- | --------------------------------- |
-| `error`     | `boolean` | --      | Apply error border and focus ring |
-| `className` | `string`  | --      | Additional CSS classes            |
-
-Also accepts all native `select` props. Pass `<option>` elements as children.
-
-### Base Classes
-
-Same as `Input`, plus:
-
-```
-appearance-none bg-no-repeat bg-position-[right_0.5rem_center] bg-size-[1.5em_1.5em] pr-10
-```
+### Behavior
 
 A custom chevron-down SVG is applied via `background-image`.
 
@@ -254,21 +166,6 @@ Styled native checkbox input. Renders a 16x16 (`size-4`) square with rounded cor
 
 **Source:** `src/web/components/form/Checkbox.tsx`
 
-### Props
-
-| Prop        | Type     | Default | Description            |
-| ----------- | -------- | ------- | ---------------------- |
-| `className` | `string` | --      | Additional CSS classes |
-
-Also accepts all native `input` props except `type` (which is always `"checkbox"`).
-
-### Base Classes
-
-```
-size-4 rounded-sm border border-border-strong text-primary
-focus:ring-2 focus:ring-border-focus focus:ring-offset-2
-```
-
 ### Usage
 
 ```tsx
@@ -296,21 +193,6 @@ focus:ring-2 focus:ring-border-focus focus:ring-offset-2
 Styled native radio input. Renders a 16x16 (`size-4`) circle.
 
 **Source:** `src/web/components/form/Radio.tsx`
-
-### Props
-
-| Prop        | Type     | Default | Description            |
-| ----------- | -------- | ------- | ---------------------- |
-| `className` | `string` | --      | Additional CSS classes |
-
-Also accepts all native `input` props except `type` (which is always `"radio"`).
-
-### Base Classes
-
-```
-size-4 rounded-full border border-border-strong text-primary
-focus:ring-2 focus:ring-border-focus focus:ring-offset-2
-```
 
 ### Usage
 
@@ -343,10 +225,6 @@ Password input with a built-in visibility toggle button (eye/eye-off icon). Wrap
 **Source:** `src/web/components/form/PasswordInput.tsx`
 **Styles:** `src/web/style/components/password-input.css`
 
-### Props
-
-Accepts all `Input` props **except** `type` (which is managed internally by the visibility toggle).
-
 ### Structure
 
 ```
@@ -362,19 +240,23 @@ The toggle button is excluded from the tab order (`tabIndex={-1}`) so keyboard u
 ```tsx
 import { PasswordInput } from "@/web/components/form/PasswordInput";
 
-{/* Basic password field */}
+{
+  /* Basic password field */
+}
 <Field>
   <Label htmlFor="password">Password</Label>
   <PasswordInput id="password" autoComplete="current-password" />
   <FieldError>{errors.password?.message}</FieldError>
-</Field>
+</Field>;
 
-{/* With error state */}
+{
+  /* With error state */
+}
 <Field>
   <Label htmlFor="password">Password</Label>
   <PasswordInput id="password" error autoComplete="new-password" />
   <FieldError>Password must be at least 8 characters</FieldError>
-</Field>
+</Field>;
 ```
 
 ### Where Used
@@ -392,16 +274,6 @@ Real-time password requirements checklist that provides immediate visual feedbac
 
 **Source:** `src/web/components/form/PasswordRequirements.tsx`
 **Styles:** `src/web/style/components/password-requirements.css`
-
-### Props
-
-| Prop           | Type                   | Default              | Description                                                                 |
-| -------------- | ---------------------- | -------------------- | --------------------------------------------------------------------------- |
-| `password`     | `string`               | --                   | The current password value to evaluate against requirements                 |
-| `requirements` | `PasswordRequirement[]`| Default requirements | Custom requirements array (each with `label` and `test` function)           |
-| `className`    | `string`               | --                   | Additional CSS classes                                                      |
-
-Also accepts all `ul` props.
 
 ### Default Requirements
 
@@ -455,21 +327,7 @@ Inline validation error message. Renders nothing if `children` is falsy. When us
 
 **Source:** `src/web/components/form/FieldError.tsx`
 
-### Props
-
-| Prop        | Type        | Default | Description                                |
-| ----------- | ----------- | ------- | ------------------------------------------ |
-| `children`  | `ReactNode` | --      | Error message text (renders null if falsy) |
-| `id`        | `string`    | --      | Override the auto-generated ID             |
-| `className` | `string`    | --      | Additional CSS classes                     |
-
-Also accepts all `p` props.
-
-### Base Classes
-
-```
-text-body-3 text-status-error
-```
+### Behavior
 
 The element has `role="alert"` for screen reader announcements.
 
@@ -499,21 +357,6 @@ The element has `role="alert"` for screen reader announcements.
 Row of action buttons at the bottom of a form, right-aligned with a top padding separator.
 
 **Source:** `src/web/components/form/FormActions.tsx`
-
-### Props
-
-| Prop        | Type        | Default | Description            |
-| ----------- | ----------- | ------- | ---------------------- |
-| `className` | `string`    | --      | Additional CSS classes |
-| `children`  | `ReactNode` | --      | Buttons                |
-
-Also accepts all `div` props.
-
-### Base Classes
-
-```
-flex flex-row justify-end gap-r5 pt-r4
-```
 
 ### Usage
 

@@ -11,11 +11,14 @@ import {
   MAX_ATTACHMENTS_PER_TASK,
 } from "../../../shared/schemas/attachment";
 import type { AppEnv } from "../../env";
+import { currentProjectAccess } from "../../lib/access";
 import { deferWork } from "../../lib/defer";
 import { errorResponse } from "../../lib/error-response";
+import { logError } from "../../lib/log-path";
 import { detectMimeType } from "../../lib/mime-detect";
 import { requireParam, requireParams } from "../../lib/params";
 import { deleteObject, generateObjectKey, putObject } from "../../lib/storage";
+import { uploadedFile } from "../../lib/uploaded-file";
 import { logActivity } from "./log-activity";
 
 export async function uploadAttachment(c: Context<AppEnv>) {
@@ -26,14 +29,11 @@ export async function uploadAttachment(c: Context<AppEnv>) {
   const taskId = requireParam(c, "taskId");
   const db = c.get("db");
 
-  const formData = await c.req.parseBody();
-  const file = formData["file"];
-
-  if (!(file instanceof File)) {
+  const file = await uploadedFile(c);
+  if (!file) {
     return errorResponse(c, "No file provided", 400);
   }
 
-  // Strip MIME parameters (e.g. "text/plain;charset=utf-8" → "text/plain")
   const baseMimeType = file.type.split(";")[0].trim().toLowerCase();
 
   if (!(ALLOWED_ATTACHMENT_TYPES as readonly string[]).includes(baseMimeType)) {
@@ -48,7 +48,6 @@ export async function uploadAttachment(c: Context<AppEnv>) {
     return errorResponse(c, "File too large. Maximum size is 10MB", 400);
   }
 
-  // Check attachment count limit
   const [{ cnt }] = await db
     .select({ cnt: count() })
     .from(taskAttachment)
@@ -62,17 +61,14 @@ export async function uploadAttachment(c: Context<AppEnv>) {
     );
   }
 
-  // Upload to R2 first — if this fails, no DB records to clean up
   const key = generateObjectKey("task-attachment", user.id, file.name);
   const arrayBuffer = await file.arrayBuffer();
 
-  // Validate file content against magic bytes — don't trust client-provided MIME type
   const detectedMime = detectMimeType(arrayBuffer, baseMimeType);
   if (!detectedMime) {
     return errorResponse(c, "File content does not match its declared type", 400);
   }
 
-  // Use the server-detected MIME type for storage, not the client-provided one
   const verifiedMimeType = detectedMime;
 
   try {
@@ -81,7 +77,7 @@ export async function uploadAttachment(c: Context<AppEnv>) {
       filename: file.name,
     });
   } catch (error) {
-    console.error("Failed to upload attachment to R2:", { taskId, userId: user.id, key }, error);
+    logError("Failed to upload attachment to R2", { taskId, userId: user.id, key }, error, c);
     return errorResponse(c, "Failed to upload file", 500);
   }
 
@@ -110,24 +106,25 @@ export async function uploadAttachment(c: Context<AppEnv>) {
       db.update(task).set({ updatedAt: now }).where(eq(task.id, taskId)),
     ] as const);
   } catch (error) {
-    // Clean up R2 object and any partially-inserted records
-    await deleteObject(storage, key).catch((err) =>
-      console.error(
-        "Failed to clean up orphaned attachment R2 object:",
+    await deleteObject(storage, key).catch((err: unknown) =>
+      logError(
+        "Failed to clean up orphaned attachment R2 object",
         { taskId, key, uploadId },
-        err
+        err,
+        c
       )
     );
     await db
       .delete(upload)
       .where(eq(upload.id, uploadId))
-      .catch((err) =>
-        console.error("Failed to clean up orphaned upload record:", { taskId, uploadId }, err)
+      .catch((err: unknown) =>
+        logError("Failed to clean up orphaned upload record", { taskId, uploadId }, err, c)
       );
-    console.error(
-      "Failed to save attachment records:",
+    logError(
+      "Failed to save attachment records",
       { taskId, userId: user.id, key, uploadId, attachmentId },
-      error
+      error,
+      c
     );
     return errorResponse(c, "Failed to save attachment", 500);
   }
@@ -206,7 +203,6 @@ export async function deleteAttachment(c: Context<AppEnv>) {
   const { taskId, attachmentId } = requireParams(c, "taskId", "attachmentId");
   const db = c.get("db");
 
-  // Verify attachment belongs to this task and get upload info
   const [record] = await db
     .select({
       id: taskAttachment.id,
@@ -224,26 +220,24 @@ export async function deleteAttachment(c: Context<AppEnv>) {
     return errorResponse(c, "Attachment not found", 404);
   }
 
-  // Authorization: allow if user is uploader OR has admin/member role
   const isUploader = record.uploadUserId === user.id;
-  const projectAccess = c.get("projectAccess");
-  const hasEditRole = projectAccess != null && ["admin", "member"].includes(projectAccess.role);
+  const hasEditRole = currentProjectAccess(c).role !== "viewer";
   if (!isUploader && !hasEditRole) {
     return errorResponse(c, "Not authorized to delete this attachment", 403);
   }
 
-  // Delete DB records (batch) and R2 object (best-effort) concurrently
   await Promise.all([
     db.batch([
       db.delete(taskAttachment).where(eq(taskAttachment.id, attachmentId)),
       db.delete(upload).where(eq(upload.id, record.uploadId)),
       db.update(task).set({ updatedAt: new Date() }).where(eq(task.id, taskId)),
     ] as const),
-    deleteObject(storage, record.key).catch((err) =>
-      console.error(
-        "Failed to delete attachment R2 object:",
+    deleteObject(storage, record.key).catch((err: unknown) =>
+      logError(
+        "Failed to delete attachment R2 object",
         { taskId, attachmentId, key: record.key },
-        err
+        err,
+        c
       )
     ),
   ]);

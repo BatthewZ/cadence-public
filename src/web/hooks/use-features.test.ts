@@ -3,7 +3,6 @@ import { renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Mock the api client module following the established pattern.
 vi.mock("@/web/lib/api/client", async () => {
   const actual =
     await vi.importActual<typeof import("@/web/lib/api/client")>("@/web/lib/api/client");
@@ -24,11 +23,6 @@ import { useFeatures } from "./use-features";
 
 const mockGet = api.get as ReturnType<typeof vi.fn>;
 
-/**
- * Tests for `useFeatures` — the hook that surfaces server-side feature flags
- * (currently `unsplash`) so UI can gate Unsplash integration UX. A regression
- * here breaks the picker visibility everywhere, hence the smoke coverage.
- */
 function createWrapper() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },

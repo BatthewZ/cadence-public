@@ -1,51 +1,66 @@
-import { Hono } from "hono";
+import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
 
+import { searchResponseSchema } from "../../../shared/schemas/responses/search";
 import { searchQuerySchema } from "../../../shared/schemas/search";
 import type { AppEnv } from "../../env";
 import { requireReadScopeForResource, requireWorkspaceMember } from "../../middleware/authorize";
 import { defaultRateLimitKey, rateLimit } from "../../middleware/rate-limit";
 import { requireAuth } from "../../middleware/require-auth";
-import { validateQuery } from "../../middleware/validate";
+import { validationHook } from "../../middleware/validate";
+import {
+  jsonResponse,
+  pathParams,
+  rateLimited,
+  refusal,
+  registerRoute,
+  tokenOrSession,
+  unauthorized,
+  validationFailed,
+} from "../openapi-helpers";
 import { workspaceSearch } from "./search.handlers";
 
-const app = new Hono<AppEnv>();
+const searchRoute = createRoute({
+  method: "get",
+  path: "/workspaces/{workspaceId}/search",
+  tags: ["Search"],
+  summary: "Search projects and tasks",
+  description:
+    "Finds projects by name or description, and tasks by title or description. The term may appear anywhere in the text and upper and lower case match for the letters A to Z. `%`, `_` and `\\` are ordinary characters. The most recently changed matches come first. Archived projects and completed tasks are included.\n\n**Who:** any workspace member. Owners and admins search every project; other members search the projects they were added to. A token limited to selected projects searches only those.\n\n**Token scopes:** `task:read` and `project:read`, because the reply holds both.\n\n**Rate limit:** 60 requests a minute for each token or signed-in person.",
+  security: tokenOrSession,
+  middleware: [
+    requireAuth,
+    requireWorkspaceMember(),
+    rateLimit({ max: 60, windowSeconds: 60, prefix: "search", keyFn: defaultRateLimitKey }),
+  ],
+  request: {
+    params: pathParams("workspaceId"),
+    query: searchQuerySchema.extend({
+      q: searchQuerySchema.shape.q.openapi({ description: "What to look for" }),
+      limit: searchQuerySchema.shape.limit.openapi({
+        description:
+          "The most projects, and separately the most tasks, to return. 20 can return 20 of each.",
+      }),
+    }),
+  },
+  responses: {
+    200: jsonResponse(searchResponseSchema, "The matching projects and tasks"),
+    400: validationFailed,
+    401: unauthorized,
+    403: refusal(
+      "Not a member of this workspace, or the token belongs to another workspace or lacks a scope"
+    ),
+    429: rateLimited,
+  },
+});
 
-// ---------------------------------------------------------------------------
-// PAT scope enforcement
-// ---------------------------------------------------------------------------
-//
-// Search is the highest-yield read in the API — one `?q=` returns task titles
-// AND project names/descriptions across everything the caller can reach — and
-// it carried no capability-scope check at all until this mount. A PAT minted
-// with `team:read` alone could run free-text search over every task title and
-// description in its workspace, which falsifies the invariant
-// `docs/api/api-tokens.md` states ("every endpoint a PAT can reach requires
-// one or more scopes").
-//
-// The response is `{ projects, tasks }` — two first-class resources, each a
-// full entity representation (`project` carries name/description/status/icon,
-// exactly what `GET /workspaces/:id/projects` returns under `project:read`).
-// So both scopes are required rather than one: gating on `task:read` alone
-// would leave project search reachable by a token that may not read projects,
-// and vice versa. `read:*` covers both, so the common broad-read integration
-// is unaffected.
-//
-// Both factories no-op without a PAT, so cookie sessions are unchanged, and
-// this must be registered before the route below (Hono runs the chain in
-// registration order).
+const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
+
 app.use(
   "/workspaces/:workspaceId/search",
   requireReadScopeForResource("task"),
   requireReadScopeForResource("project")
 );
 
-app.get(
-  "/workspaces/:workspaceId/search",
-  requireAuth,
-  requireWorkspaceMember(),
-  rateLimit({ max: 60, windowSeconds: 60, prefix: "search", keyFn: defaultRateLimitKey }),
-  validateQuery(searchQuerySchema),
-  workspaceSearch
-);
+registerRoute(app, searchRoute, workspaceSearch);
 
 export default app;

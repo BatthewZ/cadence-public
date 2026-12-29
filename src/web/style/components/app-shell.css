@@ -1,8 +1,3 @@
-/* ─────────────────────────────────────────────
-   AppShell — responsive sidebar + navbar layout
-   ───────────────────────────────────────────── */
-
-/* Root grid */
 .app-shell {
   display: grid;
   grid-template-rows: auto 1fr;
@@ -10,8 +5,6 @@
   min-height: 100vh;
   background: var(--C-SURFACE-1);
 }
-
-/* ── Navbar ── */
 .app-shell-navbar {
   grid-column: 1 / -1;
   grid-row: 1;
@@ -43,8 +36,6 @@
   gap: 0.5rem;
   margin-left: auto;
 }
-
-/* ── Toggle button ── */
 .app-shell-toggle {
   display: inline-flex;
   align-items: center;
@@ -72,8 +63,6 @@
   outline: 2px solid var(--C-BORDER-FOCUS);
   outline-offset: 2px;
 }
-
-/* ── Sidebar (desktop) ── */
 .app-shell-sidebar {
   grid-column: 1;
   grid-row: 2;
@@ -94,8 +83,6 @@
 .app-shell-sidebar[data-collapsed] {
   width: 4rem;
 }
-
-/* ── Sidebar section ── */
 .app-shell-sidebar-section {
   display: flex;
   flex-direction: column;
@@ -118,8 +105,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-/* ── Sidebar link ── */
 .app-shell-sidebar-link {
   display: flex;
   align-items: center;
@@ -166,8 +151,6 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-
-/* Collapsed: hide labels, center icons */
 .app-shell-sidebar[data-collapsed] .app-shell-sidebar-link {
   justify-content: center;
   padding: 0.5rem;
@@ -180,8 +163,6 @@
 .app-shell-sidebar[data-collapsed] .app-shell-sidebar-section-title {
   display: none;
 }
-
-/* ── Main content ── */
 .app-shell-main {
   grid-column: 2;
   grid-row: 2;
@@ -189,8 +170,6 @@
   overflow-x: auto;
   padding: 1.5rem;
 }
-
-/* ── Mobile overlay sidebar ── */
 .app-shell-scrim {
   position: fixed;
   inset: 3.5rem 0 0 0;
@@ -234,8 +213,6 @@
     transform: translateX(0);
   }
 }
-
-/* ── Mobile: hide desktop sidebar, show full-width main ── */
 @media (max-width: 639px) {
   .app-shell {
     grid-template-columns: 1fr;
@@ -265,8 +242,6 @@
     padding: 1rem;
   }
 }
-
-/* ── Reduced motion ── */
 @media (prefers-reduced-motion: reduce) {
   .app-shell-sidebar {
     transition: none;

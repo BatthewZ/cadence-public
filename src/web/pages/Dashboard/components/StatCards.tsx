@@ -12,7 +12,7 @@ function StatCardsRow({
   costAggregation,
 }: {
   taskCounts: DashboardStatsResponse["taskCounts"];
-  projectCount: number;
+  projectCount: number | null;
   costAggregation?: DashboardStatsResponse["costAggregation"];
 }) {
   const hasCost = costAggregation && costAggregation.tasksWithCost > 0;
@@ -28,9 +28,13 @@ function StatCardsRow({
               <FolderKanban size={16} />
             </StatCard.Icon>
             <StatCard.Label>Active Projects</StatCard.Label>
-            <StatCard.Value animateValue from={0} to={projectCount}>
-              {projectCount}
-            </StatCard.Value>
+            {projectCount === null ? (
+              <StatCard.Value>–</StatCard.Value>
+            ) : (
+              <StatCard.Value animateValue from={0} to={projectCount}>
+                {projectCount}
+              </StatCard.Value>
+            )}
           </StatCard>
 
           {hasCost && (

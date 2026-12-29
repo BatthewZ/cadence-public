@@ -6,7 +6,6 @@ const write = { method: "PATCH" as const, path: "/api/tasks/t1", body: { title: 
 
 describe("performWrite", () => {
   it("gives up on a request that never answers, as no answer (retried under the same key)", async () => {
-    // A stalled network: the request is neither answered nor refused until it is aborted.
     const stalled = ((_path: string, init?: RequestInit) =>
       new Promise<Response>((_, reject) => {
         init?.signal?.addEventListener("abort", () =>
@@ -14,7 +13,9 @@ describe("performWrite", () => {
         );
       })) as typeof fetch;
 
-    await expect(performWrite(write, stalled, 30)).resolves.toEqual({ kind: "network" });
+    await expect(
+      performWrite(write, { account: "u1", fetch: stalled, timeoutMs: 30 })
+    ).resolves.toEqual({ kind: "network" });
   });
 
   it("returns the server's answer when it comes in time", async () => {
@@ -22,7 +23,7 @@ describe("performWrite", () => {
       Promise.resolve(
         new Response(JSON.stringify({ task: { id: "t1" } }), { status: 200 })
       )) as typeof fetch;
-    await expect(performWrite(write, ok, 1_000)).resolves.toEqual({
+    await expect(performWrite(write, { account: "u1", fetch: ok })).resolves.toEqual({
       kind: "ok",
       status: 200,
       data: { task: { id: "t1" } },

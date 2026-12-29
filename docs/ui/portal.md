@@ -4,13 +4,6 @@ Utility component that renders children into a DOM node outside the parent compo
 
 **Source:** `src/web/components/ui/Portal.tsx`
 
-## Props
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `children` | `ReactNode` | -- | Content to render inside the portal. |
-| `container` | `Element \| null` | `document.body` | Target DOM node. Falls back to `document.body` when omitted or `null`. |
-
 ## Behavior
 
 - **SSR-safe:** Returns `null` when `document` is not available (server-side rendering).

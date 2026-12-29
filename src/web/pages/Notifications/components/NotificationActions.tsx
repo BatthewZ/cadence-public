@@ -2,17 +2,11 @@ import { ArrowRight, Check, X } from "lucide-react";
 import type { ReactNode } from "react";
 import { type NavigateFunction } from "react-router-dom";
 
-import { type Notification } from "@/web/components/layout/NotificationPanel";
+import { type Notification } from "@/web/components/notification/NotificationPanel";
 import { type OnlineOnly } from "@/web/components/sync/use-online-only";
 import { type useNotificationMutations } from "@/web/hooks/use-notification-mutations";
 
 export interface NotificationActionsContext {
-  /**
-   * Ids of the invitations that are still pending for the signed-in user.
-   * Membership in this set is what makes the Accept button appear. It used to
-   * be an id → token map, but the pending endpoint no longer discloses tokens
-   * (audit finding 04) and acceptance is by id.
-   */
   pendingInvitationIds: Set<string>;
   isAccepting: boolean;
   acceptInvitation: (invitationId: string) => void;
@@ -41,7 +35,6 @@ export function renderNotificationActions(
     if (!notification.read && onlineOnly.online) markReadMutation.mutate(notification.id);
   };
 
-  // Invitation notifications — show Accept/Dismiss if invitation is still pending
   if (n.type === "invitation_received" && n.invitationId) {
     const invitationId = n.invitationId;
     if (pendingInvitationIds.has(invitationId)) {
@@ -71,7 +64,6 @@ export function renderNotificationActions(
     }
   }
 
-  // Task notifications — View task button
   if (
     (n.type === "task_assigned" ||
       n.type === "task_completed" ||
@@ -98,7 +90,6 @@ export function renderNotificationActions(
     }
   }
 
-  // Project member added — View project button
   if (n.type === "project_member_added" && n.projectId && n.workspaceId) {
     const slug = slugMap.get(n.workspaceId);
     if (slug) {

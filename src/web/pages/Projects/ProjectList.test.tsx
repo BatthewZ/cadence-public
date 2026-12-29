@@ -1,15 +1,11 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
 import type { WorkspaceProject } from "@/web/contexts/WorkspaceContext";
-
-// ---------------------------------------------------------------------------
-// Mocks — declared before any import that depends on them
-// ---------------------------------------------------------------------------
+import { workspaceProjectsQuery } from "@/web/lib/queries";
 
 const mockNavigate = vi.fn();
 
@@ -51,7 +47,7 @@ vi.mock("@/web/lib/auth/auth-client", () => ({
   }),
 }));
 
-const mockRefetchProjects = vi.fn();
+const PROJECTS = workspaceProjectsQuery("ws-1");
 const mockWorkspaceContextValue = {
   workspace: { id: "ws-1", name: "Test Workspace", slug: "test" },
   members: [
@@ -61,12 +57,9 @@ const mockWorkspaceContextValue = {
       role: "owner",
     },
   ],
-  teams: [],
-  projects: [] as WorkspaceProject[],
-  refetchProjects: mockRefetchProjects,
+  refetchProjects: vi.fn(),
   refetch: vi.fn(),
-  loading: false,
-  error: null,
+  projectsStatus: "ready",
 };
 
 vi.mock("@/web/contexts/WorkspaceContext", async () => {
@@ -75,12 +68,14 @@ vi.mock("@/web/contexts/WorkspaceContext", async () => {
   );
   return {
     ...actual,
-    useWorkspace: () => mockWorkspaceContextValue,
+    useWorkspace: () => ({
+      ...mockWorkspaceContextValue,
+      projects: useQuery({ ...PROJECTS, enabled: false }).data?.projects ?? [],
+    }),
   };
 });
 
-// Mock CreateProjectDialog to avoid pulling in heavy icon-map & theme deps
-vi.mock("@/web/components/ui/CreateProjectDialog", () => ({
+vi.mock("@/web/components/project/CreateProjectDialog", () => ({
   CreateProjectDialog: ({
     open,
     onClose,
@@ -98,7 +93,6 @@ vi.mock("@/web/components/ui/CreateProjectDialog", () => ({
     ) : null,
 }));
 
-// Mock IconDisplay to avoid importing the icon-map (large lucide barrel import)
 vi.mock("@/web/components/ui/IconDisplay", () => ({
   IconDisplay: ({ name }: { name: string | null | undefined }) => (
     <span data-testid="icon-display">{name ?? "fallback"}</span>
@@ -106,12 +100,8 @@ vi.mock("@/web/components/ui/IconDisplay", () => ({
 }));
 
 import { api } from "@/web/lib/api/client";
-const mockPatch = api.patch as ReturnType<typeof vi.fn>;
+const mockPatch = api.patch as Mock<(path: string, body: object) => Promise<unknown>>;
 const mockDelete = api.delete as ReturnType<typeof vi.fn>;
-
-// ---------------------------------------------------------------------------
-// Polyfills for jsdom
-// ---------------------------------------------------------------------------
 
 beforeAll(() => {
   if (!HTMLDialogElement.prototype.showModal) {
@@ -155,71 +145,44 @@ Object.defineProperty(window, "matchMedia", {
   })),
 });
 
-// Dynamically import after mocks are set up
 const { default: ProjectList } = await import("./ProjectList");
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function makeProject(overrides: Partial<WorkspaceProject> & { id: string }): WorkspaceProject {
   return {
     name: `Project ${overrides.id}`,
     status: "active",
-    description: undefined,
+    workspaceId: "ws-1",
+    description: null,
     icon: null,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
     memberCount: 3,
-    taskCount: 12,
+    taskGroupCount: 3,
     ...overrides,
   };
 }
 
-function createWrapper() {
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: 0 } },
-  });
-  return function Wrapper({ children }: { children: ReactNode }) {
-    return (
-      <MemoryRouter>
-        <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>
-      </MemoryRouter>
-    );
-  };
-}
-
 function renderProjectList(projects: WorkspaceProject[] = []) {
-  mockWorkspaceContextValue.projects = projects;
-  mockWorkspaceContextValue.loading = false;
-  mockWorkspaceContextValue.error = null;
-  const Wrapper = createWrapper();
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient.setQueryData(PROJECTS.queryKey, { projects });
   const user = userEvent.setup();
   render(
-    <Wrapper>
-      <ProjectList />
-    </Wrapper>
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <ProjectList />
+      </QueryClientProvider>
+    </MemoryRouter>
   );
   return { user };
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-/**
- * Tests for the ProjectList page, which is the primary view for browsing,
- * managing, and navigating to projects within a workspace. Regressions here
- * break project discovery, favorite toggling, archive/delete flows, and the
- * create-project entry point.
- */
 describe("ProjectList", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mockPatch.mockResolvedValue({});
+    mockPatch.mockImplementation((path: string, body: object) =>
+      Promise.resolve({ project: { ...makeProject({ id: path.split("/")[3] }), ...body } })
+    );
     mockDelete.mockResolvedValue({});
-    mockWorkspaceContextValue.loading = false;
-    mockWorkspaceContextValue.error = null;
-    mockWorkspaceContextValue.projects = [];
-    // Clear localStorage to prevent favorites leaking between tests
     localStorage.clear();
   });
 
@@ -227,16 +190,12 @@ describe("ProjectList", () => {
     vi.restoreAllMocks();
   });
 
-  // -----------------------------------------------------------------------
-  // 1. Renders project cards with name, member count, task count
-  // -----------------------------------------------------------------------
-
   describe("rendering project cards", () => {
-    it("renders a card for each project showing name, task count, and member count", () => {
+    it("renders a card for each project showing its name and member count, and no task count", () => {
       const projects = [
-        makeProject({ id: "p1", name: "Alpha", taskCount: 5, memberCount: 2 }),
-        makeProject({ id: "p2", name: "Beta", taskCount: 0, memberCount: 1 }),
-        makeProject({ id: "p3", name: "Gamma", taskCount: 1, memberCount: 1 }),
+        makeProject({ id: "p1", name: "Alpha", memberCount: 2 }),
+        makeProject({ id: "p2", name: "Beta", memberCount: 1 }),
+        makeProject({ id: "p3", name: "Gamma", memberCount: 1 }),
       ];
 
       renderProjectList(projects);
@@ -245,16 +204,9 @@ describe("ProjectList", () => {
       expect(screen.getByText("Beta")).toBeInTheDocument();
       expect(screen.getByText("Gamma")).toBeInTheDocument();
 
-      // Task counts with correct pluralization
-      expect(screen.getByText(/5 tasks/)).toBeInTheDocument();
-      expect(screen.getByText(/0 tasks/)).toBeInTheDocument();
-      expect(screen.getByText(/1 task/)).toBeInTheDocument();
-
-      // Member counts with correct pluralization
-      expect(screen.getByText(/2 members/)).toBeInTheDocument();
-      // "1 member" appears twice (p2, p3)
-      const memberTexts = screen.getAllByText(/1 member/);
-      expect(memberTexts).toHaveLength(2);
+      expect(screen.getByText("2 members")).toBeInTheDocument();
+      expect(screen.getAllByText("1 member")).toHaveLength(2);
+      expect(screen.queryByText(/tasks?\b.*member/)).not.toBeInTheDocument();
     });
 
     it("shows status badge for each project", async () => {
@@ -265,10 +217,8 @@ describe("ProjectList", () => {
 
       const { user } = renderProjectList(projects);
 
-      // Active project badge visible on the default "active" tab
       expect(screen.getByText("active")).toBeInTheDocument();
 
-      // Switch to the archived tab to see the archived project
       await user.click(screen.getByRole("tab", { name: /Archived/i }));
       expect(await screen.findByText("archived")).toBeInTheDocument();
     });
@@ -293,10 +243,6 @@ describe("ProjectList", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // 2. Empty state
-  // -----------------------------------------------------------------------
-
   describe("empty state", () => {
     it("shows empty state when no projects exist", () => {
       renderProjectList([]);
@@ -314,10 +260,6 @@ describe("ProjectList", () => {
       expect(emptyStateBtn).toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 3. "Create Project" button opens CreateProjectDialog
-  // -----------------------------------------------------------------------
 
   describe("create project dialog", () => {
     it("opens CreateProjectDialog when header button is clicked", async () => {
@@ -343,10 +285,6 @@ describe("ProjectList", () => {
       });
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 4. Project card action menu shows correct options
-  // -----------------------------------------------------------------------
 
   describe("project action menu", () => {
     it("shows correct menu items when action button is clicked", async () => {
@@ -399,22 +337,16 @@ describe("ProjectList", () => {
       const projects = [makeProject({ id: "p1", status: "archived" })];
       const { user } = renderProjectList(projects);
 
-      // Switch to the archived tab where the archived project lives
       await user.click(screen.getByRole("tab", { name: /Archived/i }));
 
       const actionBtn = await screen.findByRole("button", { name: "Project actions" });
       await user.click(actionBtn);
       await screen.findByRole("menu");
 
-      // Archived tab shows "Restore project" instead of "Archive project"
       expect(screen.getByRole("menuitem", { name: /Restore project/i })).toBeInTheDocument();
       expect(screen.queryByRole("menuitem", { name: /Archive project/i })).not.toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 5. Favorite toggle
-  // -----------------------------------------------------------------------
 
   describe("favorite toggle", () => {
     it("shows 'Add to favorites' button that toggles to 'Remove from favorites'", async () => {
@@ -433,19 +365,13 @@ describe("ProjectList", () => {
       const projects = [makeProject({ id: "p1" })];
       const { user } = renderProjectList(projects);
 
-      // Add to favorites
       await user.click(screen.getByRole("button", { name: "Add to favorites" }));
       expect(screen.getByRole("button", { name: "Remove from favorites" })).toBeInTheDocument();
 
-      // Remove from favorites
       await user.click(screen.getByRole("button", { name: "Remove from favorites" }));
       expect(screen.getByRole("button", { name: "Add to favorites" })).toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 6. Archive action
-  // -----------------------------------------------------------------------
 
   describe("archive project", () => {
     it("calls API to archive and shows success toast", async () => {
@@ -458,7 +384,9 @@ describe("ProjectList", () => {
       await user.click(screen.getByRole("menuitem", { name: /Archive project/i }));
 
       expect(mockPatch).toHaveBeenCalledWith("/api/projects/p1", { status: "archived" });
-      expect(mockToast).toHaveBeenCalledWith("Project archived", { variant: "success" });
+      await waitFor(() =>
+        expect(mockToast).toHaveBeenCalledWith("Project archived", { variant: "success" })
+      );
     });
 
     it("optimistically hides the project card", async () => {
@@ -470,14 +398,12 @@ describe("ProjectList", () => {
 
       expect(screen.getByText("To Archive")).toBeInTheDocument();
 
-      // Open action menu for the first project
       const actionBtns = screen.getAllByRole("button", { name: "Project actions" });
       await user.click(actionBtns[0]);
       await screen.findByRole("menu");
 
       await user.click(screen.getByRole("menuitem", { name: /Archive project/i }));
 
-      // The archived project should be optimistically hidden
       expect(screen.queryByText("To Archive")).not.toBeInTheDocument();
       expect(screen.getByText("Stay Visible")).toBeInTheDocument();
     });
@@ -493,21 +419,14 @@ describe("ProjectList", () => {
 
       await user.click(screen.getByRole("menuitem", { name: /Archive project/i }));
 
-      // After the rejected API call, the project should remain visible (rollback)
-      // and an error toast should be shown. The optimistic hide + rollback may
-      // batch in a single React render when the mock rejects synchronously.
       await waitFor(() => {
         expect(mockToast).toHaveBeenCalledWith("Failed to archive project", { variant: "error" });
       });
 
-      // Project should be visible after rollback
+      expect(mockToast).toHaveBeenCalledTimes(1);
       expect(screen.getByText("Rollback Project")).toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 7. Delete action shows confirmation dialog
-  // -----------------------------------------------------------------------
 
   describe("delete project", () => {
     it("clicking Delete opens confirmation dialog", async () => {
@@ -519,13 +438,11 @@ describe("ProjectList", () => {
 
       await user.click(screen.getByRole("menuitem", { name: /Delete project/i }));
 
-      // Confirmation dialog should appear with the warning text
       await waitFor(() => {
         expect(
           screen.getByText(/This will permanently delete all tasks and data/)
         ).toBeInTheDocument();
       });
-      // The project name appears in both the card and the dialog <strong> tag
       const projectNameElements = screen.getAllByText("Doomed Project");
       expect(projectNameElements.length).toBeGreaterThanOrEqual(2);
     });
@@ -534,19 +451,16 @@ describe("ProjectList", () => {
       const projects = [makeProject({ id: "p1", name: "Doomed Project" })];
       const { user } = renderProjectList(projects);
 
-      // Open dropdown and click Delete
       await user.click(screen.getByRole("button", { name: "Project actions" }));
       await screen.findByRole("menu");
       await user.click(screen.getByRole("menuitem", { name: /Delete project/i }));
 
-      // Wait for confirmation dialog
       await waitFor(() => {
         expect(
           screen.getByText(/This will permanently delete all tasks and data/)
         ).toBeInTheDocument();
       });
 
-      // Click confirm button in the dialog (waitFor needed for dialog useEffect to set open attribute)
       const confirmBtn = await waitFor(() =>
         screen.getByRole("button", { name: "Delete Project" })
       );
@@ -556,7 +470,7 @@ describe("ProjectList", () => {
         expect(mockDelete).toHaveBeenCalledWith("/api/projects/p1");
       });
       expect(mockToast).toHaveBeenCalledWith("Project deleted", { variant: "success" });
-      expect(mockRefetchProjects).toHaveBeenCalled();
+      expect(screen.queryByText("Doomed Project")).not.toBeInTheDocument();
     });
 
     it("cancelling delete does not call API", async () => {
@@ -567,14 +481,12 @@ describe("ProjectList", () => {
       await screen.findByRole("menu");
       await user.click(screen.getByRole("menuitem", { name: /Delete project/i }));
 
-      // Wait for the confirmation dialog warning text
       await waitFor(() => {
         expect(
           screen.getByText(/This will permanently delete all tasks and data/)
         ).toBeInTheDocument();
       });
 
-      // Click Cancel (waitFor needed for dialog useEffect to set open attribute)
       const cancelBtn = await waitFor(() => screen.getByRole("button", { name: "Cancel" }));
       await user.click(cancelBtn);
 
@@ -606,10 +518,6 @@ describe("ProjectList", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // 8. Rename dialog
-  // -----------------------------------------------------------------------
-
   describe("rename project", () => {
     it("opens rename dialog when Rename menu item is clicked", async () => {
       const projects = [makeProject({ id: "p1", name: "Old Name" })];
@@ -623,14 +531,11 @@ describe("ProjectList", () => {
         expect(screen.getByText("Rename Project")).toBeInTheDocument();
       });
 
-      // Should pre-populate with current name
       const input = screen.getByPlaceholderText("Project name");
       expect(input).toHaveValue("Old Name");
     });
 
     it("calls API with new name and shows success toast", async () => {
-      mockPatch.mockResolvedValue({});
-
       const projects = [makeProject({ id: "p1", name: "Old Name" })];
       const { user } = renderProjectList(projects);
 
@@ -652,13 +557,12 @@ describe("ProjectList", () => {
       await waitFor(() => {
         expect(mockPatch).toHaveBeenCalledWith("/api/projects/p1", { name: "New Name" });
       });
-      expect(mockToast).toHaveBeenCalledWith("Project renamed", { variant: "success" });
+      await waitFor(() =>
+        expect(mockToast).toHaveBeenCalledWith("Project renamed", { variant: "success" })
+      );
+      expect(screen.getByText("New Name")).toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // Breadcrumbs
-  // -----------------------------------------------------------------------
 
   describe("breadcrumbs", () => {
     it("shows workspace name and Projects breadcrumb", () => {
@@ -666,7 +570,6 @@ describe("ProjectList", () => {
 
       expect(screen.getByText("Test Workspace")).toBeInTheDocument();
 
-      // "Projects" appears in both the breadcrumb (aria-current="page") and the h3 heading
       const breadcrumbNav = screen.getByRole("navigation", { name: "Breadcrumb" });
       expect(within(breadcrumbNav).getByText("Projects")).toBeInTheDocument();
       expect(screen.getByRole("heading", { name: "Projects", level: 3 })).toBeInTheDocument();

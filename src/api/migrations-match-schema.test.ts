@@ -1,11 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * The Drizzle schema declares each foreign key's referential action, but
- * production runs whatever the SQL in `migrations/` built. `drizzle-kit`
- * drops `ON DELETE` from `ALTER TABLE ... ADD ... REFERENCES`, so the two
- * can disagree silently until a delete is blocked (or not cascaded) in prod.
- * This compares every declared foreign key against the migrated database.
- */
 
 import { is } from "drizzle-orm";
 import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";

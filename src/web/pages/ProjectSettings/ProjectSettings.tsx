@@ -1,7 +1,9 @@
 import { useNavigate } from "react-router-dom";
 
 import { Container, Stack } from "@/web/components/layout";
+import { OfflineUnavailable } from "@/web/components/sync/OfflineUnavailable";
 import { Alert, Spinner, Tabs, Text } from "@/web/components/ui";
+import { QueryErrorRetry } from "@/web/components/ui/QueryErrorRetry";
 import { useToast } from "@/web/components/ui/ToastContext";
 import { useProject } from "@/web/contexts/ProjectContext";
 import { useDocumentTitle } from "@/web/hooks/use-document-title";
@@ -14,26 +16,27 @@ import { TaskGroupsTab } from "./components/TaskGroupsTab";
 import { WebhooksTab } from "./components/WebhooksTab";
 
 export default function ProjectSettings() {
-  const { project, members, refetch, updateProject } = useProject();
+  const { project, refetch } = useProject();
   useDocumentTitle(`${project.name} — Settings`);
-  const { isProjectAdmin, isResolved } = useProjectPermissions(members);
+  const { isProjectAdmin, isResolved, rosterStatus, retryRoster } = useProjectPermissions(
+    project.id
+  );
   const { toast } = useToast();
   const navigate = useNavigate();
   const projectId = project?.id ?? "";
 
-  // Deny only once the rosters have actually arrived. Until then
-  // `isProjectAdmin` is the permissive placeholder's `false`, which is
-  // indistinguishable from a real refusal — so denying on it alone told a
-  // project admin who is not a workspace admin that they lacked permission,
-  // then silently replaced the message with the settings page a moment later.
-  // Reachable on any hard refresh straight onto this URL, which is what a
-  // bookmark or a shared link is.
   if (!isResolved) {
     return (
       <Container size="md">
-        <Stack gap="r3" className="items-center py-r5">
-          <Spinner size="lg" />
-        </Stack>
+        {rosterStatus === "failed" ? (
+          <QueryErrorRetry message="Your role in this project didn't load." onRetry={retryRoster} />
+        ) : rosterStatus === "offline" ? (
+          <OfflineUnavailable what="This project's settings page" />
+        ) : (
+          <Stack gap="r3" className="items-center py-r5">
+            <Spinner size="lg" />
+          </Stack>
+        )}
       </Container>
     );
   }
@@ -48,7 +51,6 @@ export default function ProjectSettings() {
     );
   }
 
-  // Use isProjectAdmin for theme editing as well (admins can edit themes)
   const canEditTheme = isProjectAdmin;
 
   return (
@@ -67,14 +69,7 @@ export default function ProjectSettings() {
 
           <Tabs.Panel value="general">
             <Stack gap="r3" className="pt-r3">
-              <GeneralTab
-                projectId={projectId}
-                project={project}
-                refetch={refetch}
-                updateProject={updateProject}
-                toast={toast}
-                navigate={navigate}
-              />
+              <GeneralTab project={project} toast={toast} navigate={navigate} />
             </Stack>
           </Tabs.Panel>
 
@@ -86,25 +81,20 @@ export default function ProjectSettings() {
 
           <Tabs.Panel value="taskgroups">
             <Stack gap="r3" className="pt-r3">
-              <TaskGroupsTab projectId={projectId} toast={toast} />
+              <TaskGroupsTab toast={toast} />
             </Stack>
           </Tabs.Panel>
 
           <Tabs.Panel value="webhooks">
             <Stack gap="r3" className="pt-r3">
-              <WebhooksTab projectId={projectId} toast={toast} />
+              <WebhooksTab projectId={projectId} />
             </Stack>
           </Tabs.Panel>
 
           {canEditTheme && (
             <Tabs.Panel value="appearance">
               <Stack gap="r3" className="pt-r3">
-                <AppearanceTab
-                  projectId={projectId}
-                  project={project}
-                  refetch={refetch}
-                  toast={toast}
-                />
+                <AppearanceTab project={project} toast={toast} />
               </Stack>
             </Tabs.Panel>
           )}

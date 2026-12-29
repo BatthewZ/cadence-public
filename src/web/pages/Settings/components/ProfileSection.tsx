@@ -4,9 +4,10 @@ import { updateProfileSchema } from "@/shared/schemas/user";
 import { Field, FieldError, Input, Label } from "@/web/components/form";
 import { Stack } from "@/web/components/layout";
 import { useOnlineOnly } from "@/web/components/sync/use-online-only";
-import { Alert, AvatarUpload, Button, Card, Text } from "@/web/components/ui";
+import { Alert, Button, Card, Text } from "@/web/components/ui";
 import { useFieldErrors } from "@/web/hooks/use-field-errors";
 import { updateUser, useSession } from "@/web/lib/auth/auth-client";
+import { AvatarUpload } from "@/web/pages/Settings/components/AvatarUpload";
 
 export function ProfileSection() {
   const { data: session } = useSession();

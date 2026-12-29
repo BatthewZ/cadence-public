@@ -3,10 +3,6 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
-// Mocks
-// ---------------------------------------------------------------------------
-
 const mockRequestPasswordReset = vi.fn();
 
 vi.mock("@/web/lib/auth/auth-client", () => ({
@@ -22,10 +18,6 @@ vi.mock("@/web/hooks/use-document-title", () => ({
 
 import ForgotPassword from "./ForgotPassword";
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function renderForgotPassword() {
   const user = userEvent.setup();
   render(
@@ -36,13 +28,6 @@ function renderForgotPassword() {
   return { user };
 }
 
-/**
- * Tests for the ForgotPassword page which allows users to request a
- * password reset link via email.
- *
- * Regressions here would prevent users who have forgotten their password
- * from recovering their accounts, forcing them to contact support.
- */
 describe("ForgotPassword", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -52,10 +37,6 @@ describe("ForgotPassword", () => {
   afterEach(() => {
     vi.restoreAllMocks();
   });
-
-  // -----------------------------------------------------------------------
-  // 1. Initial render
-  // -----------------------------------------------------------------------
 
   it("renders the heading, email input, and submit button", () => {
     renderForgotPassword();
@@ -72,10 +53,6 @@ describe("ForgotPassword", () => {
     expect(link).toBeInTheDocument();
     expect(link).toHaveAttribute("href", "/login");
   });
-
-  // -----------------------------------------------------------------------
-  // 2. Validation
-  // -----------------------------------------------------------------------
 
   it("shows validation error for empty email on submit", async () => {
     const { user } = renderForgotPassword();
@@ -118,10 +95,6 @@ describe("ForgotPassword", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // 3. Successful submission
-  // -----------------------------------------------------------------------
-
   it("calls requestPasswordReset with email and shows success message", async () => {
     const { user } = renderForgotPassword();
 
@@ -157,10 +130,6 @@ describe("ForgotPassword", () => {
     const link = screen.getByRole("link", { name: "Back to Sign In" });
     expect(link).toHaveAttribute("href", "/login");
   });
-
-  // -----------------------------------------------------------------------
-  // 4. Error handling
-  // -----------------------------------------------------------------------
 
   it("displays server-side error from requestPasswordReset response", async () => {
     mockRequestPasswordReset.mockResolvedValue({
@@ -201,10 +170,6 @@ describe("ForgotPassword", () => {
       expect(screen.getByText("Network error. Please try again.")).toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // 5. Loading state
-  // -----------------------------------------------------------------------
 
   it("disables submit button and shows loading text during submission", async () => {
     let resolveReset!: (value: { error: null }) => void;

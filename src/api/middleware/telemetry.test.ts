@@ -96,7 +96,6 @@ describe("telemetryMiddleware", () => {
 
   it("includes requestId from upstream middleware", async () => {
     const app = new Hono();
-    // Simulate requestId middleware setting the value before telemetry runs
     app.use("*", async (c, next) => {
       c.set("requestId" as never, "req-abc-123");
       await next();

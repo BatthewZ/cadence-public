@@ -7,45 +7,12 @@ Animated tab bar with a sliding active indicator and panel crossfade. Built as a
 
 ## Compound API
 
-| Component     | Element    | Purpose                              |
-| ------------- | ---------- | ------------------------------------ |
-| `Tabs`        | `<div>`    | Root provider. Manages active state. |
-| `Tabs.List`   | `<div>`    | Tab bar container with `role="tablist"` and sliding indicator. |
-| `Tabs.Tab`    | `<button>` | Individual tab trigger with `role="tab"`. |
-| `Tabs.Panel`  | `<div>`    | Content panel with `role="tabpanel"`. Mounts/unmounts with fade animation. |
-
-## Props
-
-### Tabs (root)
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `defaultValue` | `string` | **required** | Initially active tab key (uncontrolled). |
-| `value` | `string` | -- | Active tab key (controlled mode). |
-| `onValueChange` | `(value: string) => void` | -- | Callback when active tab changes. |
-| `variant` | `"underline" \| "pill" \| "enclosed"` | `"underline"` | Visual style of the tab bar and indicator. |
-| `className` | `string` | -- | Additional CSS classes on root `<div>`. |
-
-### Tabs.List
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `className` | `string` | -- | Additional CSS classes on the tab bar. |
-
-### Tabs.Tab
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `value` | `string` | **required** | Unique key linking the tab to its panel. |
-| `disabled` | `boolean` | `false` | Disables the tab. |
-| `className` | `string` | -- | Additional CSS classes on the tab button. |
-
-### Tabs.Panel
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `value` | `string` | **required** | Key matching the corresponding `Tabs.Tab`. |
-| `className` | `string` | -- | Additional CSS classes on the panel. |
+| Component    | Element    | Purpose                                                                    |
+| ------------ | ---------- | -------------------------------------------------------------------------- |
+| `Tabs`       | `<div>`    | Root provider. Manages active state.                                       |
+| `Tabs.List`  | `<div>`    | Tab bar container with `role="tablist"` and sliding indicator.             |
+| `Tabs.Tab`   | `<button>` | Individual tab trigger with `role="tab"`.                                  |
+| `Tabs.Panel` | `<div>`    | Content panel with `role="tabpanel"`. Mounts/unmounts with fade animation. |
 
 ## Variants
 
@@ -69,12 +36,12 @@ The `.tabs-list` element carries `data-scroll-left` and `data-scroll-right` attr
 
 ## Keyboard Navigation
 
-| Key | Behavior |
-| --- | --- |
-| `ArrowRight` | Move focus to the next tab (wraps). |
-| `ArrowLeft` | Move focus to the previous tab (wraps). |
-| `Home` | Move focus to the first tab. |
-| `End` | Move focus to the last tab. |
+| Key          | Behavior                                |
+| ------------ | --------------------------------------- |
+| `ArrowRight` | Move focus to the next tab (wraps).     |
+| `ArrowLeft`  | Move focus to the previous tab (wraps). |
+| `Home`       | Move focus to the first tab.            |
+| `End`        | Move focus to the last tab.             |
 
 Tabs auto-activate on focus (WAI-ARIA recommended pattern). Disabled tabs are skipped.
 
@@ -102,7 +69,7 @@ import { Tabs } from "@/web/components/ui/Tabs";
   <Tabs.Panel value="overview">Overview content here.</Tabs.Panel>
   <Tabs.Panel value="analytics">Analytics content here.</Tabs.Panel>
   <Tabs.Panel value="settings">Settings content here.</Tabs.Panel>
-</Tabs>
+</Tabs>;
 ```
 
 ### Pill Variant
@@ -166,7 +133,9 @@ function ControlledTabs() {
 <Tabs defaultValue="general">
   <Tabs.List>
     <Tabs.Tab value="general">General</Tabs.Tab>
-    <Tabs.Tab value="billing" disabled>Billing</Tabs.Tab>
+    <Tabs.Tab value="billing" disabled>
+      Billing
+    </Tabs.Tab>
     <Tabs.Tab value="team">Team</Tabs.Tab>
   </Tabs.List>
 

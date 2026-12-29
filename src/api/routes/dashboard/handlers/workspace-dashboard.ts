@@ -4,82 +4,39 @@ import type { Context } from "hono";
 import { user as userTable } from "../../../../db/schema/auth";
 import { project, projectMember } from "../../../../db/schema/project";
 import { task } from "../../../../db/schema/task";
+import { OVERDUE_LIST_LIMIT } from "../../../../shared/constants/dashboard";
+import { startOfUtcDay } from "../../../../shared/lib/calendar-day";
 import type { AppEnv } from "../../../env";
+import { logError } from "../../../lib/log-path";
 import { requireParam } from "../../../lib/params";
-import { tokenProjectScopeFilter } from "../../../middleware/authorize";
+import { visibleProjectsFilter } from "../../../middleware/authorize";
 import {
   costAggregationColumns,
   emptyCostAggregation,
   emptyTaskCounts,
-  isElevatedRole,
   taskCountColumns,
+  withDueDate,
 } from "./helpers";
 
-/**
- * GET /workspaces/:workspaceId/dashboard
- *
- * Returns an array of projects in the workspace with task count breakdowns
- * by status and total member count per project.
- *
- * Every one of the eight queries below is filtered by the SAME `inWorkspace`
- * predicate, which folds in the caller's PAT project narrowing
- * (`tokenProjectScopeFilter`). Composing it once into `inWorkspace` rather
- * than bolting it onto each query individually is the point: this handler
- * returns rolled-up numbers (task counts, cost totals, per-member workload)
- * where a single unfiltered query would leak an unselected project's data as
- * an *aggregate* — a leak no post-hoc row filter could undo, and one that no
- * amount of eyeballing the response would reveal.
- *
- * For cookie sessions and `projectScope: "all"` tokens the filter is
- * `undefined`, Drizzle drops it, and the SQL is exactly what it was before.
- */
 export async function workspaceDashboard(c: Context<AppEnv>) {
   const db = c.get("db");
   const workspaceId = requireParam(c, "workspaceId");
-  const user = c.get("user")!;
-  const membership = c.get("workspaceMembership")!;
-  const isElevated = isElevatedRole(membership.role);
 
-  // Helper: builds the projectMember join condition for non-elevated users
-  const memberScope = () =>
-    and(eq(projectMember.projectId, project.id), eq(projectMember.userId, user.id));
+  const visible = and(eq(project.workspaceId, workspaceId), visibleProjectsFilter(c, project.id));
+  const visibleActive = and(visible, eq(project.status, "active"));
 
-  // Common filters reused across dashboard queries. `inWorkspace` carries the
-  // PAT project narrowing so no query below can forget it.
-  const inWorkspace = and(
-    eq(project.workspaceId, workspaceId),
-    tokenProjectScopeFilter(c, project.id)
-  );
-  const isActiveProject = eq(project.status, "active");
+  const projectsQuery = db
+    .select({
+      id: project.id,
+      name: project.name,
+      status: project.status,
+      ...taskCountColumns,
+    })
+    .from(project)
+    .leftJoin(task, eq(task.projectId, project.id))
+    .where(visible)
+    .groupBy(project.id, project.name, project.status);
 
-  const now = new Date();
-
-  // --- Build all independent queries (deferred execution) ---
-
-  // Projects with task counts
-  const projectColumns = {
-    id: project.id,
-    name: project.name,
-    status: project.status,
-    ...taskCountColumns,
-  };
-
-  const projectsQuery = isElevated
-    ? db
-        .select(projectColumns)
-        .from(project)
-        .leftJoin(task, eq(task.projectId, project.id))
-        .where(inWorkspace)
-        .groupBy(project.id, project.name, project.status)
-    : db
-        .select(projectColumns)
-        .from(project)
-        .innerJoin(projectMember, memberScope())
-        .leftJoin(task, eq(task.projectId, project.id))
-        .where(inWorkspace)
-        .groupBy(project.id, project.name, project.status);
-
-  // Member counts per project
   const memberCountsQuery = db
     .select({
       projectId: projectMember.projectId,
@@ -87,41 +44,26 @@ export async function workspaceDashboard(c: Context<AppEnv>) {
     })
     .from(projectMember)
     .innerJoin(project, eq(projectMember.projectId, project.id))
-    .where(inWorkspace)
+    .where(visible)
     .groupBy(projectMember.projectId);
 
-  // Workspace-wide task counts
-  const taskCountsBase = db
+  const taskCountsQuery = db
     .select(taskCountColumns)
     .from(task)
-    .innerJoin(project, eq(task.projectId, project.id));
+    .innerJoin(project, eq(task.projectId, project.id))
+    .where(visibleActive);
 
-  const taskCountsQuery = isElevated
-    ? taskCountsBase.where(and(inWorkspace, isActiveProject))
-    : taskCountsBase
-        .innerJoin(projectMember, memberScope())
-        .where(and(inWorkspace, isActiveProject));
-
-  // Priority breakdown (active tasks only)
-  const priorityBase = db
+  const priorityQuery = db
     .select({
       priority: task.priority,
       count: count(),
     })
     .from(task)
-    .innerJoin(project, eq(task.projectId, project.id));
+    .innerJoin(project, eq(task.projectId, project.id))
+    .where(and(visibleActive, eq(task.completed, false)))
+    .groupBy(task.priority);
 
-  const priorityQuery = isElevated
-    ? priorityBase
-        .where(and(inWorkspace, isActiveProject, eq(task.completed, false)))
-        .groupBy(task.priority)
-    : priorityBase
-        .innerJoin(projectMember, memberScope())
-        .where(and(inWorkspace, isActiveProject, eq(task.completed, false)))
-        .groupBy(task.priority);
-
-  // Tasks per member (active tasks only)
-  const workloadBase = db
+  const workloadQuery = db
     .select({
       id: userTable.id,
       name: userTable.name,
@@ -130,22 +72,13 @@ export async function workspaceDashboard(c: Context<AppEnv>) {
     })
     .from(task)
     .innerJoin(project, eq(task.projectId, project.id))
-    .innerJoin(userTable, eq(task.assigneeId, userTable.id));
+    .innerJoin(userTable, eq(task.assigneeId, userTable.id))
+    .where(and(visibleActive, eq(task.completed, false)))
+    .groupBy(userTable.id, userTable.name, userTable.image);
 
-  const workloadQuery = isElevated
-    ? workloadBase
-        .where(and(inWorkspace, isActiveProject, eq(task.completed, false)))
-        .groupBy(userTable.id, userTable.name, userTable.image)
-    : workloadBase
-        .innerJoin(projectMember, memberScope())
-        .where(and(inWorkspace, isActiveProject, eq(task.completed, false)))
-        .groupBy(userTable.id, userTable.name, userTable.image);
-
-  // Overdue tasks (past due, incomplete, max 20)
-  // Explicit SQL aliases avoid column-name collisions (task.id vs project.id,
-  // project.name vs user.name) that break Drizzle's D1 batch result mapping.
-  const overdueBase = db
+  const overdueQuery = db
     .select({
+      // Not plain columns: D1 batch results merge same-named columns (task.id/project.id, project.name/user.name).
       id: sql<string>`${task.id}`.as("task_id"),
       title: task.title,
       priority: task.priority,
@@ -157,26 +90,19 @@ export async function workspaceDashboard(c: Context<AppEnv>) {
     })
     .from(task)
     .innerJoin(project, eq(task.projectId, project.id))
-    .leftJoin(userTable, eq(task.assigneeId, userTable.id));
+    .leftJoin(userTable, eq(task.assigneeId, userTable.id))
+    .where(
+      and(
+        visibleActive,
+        isNotNull(task.dueDate),
+        lt(task.dueDate, startOfUtcDay()),
+        eq(task.completed, false)
+      )
+    )
+    .orderBy(task.dueDate, task.id)
+    .limit(OVERDUE_LIST_LIMIT);
 
-  const overdueConditions = and(
-    inWorkspace,
-    isActiveProject,
-    isNotNull(task.dueDate),
-    lt(task.dueDate, now),
-    eq(task.completed, false)
-  );
-
-  const overdueQuery = isElevated
-    ? overdueBase.where(overdueConditions).orderBy(task.dueDate).limit(20)
-    : overdueBase
-        .innerJoin(projectMember, memberScope())
-        .where(overdueConditions)
-        .orderBy(task.dueDate)
-        .limit(20);
-
-  // Archived / completed project summary
-  const archivedSummaryBase = db
+  const archivedSummaryQuery = db
     .select({
       status: project.status,
       projectCount: sql<number>`COUNT(DISTINCT ${project.id})`,
@@ -184,18 +110,10 @@ export async function workspaceDashboard(c: Context<AppEnv>) {
       completedTasks: sql<number>`COUNT(CASE WHEN ${task.completed} = 1 THEN 1 END)`,
     })
     .from(project)
-    .leftJoin(task, eq(task.projectId, project.id));
+    .leftJoin(task, eq(task.projectId, project.id))
+    .where(and(visible, ne(project.status, "active")))
+    .groupBy(project.status);
 
-  const archivedSummaryQuery = isElevated
-    ? archivedSummaryBase
-        .where(and(inWorkspace, ne(project.status, "active")))
-        .groupBy(project.status)
-    : archivedSummaryBase
-        .innerJoin(projectMember, memberScope())
-        .where(and(inWorkspace, ne(project.status, "active")))
-        .groupBy(project.status);
-
-  // --- Execute all 7 independent queries in a single D1 round-trip ---
   const [
     projects,
     memberCounts,
@@ -230,27 +148,16 @@ export async function workspaceDashboard(c: Context<AppEnv>) {
     memberCount: memberCountMap.get(p.id) ?? 0,
   }));
 
-  // --- Workspace-wide cost aggregation (supplementary — partial data acceptable) ---
-  const costBase = db
-    .select(costAggregationColumns)
-    .from(task)
-    .innerJoin(project, eq(task.projectId, project.id));
-
-  const costQuery = isElevated
-    ? costBase.where(and(inWorkspace, isActiveProject))
-    : costBase.innerJoin(projectMember, memberScope()).where(and(inWorkspace, isActiveProject));
-
   let costAggregation = emptyCostAggregation;
   try {
-    const costRows = await costQuery;
+    const costRows = await db
+      .select(costAggregationColumns)
+      .from(task)
+      .innerJoin(project, eq(task.projectId, project.id))
+      .where(visibleActive);
     costAggregation = costRows[0] ?? emptyCostAggregation;
   } catch (error) {
-    console.error(
-      "Failed to fetch cost aggregation for workspace dashboard:",
-      { workspaceId },
-      error
-    );
-    // Non-fatal: return the rest of the dashboard with zeroed cost data
+    logError("Failed to fetch cost aggregation for workspace dashboard", { workspaceId }, error, c);
   }
 
   return c.json({
@@ -258,7 +165,7 @@ export async function workspaceDashboard(c: Context<AppEnv>) {
     taskCounts,
     priorityBreakdown,
     tasksPerMember,
-    overdueTasks,
+    overdueTasks: overdueTasks.map(withDueDate),
     costAggregation,
     archivedSummary,
   });

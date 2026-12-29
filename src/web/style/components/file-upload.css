@@ -1,8 +1,3 @@
-/* ------------------------------------------------------------------ */
-/*  FileUpload                                                         */
-/* ------------------------------------------------------------------ */
-
-/* Dropzone container */
 .file-upload {
   position: relative;
   display: flex;
@@ -31,38 +26,26 @@
   outline-offset: 2px;
   border-radius: var(--RADIUS-MD);
 }
-
-/* Drag-over state */
 .file-upload--drag-over {
   border-color: var(--C-BORDER-FOCUS);
   background-color: var(--C-SURFACE-2);
 }
-
-/* Uploading state */
 .file-upload--uploading {
   pointer-events: none;
 }
-
-/* Success state */
 .file-upload--success {
   border-color: var(--C-STATUS-SUCCESS);
   background-color: var(--C-STATUS-SUCCESS-BG);
 }
-
-/* Error state */
 .file-upload--error {
   border-color: var(--C-STATUS-ERROR);
   background-color: var(--C-STATUS-ERROR-BG);
 }
-
-/* Disabled state */
 .file-upload--disabled {
   opacity: 0.5;
   cursor: not-allowed;
   pointer-events: none;
 }
-
-/* Icon */
 .file-upload__icon {
   color: var(--C-TEXT-MUTED);
   transition: color var(--MOTION-DURATION-SHIFT) var(--MOTION-EASE-SHIFT);
@@ -79,8 +62,6 @@
 .file-upload--error .file-upload__icon {
   color: var(--C-STATUS-ERROR);
 }
-
-/* Text */
 .file-upload__text {
   text-align: center;
   font-size: var(--BodyText-2);
@@ -92,16 +73,12 @@
   font-weight: var(--Semibold-Weight);
   color: var(--C-ACCENT);
 }
-
-/* Hint / constraint text */
 .file-upload__hint {
   font-size: var(--BodyText-3);
   line-height: var(--BodyText-3-line-height);
   color: var(--C-TEXT-MUTED);
   text-align: center;
 }
-
-/* Error message */
 .file-upload__error {
   font-size: var(--BodyText-3);
   line-height: var(--BodyText-3-line-height);
@@ -109,8 +86,6 @@
   text-align: center;
   font-weight: var(--Semibold-Weight);
 }
-
-/* Success message */
 .file-upload__success {
   font-size: var(--BodyText-3);
   line-height: var(--BodyText-3-line-height);
@@ -118,8 +93,6 @@
   text-align: center;
   font-weight: var(--Semibold-Weight);
 }
-
-/* Hidden file input */
 .file-upload__input {
   position: absolute;
   inset: 0;
@@ -132,10 +105,6 @@
 .file-upload--disabled .file-upload__input {
   cursor: not-allowed;
 }
-
-/* ------------------------------------------------------------------ */
-/*  Reduced motion                                                     */
-/* ------------------------------------------------------------------ */
 
 @media (prefers-reduced-motion: reduce) {
   .file-upload {

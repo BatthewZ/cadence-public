@@ -28,12 +28,12 @@ Tokens are issued in the form:
 cdn_pat_<43 base64url characters>
 ```
 
-| Component | Purpose |
-| --- | --- |
-| `cdn_pat_` prefix | Identifies the secret as a Cadence PAT. Allows cheap pre-hash rejection of malformed strings and enables secret-scanning tools (GitHub, Gitleaks, etc.) to detect leaks. |
-| 43-char body | 32 bytes of CSPRNG output (`crypto.getRandomValues`, `TOKEN_RANDOM_BYTES`) encoded as unpadded base64url — 43 characters carrying the full **256 bits** of entropy, well above any brute-force concern. Calendar feed tokens (`cdn_cal_`) are minted by the same function with the same entropy and a different prefix, so a leaked feed URL can never authenticate an API call. |
-| `tokenPrefix` (UI only) | The first 12 characters of the plaintext (e.g. `cdn_pat_a4kZ`). Stored alongside the hash and shown in the UI so users can identify a token without seeing the secret. |
-| `tokenHash` (DB) | `HMAC-SHA256(TOKEN_HASH_PEPPER, plaintext)` stored as hex. The plaintext is **never** persisted, and the pepper lives only in the server's env binding, so a database exfil yields neither plaintext nor a verifiable-offline hash. |
+| Component               | Purpose                                                                                                                                                                                                                                                                                                                                                                          |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cdn_pat_` prefix       | Identifies the secret as a Cadence PAT. Allows cheap pre-hash rejection of malformed strings and enables secret-scanning tools (GitHub, Gitleaks, etc.) to detect leaks.                                                                                                                                                                                                         |
+| 43-char body            | 32 bytes of CSPRNG output (`crypto.getRandomValues`, `TOKEN_RANDOM_BYTES`) encoded as unpadded base64url — 43 characters carrying the full **256 bits** of entropy, well above any brute-force concern. Calendar feed tokens (`cdn_cal_`) are minted by the same function with the same entropy and a different prefix, so a leaked feed URL can never authenticate an API call. |
+| `tokenPrefix` (UI only) | The first 12 characters of the plaintext (e.g. `cdn_pat_a4kZ`). Stored alongside the hash and shown in the UI so users can identify a token without seeing the secret.                                                                                                                                                                                                           |
+| `tokenHash` (DB)        | `HMAC-SHA256(TOKEN_HASH_PEPPER, plaintext)` stored as hex. The plaintext is **never** persisted, and the pepper lives only in the server's env binding, so a database exfil yields neither plaintext nor a verifiable-offline hash.                                                                                                                                              |
 
 The plaintext is shown to the user exactly once — at creation — and never again. If they lose it, an owner or admin rotates it (same user only) or revokes it and mints a replacement.
 
@@ -65,27 +65,27 @@ Two families sit outside the grammar, in opposite directions:
 - **Account-level endpoints carry no scope**, because they carry no workspace data: `GET /api/me` (your own profile), `GET /api/legal/tos-status` and `POST /api/legal/accept-tos`, and the `/api/unsplash/*` image-search proxy. A token of any shape reaches these as its owning human.
 - **A small set rejects PAT auth outright**, no scope combination permitted — see [PATs cannot manage other tokens](#pats-cannot-manage-other-tokens) for the list and the rule behind it.
 
-| Scope | Grants |
-| --- | --- |
-| `workspace:read` | Read workspace metadata, list members, poll `GET /workspaces/{id}/freshness`, and run the full workspace export (`GET /workspaces/{id}/export` — also owner/admin only, rate-limited to 5/hour, and audited) |
-| `workspace:write` | Update workspace settings, delete a workspace (there is no `workspace:delete`), manage members, and run a workspace import |
-| `project:read` | List and read projects, export a project to CSV, and read the endpoints whose body carries project-entity fields — `GET /workspaces/{id}/search` (the `projects` half of the result) and both dashboards |
-| `project:write` | Create and update projects |
-| `project:delete` | Delete projects |
-| `task:read` | List and read tasks, plus everything derived from them: both dashboards, `my-tasks`, `upcoming`, every activity feed, the task half of search, and the notification inbox |
-| `task:write` | Create and update tasks, and mutate notification state (mark read, mark-all-read, delete a notification) |
-| `task:delete` | Delete tasks |
-| `label:read` | List labels |
-| `label:write` | Create, update, and delete labels |
-| `attachment:read` | Download attachments — both the metadata routes under `/tasks/{id}/attachments` and the file-serving route that streams the bytes (`GET /api/uploads/{purpose}/{userId}/{filename}`, which also covers task/project cover images and avatars) |
-| `attachment:write` | Upload and delete attachments, upload an avatar, and delete a stored upload |
-| `team:read` | List teams |
-| `team:write` | Create and update teams |
+| Scope              | Grants                                                                                                                                                                                                                                                                                                                  |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workspace:read`   | Read workspace metadata, list members, poll `GET /workspaces/{id}/freshness`, and run the full workspace export (`GET /workspaces/{id}/export` — also owner/admin only, rate-limited to 5/hour, and audited)                                                                                                            |
+| `workspace:write`  | Update workspace settings, delete a workspace (there is no `workspace:delete`), manage members, and run a workspace import                                                                                                                                                                                              |
+| `project:read`     | List and read projects, export a project to CSV, and read the endpoints whose body carries project-entity fields — `GET /workspaces/{id}/search` (the `projects` half of the result) and both dashboards                                                                                                                |
+| `project:write`    | Create and update projects                                                                                                                                                                                                                                                                                              |
+| `project:delete`   | Delete projects                                                                                                                                                                                                                                                                                                         |
+| `task:read`        | List and read tasks, plus everything derived from them: both dashboards, `my-tasks`, `upcoming`, every activity feed, the task half of search, and the notification inbox                                                                                                                                               |
+| `task:write`       | Create and update tasks, and mutate notification state (mark read, mark-all-read, delete a notification)                                                                                                                                                                                                                |
+| `task:delete`      | Delete tasks                                                                                                                                                                                                                                                                                                            |
+| `label:read`       | List labels                                                                                                                                                                                                                                                                                                             |
+| `label:write`      | Create, update, and delete labels                                                                                                                                                                                                                                                                                       |
+| `attachment:read`  | Download attachments — both the metadata routes under `/tasks/{id}/attachments` and the file-serving route that streams the bytes (`GET /api/uploads/{purpose}/{userId}/{filename}`, which also covers task/project cover images and avatars)                                                                           |
+| `attachment:write` | Upload and delete attachments, upload an avatar, and delete a stored upload                                                                                                                                                                                                                                             |
+| `team:read`        | List teams                                                                                                                                                                                                                                                                                                              |
+| `team:write`       | Create and update teams                                                                                                                                                                                                                                                                                                 |
 | `invitation:write` | Create and revoke workspace invitations. There is no `invitation:read` in v1, so `GET /workspaces/{id}/invitations` is gated on the owner/admin role alone. **Not** accepting an invitation, not reading an invite link, and not listing your own pending invitations — all three refuse PATs whatever scopes they hold |
-| `webhook:read` | List webhooks |
-| `webhook:write` | Manage webhooks |
-| `read:*` | Aggregate — grants every `*:read` scope. **Does not include any `*:delete` scope.** |
-| `write:*` | Aggregate — grants every `*:write` scope. **It does not grant reads** — pair it with `read:*` (or the individual `*:read` scopes) for a token that both reads and writes. **Does not include any `*:delete` scope.** |
+| `webhook:read`     | List webhooks                                                                                                                                                                                                                                                                                                           |
+| `webhook:write`    | Manage webhooks                                                                                                                                                                                                                                                                                                         |
+| `read:*`           | Aggregate — grants every `*:read` scope. **Does not include any `*:delete` scope.**                                                                                                                                                                                                                                     |
+| `write:*`          | Aggregate — grants every `*:write` scope. **It does not grant reads** — pair it with `read:*` (or the individual `*:read` scopes) for a token that both reads and writes. **Does not include any `*:delete` scope.**                                                                                                    |
 
 **Delete scopes are never granted by aggregates.** Only two exist in the v1 grammar — `project:delete` and `task:delete` — and neither is implied by `read:*` or `write:*`; each must be ticked individually. This is deliberate: destructive operations on the two resources that carry the most data should never be granted by a wildcard. Every other resource folds deletion into its `:write` scope (deleting a label needs `label:write`, deleting an attachment or an upload needs `attachment:write`, deleting a workspace needs `workspace:write`), because there is no separate `:delete` scope to require.
 
@@ -93,19 +93,19 @@ Unknown scopes encountered on read are preserved for forward compatibility but i
 
 ### Aggregate and cross-resource endpoints
 
-Most endpoints sit under an obvious resource: `/tasks/...` needs `task:*`, `/teams/...` needs `team:*`. A handful read *across* resources, so which scope they demand is a judgement call rather than a reading of the URL. It is made by asking what the response body actually contains, and the answer is fixed here so integrations can predict it.
+Most endpoints sit under an obvious resource: `/tasks/...` needs `task:*`, `/teams/...` needs `team:*`. A handful read _across_ resources, so which scope they demand is a judgement call rather than a reading of the URL. It is made by asking what the response body actually contains, and the answer is fixed here so integrations can predict it.
 
-| Endpoint | Required scope(s) | Why |
-| --- | --- | --- |
-| `GET /workspaces/{id}/dashboard` | `task:read` **and** `project:read` | The body is a task rollup (counts, cost totals, per-member workload, overdue task titles/due dates/assignees) *plus* a project collection equivalent to `GET /workspaces/{id}/projects`. Both resources are genuinely present, so both scopes are required |
-| `GET /projects/{id}/dashboard` | `task:read` **and** `project:read` | Same task rollup, plus `budget` — a project field. `task:read` alone would read the project's budget through a task endpoint |
-| `GET /workspaces/{id}/dashboard/my-tasks` | `task:read` | Task rows only. The `projectName` on each row is a denormalised label on a task the token may already read, not the project resource |
-| `GET /workspaces/{id}/dashboard/upcoming` | `task:read` | Same — task rows, bucketed by due date |
-| `GET /workspaces/{id}/activity`, `GET /projects/{id}/activity` | `task:read` | A change feed over tasks, carrying the literal `oldValue`/`newValue` text of task fields. Matches `GET /tasks/{id}/activity`, so a change feed is a task read at every level it is offered |
-| `GET /workspaces/{id}/search` | `task:read` **and** `project:read` | Returns `{ projects, tasks }` — two first-class resources, each a full entity representation. Gating on one scope would leave the other resource searchable by a token that may not read it |
-| `GET /notifications`, `GET /notifications/unread-count` | `task:read` | There is no `notification:*` scope, and inventing one would fork the vocabulary for what is really a view over task activity: the producers copy the assigned task's title, the completed task's title, and a 200-character excerpt of the mentioning comment verbatim into `title`/`body`. So the inbox takes the scope of the data it exposes — the same reasoning that puts saved views under `project:*` |
-| `PATCH /notifications/{id}/read`, `POST /notifications/mark-all-read`, `DELETE /notifications/{id}` | `task:write` | Durable mutations of inbox state the human relies on — `mark-all-read` can bury every unread notice they have. `task:delete` is deliberately **not** required for the delete: removing a notification is not removing a task, and the heightened scope stays reserved for real task deletion |
-| `GET /uploads/{purpose}/{userId}/{filename}` | `attachment:read` | One path serves four kinds of bytes — task attachments, task covers, project covers and avatars — so the scope follows the bytes rather than the URL. Per-resource authorization (which task/project owns this object) is a separate question from capability, and both are asked: a token that may reach a file still has to say it wants file access. The avatar purpose is included deliberately rather than exempted, so the capability layer holds no per-purpose branch |
+| Endpoint                                                                                            | Required scope(s)                  | Why                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| --------------------------------------------------------------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /workspaces/{id}/dashboard`                                                                    | `task:read` **and** `project:read` | The body is a task rollup (counts, cost totals, per-member workload, overdue task titles/due dates/assignees) _plus_ a project collection equivalent to `GET /workspaces/{id}/projects`. Both resources are genuinely present, so both scopes are required                                                                                                                                                                                                                    |
+| `GET /projects/{id}/dashboard`                                                                      | `task:read` **and** `project:read` | Same task rollup, plus `budget` — a project field. `task:read` alone would read the project's budget through a task endpoint                                                                                                                                                                                                                                                                                                                                                  |
+| `GET /workspaces/{id}/dashboard/my-tasks`                                                           | `task:read`                        | Task rows only. The `projectName` on each row is a denormalised label on a task the token may already read, not the project resource                                                                                                                                                                                                                                                                                                                                          |
+| `GET /workspaces/{id}/dashboard/upcoming`                                                           | `task:read`                        | Same — task rows, bucketed by due date                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `GET /workspaces/{id}/activity`, `GET /projects/{id}/activity`                                      | `task:read`                        | A change feed over tasks, carrying the literal `oldValue`/`newValue` text of task fields. Matches `GET /tasks/{id}/activity`, so a change feed is a task read at every level it is offered                                                                                                                                                                                                                                                                                    |
+| `GET /workspaces/{id}/search`                                                                       | `task:read` **and** `project:read` | Returns `{ projects, tasks }` — two first-class resources, each a full entity representation. Gating on one scope would leave the other resource searchable by a token that may not read it                                                                                                                                                                                                                                                                                   |
+| `GET /notifications`, `GET /notifications/unread-count`                                             | `task:read`                        | There is no `notification:*` scope, and inventing one would fork the vocabulary for what is really a view over task activity: the producers copy the assigned task's title, the completed task's title, and a 200-character excerpt of the mentioning comment verbatim into `title`/`body`. So the inbox takes the scope of the data it exposes — the same reasoning that puts saved views under `project:*`                                                                  |
+| `PATCH /notifications/{id}/read`, `POST /notifications/mark-all-read`, `DELETE /notifications/{id}` | `task:write`                       | Durable mutations of inbox state the human relies on — `mark-all-read` can bury every unread notice they have. `task:delete` is deliberately **not** required for the delete: removing a notification is not removing a task, and the heightened scope stays reserved for real task deletion                                                                                                                                                                                  |
+| `GET /uploads/{purpose}/{userId}/{filename}`                                                        | `attachment:read`                  | One path serves four kinds of bytes — task attachments, task covers, project covers and avatars — so the scope follows the bytes rather than the URL. Per-resource authorization (which task/project owns this object) is a separate question from capability, and both are asked: a token that may reach a file still has to say it wants file access. The avatar purpose is included deliberately rather than exempted, so the capability layer holds no per-purpose branch |
 
 `read:*` covers every read above and `write:*` covers the notification mutations, so a broadly-scoped integration needs no special handling. Only narrowly-scoped tokens have to opt in to the second scope where two are listed.
 
@@ -115,59 +115,61 @@ Most endpoints sit under an obvious resource: `/tasks/...` needs `task:*`, `/tea
 
 Each token has a project scope, modeled on GitHub fine-grained PATs:
 
-| Mode | Behavior |
-| --- | --- |
-| **All projects** | The token can access any project in the workspace that the owning user can access. |
+| Mode                  | Behavior                                                                                                                                                                                                                                                                                                                 |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **All projects**      | The token can access any project in the workspace that the owning user can access.                                                                                                                                                                                                                                       |
 | **Selected projects** | The token can access only the projects whose IDs are in its `projectIds` list. Maximum 50 projects per token. Requests naming another project return `403 Forbidden` (file downloads return a uniform `404` — see [group 1](#what-selected-projects-covers)); workspace-level list endpoints filter instead of refusing. |
 
 Use selected-project scoping to limit blast radius. A Slackbot that only posts updates for one team's project does not need access to the rest of the workspace — give it a token scoped to that single project. If the bot's secret ever leaks, the projects outside its list stay out of reach for **reading project content**: their tasks, labels, activity, attachments, notifications and webhooks are all filtered or refused, and the token cannot register a webhook that would forward their events elsewhere.
 
-That is a precise claim, not a blanket one. Read [What "selected projects" covers](#what-selected-projects-covers) before you rely on it — it lists every endpoint, names the three workspace-level surfaces the boundary deliberately does **not** cover, and names the one where it does not currently hold.
+That is a precise claim, not a blanket one. Read [What "selected projects" covers](#what-selected-projects-covers) before you rely on it — it lists every endpoint, and names the three workspace-level surfaces the boundary deliberately does **not** cover.
 
 Project scope is checked **after** scope and role checks. A token with `task:write` but no access to project X cannot create tasks in project X, even if the owning user can.
 
 ### What "selected projects" covers
 
-Endpoints fall into three groups, and the reasoning for each placement is given below because it is a design decision rather than an accident. A fourth, shorter list follows the three: the surfaces project scope does **not** narrow — three by design, and one [known gap](#known-gap-delete-uploadsid).
+Endpoints fall into three groups, and the reasoning for each placement is given below because it is a design decision rather than an accident. A fourth, shorter list follows: the three surfaces project scope does **not** narrow, by design.
 
 **1. Endpoints addressed by project or task — the token is refused (`403`).**
 
 Anything under `/projects/{projectId}`, `/tasks/{taskId}`, `/subtasks/{subtaskId}`, `/comments/{commentId}` or `/task-groups/{taskGroupId}` resolves the owning project and evaluates `tokenAllowsProject`. A project outside the list answers a bare `403 Forbidden` — the same body a non-member gets, so the response never reveals whether the project exists.
 
-`GET /uploads/{purpose}/{userId}/{filename}` belongs to this group even though its URL names no project: it resolves the owning task or project from the stored object and evaluates the same predicate. Its denial is the one deliberate exception to the `403` convention — every authorization failure there answers a uniform `404 File not found`, matching a genuinely missing object. These URLs are unguessable capabilities rather than ids a caller could have obtained from a listing, so `403` would confirm that a named object exists and belongs to someone else.
+`GET /uploads/{purpose}/{userId}/{filename}` belongs to this group even though its URL names no project: it resolves the owning task or project from the stored object and evaluates the same predicate. `DELETE /uploads/{id}` belongs here too: only the uploader may delete a file, and a token must also be able to reach the project it belongs to, or it gets `403`. Avatars belong to no project and are not limited. A file whose task or project is gone can't be deleted with a token.
+
+The denial of a download is the one deliberate exception to the `403` convention — every authorization failure there answers a uniform `404 File not found`, matching a genuinely missing object. These URLs are unguessable capabilities rather than ids a caller could have obtained from a listing, so `403` would confirm that a named object exists and belongs to someone else.
 
 **2. Workspace-level list and aggregate endpoints — the token sees less.**
 
-These read across every project at once, so they *filter* rather than refuse: a narrowed token gets its own projects' rows and no error. This is the friendlier failure mode and it keeps a mis-scoped token obvious (empty results) rather than looking like a permissions outage.
+These read across every project at once, so they _filter_ rather than refuse: a narrowed token gets its own projects' rows and no error. This is the friendlier failure mode and it keeps a mis-scoped token obvious (empty results) rather than looking like a permissions outage.
 
-| Endpoint | What a selected-projects token sees |
-| --- | --- |
-| `GET /workspaces/{id}/projects` | Only projects on its list |
-| `GET /workspaces/{id}/search` | Only matching projects and tasks from projects on its list |
-| `GET /workspaces/{id}/dashboard` | Only its projects — **including the rolled-up counts, cost totals and per-member workload** |
-| `GET /workspaces/{id}/dashboard/my-tasks` | Only its projects' tasks. Intersects with the caller's own `projectIds` query filter; asking for a project outside the list returns an empty page, not that project |
-| `GET /workspaces/{id}/dashboard/upcoming` | Only its projects' tasks, in every time bucket |
-| `GET /workspaces/{id}/activity` | Only its projects' activity, including the `oldValue`/`newValue` change text |
-| `GET /workspaces/{id}/labels` | Only labels defined in its projects |
-| `GET /workspaces/{id}/task-groups?projectIds=` | Only groups from requested ids that are on its list; other ids are silently dropped, exactly as ids the human cannot see already are |
-| `GET /workspaces/{id}/webhooks` | Only webhooks targeting a project on its list. Workspace-wide webhooks (`projectId: null`) are excluded — their event stream covers every project |
-| `GET /notifications`, `GET /notifications/unread-count` | Only notifications for projects on its list, plus workspace-level notifications (invitations) for its own workspace. See [Notifications](#notifications) below — these routes have no `:workspaceId`, so the token's **workspace** binding is applied here too |
-| `PATCH /notifications/{id}/read`, `DELETE /notifications/{id}`, `POST /notifications/mark-all-read` | Same scope. An out-of-scope id answers `404`, identical to a nonexistent one; `mark-all-read` sweeps only what the token can see |
+| Endpoint                                                                                            | What a selected-projects token sees                                                                                                                                                                                                                            |
+| --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /workspaces/{id}/projects`                                                                     | Only projects on its list                                                                                                                                                                                                                                      |
+| `GET /workspaces/{id}/search`                                                                       | Only matching projects and tasks from projects on its list                                                                                                                                                                                                     |
+| `GET /workspaces/{id}/dashboard`                                                                    | Only its projects — **including the rolled-up counts, cost totals and per-member workload**                                                                                                                                                                    |
+| `GET /workspaces/{id}/dashboard/my-tasks`                                                           | Only its projects' tasks. Intersects with the caller's own `projectIds` query filter; asking for a project outside the list returns an empty page, not that project                                                                                            |
+| `GET /workspaces/{id}/dashboard/upcoming`                                                           | Only its projects' tasks, in every time bucket                                                                                                                                                                                                                 |
+| `GET /workspaces/{id}/activity`                                                                     | Only its projects' activity, including the `oldValue`/`newValue` change text                                                                                                                                                                                   |
+| `GET /workspaces/{id}/labels`                                                                       | Only labels defined in its projects                                                                                                                                                                                                                            |
+| `GET /workspaces/{id}/task-groups?projectIds=`                                                      | Only groups from requested ids that are on its list; other ids are silently dropped, exactly as ids the human cannot see already are                                                                                                                           |
+| `GET /workspaces/{id}/webhooks`                                                                     | Only webhooks targeting a project on its list. Workspace-wide webhooks (`projectId: null`) are excluded — their event stream covers every project                                                                                                              |
+| `GET /notifications`, `GET /notifications/unread-count`                                             | Only notifications for projects on its list, plus workspace-level notifications (invitations) for its own workspace. See [Notifications](#notifications) below — these routes have no `:workspaceId`, so the token's **workspace** binding is applied here too |
+| `PATCH /notifications/{id}/read`, `DELETE /notifications/{id}`, `POST /notifications/mark-all-read` | Same scope. An out-of-scope id answers `404`, identical to a nonexistent one; `mark-all-read` sweeps only what the token can see                                                                                                                               |
 
 A token whose `projectIds` list is empty, missing or unreadable sees **nothing** from these endpoints. Project scoping fails closed everywhere.
 
 **3. Whole-workspace operations — the token is refused (`403`).**
 
-| Endpoint | Why refusal, not filtering |
-| --- | --- |
-| `GET /workspaces/{id}/export` | The export is a versioned archive that asserts completeness about itself: its members, teams, invitations and user directory are workspace-level, and [import](../guides/export-import.md) reconstructs a workspace from it. A filtered file would look byte-for-byte like a complete archive while silently missing projects. There is no honest partial form, so a selected-projects token is refused. **An `all`-projects token still exports normally** — backup integrations are unaffected |
-| `POST /workspaces/{id}/webhooks` with `projectId: null` | A workspace-wide subscription receives `task.*` events from every project. Allowing it would make the whole boundary bypassable: denied a project directly, a token would just subscribe workspace-wide and receive its events anyway |
+| Endpoint                                                | Why refusal, not filtering                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET /workspaces/{id}/export`                           | The export is a versioned archive that asserts completeness about itself: its members, teams, invitations and user directory are workspace-level, and [import](../guides/export-import.md) reconstructs a workspace from it. A filtered file would look byte-for-byte like a complete archive while silently missing projects. There is no honest partial form, so a selected-projects token is refused. **An `all`-projects token still exports normally** — backup integrations are unaffected |
+| `POST /workspaces/{id}/webhooks` with `projectId: null` | A workspace-wide subscription receives `task.*` events from every project. Allowing it would make the whole boundary bypassable: denied a project directly, a token would just subscribe workspace-wide and receive its events anyway                                                                                                                                                                                                                                                            |
 
-Webhook writes are bound on both ends. A selected-projects token may create, edit, test and delete webhooks only for projects on its list; it cannot repoint one of its own webhooks at another project or to workspace-wide, and it cannot repoint *another* project's webhook onto its own list (which would otherwise let it seize that project's subscription, change its URL and rotate its secret).
+Webhook writes are bound on both ends. A selected-projects token may create, edit, test and delete webhooks only for projects on its list; it cannot repoint one of its own webhooks at another project or to workspace-wide, and it cannot repoint _another_ project's webhook onto its own list (which would otherwise let it seize that project's subscription, change its URL and rotate its secret).
 
 #### Notifications
 
-`notification` rows are keyed by **user** rather than by workspace — `/notifications` has no `:workspaceId` in its path and mounts `requireAuth` alone. (`upload` is the other user-keyed tenant table; its read path is bound, its delete path is the [known gap](#known-gap-delete-uploadsid) below.) Notifications are nonetheless project data: the row carries `projectId`/`taskId`/`commentId`, and the producers copy project content into the text (the assigned task's title, the completed task's title, and a 200-character excerpt of the comment that mentioned you). So a PAT caller is narrowed here by **both** halves of the policy — the token's workspace binding *and* its project list — while a cookie session sees its whole inbox unchanged.
+`notification` rows are keyed by **user** rather than by workspace — `/notifications` has no `:workspaceId` in its path and mounts `requireAuth` alone. Notifications are nonetheless project data: the row carries `projectId`/`taskId`/`commentId`, and the producers copy project content into the text (the assigned task's title, the completed task's title, and a 200-character excerpt of the comment that mentioned you). So a PAT caller is narrowed here by **both** halves of the policy — the token's workspace binding _and_ its project list — while a cookie session sees its whole inbox unchanged.
 
 Rows with no `projectId` are workspace-level (today only "you were invited to workspace X"). Those are shown to a selected-projects token as long as they belong to its own workspace: project scope narrows project-owned data, and for workspace-owned data the token's workspace binding is the applicable control. Rows tied to neither a project nor a workspace are always shown.
 
@@ -175,32 +177,22 @@ Rows with no `projectId` are workspace-level (today only "you were invited to wo
 
 Three surfaces sit outside project narrowing deliberately. Each is a decision with a reason, and each has a caveat worth reading before you rely on the boundary.
 
-- **`GET /workspaces/{id}/freshness`** returns three cache-invalidation timestamps (`MAX(updatedAt)` for the workspace, its projects and its tasks). It is a shared edge cache keyed by workspace, so per-token narrowing would defeat the cache for every caller. It carries no names, ids or content — only "something changed at time T" — which is why the timing signal is accepted rather than eliminated. It does require `workspace:read`.
+- **`GET /workspaces/{id}/freshness`** returns when the workspace, its projects and its tasks last changed, and **how many** projects and tasks it has. It is a shared edge cache keyed by workspace, so per-token narrowing would defeat the cache for every caller. It carries no names, ids or content, which is why the timing and the two totals are accepted rather than hidden. It does require `workspace:read`.
 - **`POST /workspaces/{id}/projects`** — a selected-projects token with `project:write` and an owner/admin human behind it can still **create** a project. Nothing is disclosed (the new project is not on the token's list, so the token cannot read it back through any endpoint above), but the workspace does gain a project the operator did not anticipate. If your threat model cares about workspace shape as well as workspace content, do not grant `project:write` to a narrowed token, or route project creation through cookie auth.
 - **`POST /workspaces/{id}/import`** creates **new** projects from an uploaded file, and is unfiltered for the same reason and with the same caveat: it reads no existing project, so it cannot disclose one, but a narrowed token with owner/admin role can add projects it will never be able to read back.
 
-`POST /projects/{projectId}/duplicate` belongs to the same family without being an exception to the rule: the *source* project must be on the token's list (it is guarded by `requireProjectRole`, so the full policy applies), but the copy it creates is a new project that is not. Same caveat as project creation — a narrowed token holding `project:write` can grow the workspace, and the grant to withhold is the same one.
-
-#### Known gap: `DELETE /uploads/{id}`
-
-One surface is unnarrowed and should not be. It is listed here rather than left out, because a boundary you believe in is worse than one you know the edges of.
-
-`DELETE /uploads/{id}` is authorized by **uploader identity alone** — the handler deletes only the row whose `upload.userId` matches the caller. Neither half of the token policy is applied: the route carries no `:workspaceId`, so the workspace binding is never evaluated, and it resolves no owning project, so the selected list is never consulted. `attachment:write` gates it as a capability, and **capability is not selection**. Because `task_attachment.uploadId` cascades on upload deletion, the route's reach extends to attachment rows belonging to projects outside a narrowed token's list.
-
-What this means in practice: do not treat a narrowed token holding `attachment:write` as unable to remove its own owner's uploads outside the selected projects. Withhold `attachment:write` from narrowed tokens that must not have it, and remove task attachments through `DELETE /tasks/{taskId}/attachments/{attachmentId}` instead, which resolves the owning project and evaluates the full policy. This bullet describes a defect awaiting a fix, not a design decision — when the fix lands, this section goes away.
-
-The read side of the same resource is already bound: `GET /uploads/{purpose}/{userId}/{filename}` resolves the owning task or project and evaluates `tokenAllowsProject` on every branch.
+`POST /projects/{projectId}/duplicate` belongs to the same family without being an exception to the rule: the _source_ project must be on the token's list (the full policy applies to it), but the copy it creates is a new project that is not. Same caveat as project creation — a narrowed token holding `project:write` can grow the workspace, and the grant to withhold is the same one.
 
 #### Everything else
 
 Everything else behind a workspace-level guard — workspace settings, members, teams, invitations — is workspace-owned rather than project-owned, so project scope has nothing to narrow, and the token's workspace binding applies to all of it. Team membership in particular writes no project rows: `team`/`team_member` carry no project linkage, so a team change cannot reach into a project.
 
-One consequence of that boundary is worth stating explicitly, because it is about *people* rather than data. `PATCH /workspaces/{id}/members/{userId}` and `POST /workspaces/{id}/invitations` are workspace-owned writes and are not narrowed — but promoting a member to `admin`, or inviting one at that role, gives **that human** elevated access to every project in the workspace. A narrowed token holding `workspace:write` or `invitation:write` therefore has an indirect effect on projects it cannot itself read. Grant those two scopes to narrowed tokens only when the integration genuinely manages membership.
+One consequence of that boundary is worth stating explicitly, because it is about _people_ rather than data. `PATCH /workspaces/{id}/members/{userId}` and `POST /workspaces/{id}/invitations` are workspace-owned writes and are not narrowed — but promoting a member to `admin`, or inviting one at that role, gives **that human** elevated access to every project in the workspace. A narrowed token holding `workspace:write` or `invitation:write` therefore has an indirect effect on projects it cannot itself read. Grant those two scopes to narrowed tokens only when the integration genuinely manages membership.
 
-Two workspace-level routes are exceptions to that, because although the *route* is workspace-level the *effect* reaches directly into project rows. Both refuse a `projectScope: "selected"` token outright with `403 Forbidden` rather than narrowing, for the same reason the export does — there is no partial form of either operation:
+Two workspace-level routes are exceptions to that, because although the _route_ is workspace-level the _effect_ reaches directly into project rows. Both refuse a `projectScope: "selected"` token outright with `403 Forbidden` rather than narrowing, for the same reason the export does — there is no partial form of either operation:
 
 - **`DELETE /workspaces/{id}`** destroys every project in the workspace, including ones the token was never selected for. A token that may not read a project must not be able to delete it.
-- **`DELETE /workspaces/{id}/members/{userId}`** revokes the member's access across *every* project in the workspace in one all-or-nothing batch. Narrowing that cascade would revoke some project rows and leave the workspace membership standing — a half-revoked user, which is the exact state the removal path exists to prevent.
+- **`DELETE /workspaces/{id}/members/{userId}`** revokes the member's access across _every_ project in the workspace in one all-or-nothing batch. Narrowing that cascade would revoke some project rows and leave the workspace membership standing — a half-revoked user, which is the exact state the removal path exists to prevent.
 
 ---
 
@@ -214,12 +206,12 @@ effective_permissions = token.scopes ∩ user.role_permissions ∩ token.project
 
 A token **cannot grant more than the human owner has.** Examples:
 
-| User role | Token scopes | Result |
-| --- | --- | --- |
-| Workspace admin | `task:write` | Can create/update tasks |
-| Workspace member (not admin) | `workspace:write` | **Still cannot update workspace settings** — the human can't either |
-| Project viewer on project X | `task:write`, project scope = all | Cannot create tasks in project X; can in projects where the user has writer access |
-| Workspace admin | `read:*` | Read-only despite being an admin; the token narrows the scope |
+| User role                    | Token scopes                      | Result                                                                             |
+| ---------------------------- | --------------------------------- | ---------------------------------------------------------------------------------- |
+| Workspace admin              | `task:write`                      | Can create/update tasks                                                            |
+| Workspace member (not admin) | `workspace:write`                 | **Still cannot update workspace settings** — the human can't either                |
+| Project viewer on project X  | `task:write`, project scope = all | Cannot create tasks in project X; can in projects where the user has writer access |
+| Workspace admin              | `read:*`                          | Read-only despite being an admin; the token narrows the scope                      |
 
 This prevents privilege escalation by token issuance. Lowering a user's role downstream automatically tightens every token they own — no reissue or revoke required.
 
@@ -229,25 +221,8 @@ This prevents privilege escalation by token issuance. Lowering a user's role dow
 
 Each token is bound to exactly one workspace at creation time. Requests using the token against any other workspace return `403`. Both this binding and the selected-project narrowing are defined once, in `tokenAllowsProject` in [`src/api/middleware/authorize.ts`](../../src/api/middleware/authorize.ts), and are evaluated independently of scope — so the answer is "no" even if the scopes would otherwise allow the action.
 
-Two guard families evaluate that policy, and the difference between them is the thing to understand before adding a route.
-
-**Routes whose URL names a project or task.** `requireProjectAccess`, `requireProjectRole`, `requireTaskAccess` and `requireTaskRole` resolve the owning project and call `enforceTokenProjectBinding` — both halves of the policy, workspace binding and project selection. Routes that carry neither id (`/subtasks/:subtaskId`, `/comments/:commentId`, `/task-groups/:taskGroupId`) resolve the owning project inline and must call `enforceTokenProjectBinding` themselves; they mount the `task:*` scope middleware too, but **capability scope is not project selection**, so without that call they would honour any token whose owning human could reach the project.
-
-**Routes whose URL names only a workspace.** `requireWorkspaceMember` and `requireWorkspaceRole` can enforce only the *workspace* half — they see a `:workspaceId` and cannot know which projects a response will end up containing. Project selection on these routes is therefore the handler's job, using the same single-sourced policy in one of two forms:
-
-- `tokenProjectScopeFilter(c, <projectIdColumn>)` — a `WHERE` fragment that narrows a query to the token's projects. It returns `undefined` for cookie sessions and `all`-scope tokens, so the generated SQL for a human is unchanged.
-- `enforceTokenWorkspaceWideAccess(c)` — a `403` for any selected-projects token, for operations that have no meaningful partial form.
-
-Note that `tokenProjectScopeFilter` is the **project half only** — it never reads `token.workspaceId`. On a route mounted behind `requireWorkspaceMember` / `requireWorkspaceRole` that is fine, because the guard has already matched the token's workspace against the URL. A route with no `:workspaceId` at all must supply the workspace half some other way, or a token bound to workspace A reads workspace B's rows. Two tenant-data route families are in that position today, and they solve it differently because their shapes differ:
-
-- `/notifications*` queries rows directly and pairs the two filters — `tokenWorkspaceScopeFilter(c, <workspaceIdColumn>)` alongside `tokenProjectScopeFilter`. It is the only route family that needs the filter form of the workspace half.
-- `GET /uploads/:purpose/:userId/:filename` resolves the owning task or project first, then calls `tokenAllowsProject` on the resolved row — which is *both* halves in one predicate, so no separate workspace filter is needed.
-
-`GET /workspaces` is a third case: it has no `:workspaceId` and no project data at all, so it applies `tokenWorkspaceScopeFilter` alone (see [Workspace binding on the workspace list](#workspace-binding-on-the-workspace-list)).
-
-`DELETE /uploads/:id` is the fourth, and the one that does not yet do either. It is keyed by the uploading user, resolves no project and sits behind no workspace guard, so it currently applies neither half — see [Known gap](#known-gap-delete-uploadsid). Treat it as the worked example of why this section exists.
-
-All of these live beside `tokenAllowsProject` in [`authorize.ts`](../../src/api/middleware/authorize.ts), and the enumeration form is held in agreement with the predicate by an equivalence test, so there is one definition of "selected" in the codebase and not two. [What "selected projects" covers](#what-selected-projects-covers) lists which endpoint uses which. **Any new route that reads or writes project-owned data must apply one of these forms**, whichever guard it sits behind: a workspace-level guard alone is not sufficient, a capability scope alone is not sufficient, and a route with no guard at all but a user-keyed table is the shape that has caught this codebase out twice.
+How the guards and list filters apply it, and which to use for a new route, is in
+[Authorization § Reach has two halves](../auth/authorization.md#reach-has-two-halves).
 
 To integrate with multiple workspaces, mint one token per workspace. Do not share tokens across workspaces.
 
@@ -273,7 +248,7 @@ Tokens may be set to expire after **30 days**, **90 days**, **365 days**, or any
 
 **There is no "never expires" option in v1.** Every token must have an explicit expiry. The reasoning: a token with no expiry creates an indefinite blast radius if the secret is ever exfiltrated and the operator who minted it has moved on. A 10-year maximum keeps the door open for trusted long-running automation while guaranteeing a periodic re-evaluation event.
 
-Expired tokens are not deleted; they are rejected at authentication with `401`. This preserves the audit trail and lets the UI display "Expired" status. An owner or admin rotates or mints a new token to restore access.
+Expired tokens are not deleted; they are rejected at authentication with `401`. This preserves the audit trail and lets the UI display "Expired" status. To restore access, an owner or admin mints a new token: an expired one can't be rotated (`409`).
 
 The UI surfaces an amber warning when a token has fewer than 7 days remaining so operators have time to roll the secret without downtime.
 
@@ -291,25 +266,21 @@ Long-lived secrets should be rotated periodically. The **Rotate** action in the 
 
 The sibling inherits the original's **absolute `expiresAt`**, not a fresh lifetime. Rotation replaces a secret; it does not extend a token's life, which is what stops rotation being used to keep a credential alive indefinitely. Rotating a token that expires next week gives you a new secret that also expires next week — mint a new token instead if you want a new clock.
 
-A token that has already been rotated cannot be rotated again (`409`), and a revoked token cannot be rotated at all (`409`). This pattern lets operators rotate secrets with zero downtime. After deployment, you can revoke the old token manually instead of waiting the full 7 days.
+A token that has already been rotated cannot be rotated again, and neither can a revoked or expired one (all `409`). This pattern lets operators rotate secrets with zero downtime. After deployment, you can revoke the old token manually instead of waiting the full 7 days.
 
 Rotation preserves the audit lineage via `rotatedToId` — activity records and attribution survive rotation. Every rotation triggers an out-of-band security email to the token owner because rotation produces a new plaintext credential (security-equivalent to a fresh mint).
 
-### Automatic revocation sweep
-
-Scheduled auto-revocation is driven by `processScheduledTokenRevocations`, a task that runs inside the **scheduled handler invoked every 5 minutes** (Cloudflare Cron Trigger). The task finds tokens where `revokeAt < now AND revokedAt IS NULL`, sets `revokedAt = now`, and emits telemetry for each revocation. It is error-isolated like the other scheduled cleanup tasks — a failure in this sweep cannot prevent webhook retries or notification cleanup from running.
-
-The 5-minute interval means a rotated token's actual revocation lands somewhere in `[revokeAt, revokeAt + 5min]`. We document the grace window as "7 days" rather than "7 days and up to 5 minutes" because the difference is operationally irrelevant — the integration is expected to be cut over well before the window closes.
+The grace window ends exactly at `revokeAt`: the token is refused from that moment. A scheduled job later sets `revokedAt` on the row for the record; nothing waits for it.
 
 ---
 
 ## Revocation
 
-Tokens can be revoked at any time. Revocation is **instant** — the next request using the token returns `401`.
+Tokens can be revoked at any time. A person's tokens for a workspace are also revoked when they are removed from it, and stay revoked if they are invited back: they, or an admin acting for the integration, must mint new ones. Revocation is **instant** — the next request using the token returns `401`.
 
-| Who can revoke | What they can revoke |
-| --- | --- |
-| Token owner | Their own tokens, at any time |
+| Who can revoke          | What they can revoke                                                                             |
+| ----------------------- | ------------------------------------------------------------------------------------------------ |
+| Token owner             | Their own tokens, at any time                                                                    |
 | Workspace owner / admin | **Any token in their workspace** — for emergency response when a member's machine is compromised |
 
 Revocation is implemented as a soft-delete: `revokedAt` is set to the current timestamp. The row is retained so the audit trail (activity attribution, last-used timestamps) survives. Revoked tokens are hidden from listings by default and reappear when the settings UI's **Show revoked** toggle is on (`?includeRevoked=true` on the list endpoint).
@@ -322,14 +293,14 @@ A token cannot be un-revoked. An owner or admin must mint a new one if access is
 
 The token management endpoints follow a deliberately tight policy along two independent axes. The first is credential class: a leaked PAT must never be able to mint replacements or silently rotate itself out of audit visibility. The second is workspace role: **issuing a credential is an administrative act**, so the two endpoints that put a new secret into someone's hands — mint and rotate — require the workspace `owner` or `admin` role. Both axes must pass.
 
-| Action | Who can perform |
-| --- | --- |
-| **Mint** (`POST /api-tokens`) | Workspace **owner / admin** only, and always for their **own** tokens — nobody can mint on behalf of another user. A plain member gets `403`. |
-| **List own** (`GET /api-tokens`) | Any workspace member sees their own tokens. |
-| **List all in workspace** | Workspace owner / admin only. Members see only the tokens they own. |
-| **Get detail** (`GET /api-tokens/{id}`) | Token owner; workspace owner / admin can also read any token in the workspace. |
+| Action                                      | Who can perform                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Mint** (`POST /api-tokens`)               | Workspace **owner / admin** only, and always for their **own** tokens — nobody can mint on behalf of another user. A plain member gets `403`.                                                                                                                                                                                                                              |
+| **List own** (`GET /api-tokens`)            | Any workspace member sees their own tokens.                                                                                                                                                                                                                                                                                                                                |
+| **List all in workspace**                   | Workspace owner / admin only. Members see only the tokens they own.                                                                                                                                                                                                                                                                                                        |
+| **Get detail** (`GET /api-tokens/{id}`)     | Token owner; workspace owner / admin can also read any token in the workspace.                                                                                                                                                                                                                                                                                             |
 | **Rotate** (`POST /api-tokens/{id}/rotate`) | Workspace **owner / admin**, **and** the token's own owner — both conditions. An admin cannot rotate someone else's token, because rotation produces a new plaintext that only the owning user should ever see; the correct admin remediation is to revoke. The role half is what stops a member who was demoted after minting from renewing that credential indefinitely. |
-| **Revoke** (`DELETE /api-tokens/{id}`) | Token owner; workspace owner / admin. Admins need this for emergency response when a member's machine is compromised. The token owner is always emailed when a revocation lands, even when an admin initiates it, so the owner finds out before their integration breaks. |
+| **Revoke** (`DELETE /api-tokens/{id}`)      | Token owner; workspace owner / admin. Admins need this for emergency response when a member's machine is compromised. The token owner is always emailed when a revocation lands, even when an admin initiates it, so the owner finds out before their integration breaks.                                                                                                  |
 
 ### What a plain member can still do
 
@@ -350,18 +321,18 @@ Every token management endpoint rejects requests authenticated via a PAT with `4
 - Rotating itself to extend its effective lifetime past discovery.
 - Enumerating other tokens in the workspace.
 
-If you need automation to *use* tokens, mint them out-of-band via the UI as an owner or admin, then store the plaintext in your secret manager.
+If you need automation to _use_ tokens, mint them out-of-band via the UI as an owner or admin, then store the plaintext in your secret manager.
 
 #### The same lockout applies beyond token management
 
 The generalised rule is that **a machine credential must never be able to mint or harvest another credential**, so the same `403` guards four further surfaces. The message names the credential at stake rather than repeating the generic token-management wording, because "API tokens cannot manage other tokens" on an invitation route names the wrong resource and sends an integration developer hunting for a scope that does not exist:
 
-| Endpoint | 403 message | Why no PAT, at any scope |
-| --- | --- | --- |
-| `GET` / `POST` / `DELETE /api/workspaces/:workspaceId/calendar-feed` | `API tokens cannot manage other tokens` | Minting a feed URL is minting a second, independently-revocable credential for the user. |
-| `GET /api/workspaces/:workspaceId/invitations/:id/link` | `API tokens cannot retrieve invitation links` | The only endpoint that still returns a raw invitation token. Scopes cannot cover it — write-scope middleware no-ops on `GET`, and there is no `invitation:read` scope in the v1 grammar. |
-| `GET /api/invitations/pending` | `API tokens cannot list invitations` | Lists exactly the invitations the caller could accept, so it is the discovery half of the same action `POST /invitations/accept` already refuses; refusing one and allowing the other would be an incoherent rule. Filtering was rejected as the treatment because the handler selects by the caller's **email**, not by workspace — a filter would still leave a machine credential enumerating its owner's invitations, which serves no integration. |
-| `POST /api/invitations/accept` | `API tokens cannot accept invitations` | Accepting converts a bearer credential into durable workspace membership. PAT auth bridges its owning user into the request as an ordinary user, so `requireAuth` alone cannot tell a token from a session. Adding a scope would only have asked "does this token hold `invitation:write`?" when the right answer is "no token may do this at all". |
+| Endpoint                                                             | 403 message                                   | Why no PAT, at any scope                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| -------------------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `GET` / `POST` / `DELETE /api/workspaces/:workspaceId/calendar-feed` | `API tokens cannot manage other tokens`       | Minting a feed URL is minting a second, independently-revocable credential for the user.                                                                                                                                                                                                                                                                                                                                                               |
+| `GET /api/workspaces/:workspaceId/invitations/:id/link`              | `API tokens cannot retrieve invitation links` | The only endpoint that still returns a raw invitation token. Scopes cannot cover it — write-scope middleware no-ops on `GET`, and there is no `invitation:read` scope in the v1 grammar.                                                                                                                                                                                                                                                               |
+| `GET /api/invitations/pending`                                       | `API tokens cannot list invitations`          | Lists exactly the invitations the caller could accept, so it is the discovery half of the same action `POST /invitations/accept` already refuses; refusing one and allowing the other would be an incoherent rule. Filtering was rejected as the treatment because the handler selects by the caller's **email**, not by workspace — a filter would still leave a machine credential enumerating its owner's invitations, which serves no integration. |
+| `POST /api/invitations/accept`                                       | `API tokens cannot accept invitations`        | Accepting converts a bearer credential into durable workspace membership. PAT auth bridges its owning user into the request as an ordinary user, so `requireAuth` alone cannot tell a token from a session. Adding a scope would only have asked "does this token hold `invitation:write`?" when the right answer is "no token may do this at all".                                                                                                    |
 
 Nothing legitimate is lost: joining a workspace, reviewing your own invitations and copying an invite link are human actions taken from a browser, and an integration has no reason to perform any of them.
 
@@ -398,7 +369,7 @@ Task mutations made via a PAT are attributed in the task activity feed as:
 Jane Smith (via Slackbot prod) created task "Fix login bug"
 ```
 
-`task_activity.apiTokenId` is a `set null` FK to the token. Revocation keeps the token row, so the attribution survives it. A hard delete (which happens only when the token's owner deletes their account) clears the link, and the activity record stays without a token suffix. PATs do **not** generate synthetic bot users — the owning human remains the actor on every record, with the token name as a parenthetical. This keeps `assigneeId`, mention notifications, and existing `createdBy` logic working without special cases.
+`task_activity.apiTokenId` is a `set null` FK to the token. Revocation keeps the token row, so the attribution survives it. A hard delete (which happens only when the token's owner deletes their account) clears the link, and the activity record stays without a token suffix. PATs do **not** generate synthetic bot users — the owning human remains the actor on every record, with the token name as a parenthetical. This keeps `assigneeId`, mention notifications, and task ownership working without special cases.
 
 ### 2. Data egress & cross-resource audit ledger (`audit_log`)
 
@@ -412,7 +383,7 @@ The ledger captures:
 - `method`, `path`, `status` — the raw HTTP envelope so an investigator can reconstruct the exact request
 - `metadata` — JSON-encoded context (route params for mutations; for an export, the `includeActivity` flag plus project/task counts)
 
-Writes happen through a post-response middleware via `deferWork`, so they never block the response. Failed audit inserts are logged and dropped — the audit signal must never break the API surface. Indexes target the four queries that matter: `(workspaceId, createdAt)`, `(apiTokenId, createdAt)`, `(resourceType, resourceId)`, and `(actorUserId, createdAt)` — "what happened in this workspace", "what has this token done", "who touched this record", and "what has this human done". Both the PAT writer (`recordPatAuditLog`) and the data-egress writer (`recordWorkspaceDataEvent`) delegate to one shared insert path, so there is a single source of truth for how a row is persisted (CLAUDE.md rule 4).
+Writes happen through a post-response middleware via `deferWork`, so they never block the response. Failed audit inserts are logged and dropped — the audit signal must never break the API surface. Indexes target the four queries that matter: `(workspaceId, createdAt)`, `(apiTokenId, createdAt)`, `(resourceType, resourceId)`, and `(actorUserId, createdAt)` — "what happened in this workspace", "what has this token done", "who touched this record", and "what has this human done". Both the PAT writer (`recordPatAuditLog`) and the data-egress writer (`recordWorkspaceDataEvent`) delegate to one shared insert path.
 
 Reads, GETs, and non-2xx responses are deliberately **not** audited: read traffic belongs in the access log; failed requests don't represent state changes and would let an attacker flood the audit table. **The one deliberate exception is workspace data egress** — `GET /api/workspaces/:workspaceId/export` writes an `export` row (via `recordWorkspaceDataEvent`) even though it is a read, because a full-workspace download is precisely the event an operator must be able to reconstruct after a suspected leak. It is recorded whether the caller authenticated with a PAT or a cookie session.
 
@@ -422,15 +393,13 @@ Reads, GETs, and non-2xx responses are deliberately **not** audited: read traffi
 
 **A PAT gets its own rate-limit bucket, not a bigger one.** Every mounted limiter passes an explicit `max` that applies to PAT and cookie callers alike, so plan an integration against the per-route limits documented in the interactive API reference at `/api/docs` — not against a token-specific allowance.
 
-`RATE_LIMIT_DEFAULTS` in [`src/api/middleware/rate-limit.ts`](../../src/api/middleware/rate-limit.ts) does define a `PAT_MAX` of 600/min against a `COOKIE_MAX` of 120/min, and `rateLimitPatAware` would apply them — the intuition being that a cookie session is a human clicking at human pace while a PAT is a machine that may legitimately batch-fetch or sync on a schedule. **That helper has no route mounts today**, so those two constants record an intended ceiling rather than live behaviour. They are documented here only so the names are not mistaken for something in force.
-
-What a token *does* get is its own bucket. Limiters that opt into `defaultRateLimitKey` — 28 of the 36 mounted today — key on `pat:<tokenId>`, so two PATs owned by the same user never contend with each other, and a token's traffic never eats into its owner's browser-session allowance (`user:<userId>`). Rotated tokens get a fresh key. The remaining limiters key on client IP, which is also the fallback for unauthenticated requests.
+What a token _does_ get is its own bucket. Most limiters key on `pat:<tokenId>`, so two PATs owned by the same user never contend with each other, and a token's traffic never eats into its owner's browser-session allowance (`user:<userId>`). Rotated tokens get a fresh key. The others key on client IP, which is also the fallback for unauthenticated requests.
 
 See [rate-limiting.md](./rate-limiting.md) for the broader rate-limit model.
 
 The **token-management surface itself** (`/api/workspaces/:id/api-tokens/*`) sits behind a separate, tighter per-user limiter — 20 requests/minute. These endpoints already reject PAT callers entirely (see [Authorization Policy](#authorization-policy)), and the rate limit ensures even a compromised session cannot spam mint/rotate/revoke to fan out emails or churn the audit ledger.
 
-Token-management responses also carry `Cache-Control: no-store` so a misconfigured CDN or corporate proxy cannot retain token metadata across users.
+Token-management responses also carry `Cache-Control: no-store`, so no proxy keeps them, and a mint or rotate retried with the same `Idempotency-Key` gets `409` `idempotency_not_replayable` rather than the plaintext again. Revoke the token you couldn't read and mint another.
 
 ---
 

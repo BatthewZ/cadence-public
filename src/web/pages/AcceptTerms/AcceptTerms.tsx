@@ -3,17 +3,17 @@ import { useCallback, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 
 import { CURRENT_TOS_VERSION } from "@/shared/constants/legal";
+import { AuthLayout } from "@/web/components/auth/AuthLayout";
 import { Label } from "@/web/components/form";
 import { Checkbox } from "@/web/components/form/Checkbox";
 import { Stack } from "@/web/components/layout";
-import { AuthLayout } from "@/web/components/layout/AuthLayout";
 import { UnsyncedSignOutDialog } from "@/web/components/sync/UnsyncedSignOutDialog";
 import { useOnlineOnly } from "@/web/components/sync/use-online-only";
 import { useSignOut } from "@/web/components/sync/use-sign-out";
 import { Alert, Button, Card, Text } from "@/web/components/ui";
 import { useDocumentTitle } from "@/web/hooks/use-document-title";
 import { api } from "@/web/lib/api/client";
-import { queryKeys } from "@/web/lib/query-keys";
+import { tosStatusQuery } from "@/web/lib/queries";
 
 export function AcceptTerms() {
   useDocumentTitle("Terms of Service");
@@ -36,8 +36,9 @@ export function AcceptTerms() {
       await api.post("/api/legal/accept-tos", {
         tosVersion: CURRENT_TOS_VERSION,
       });
-      await queryClient.invalidateQueries({
-        queryKey: queryKeys.legal.tosStatus,
+      queryClient.setQueryData(tosStatusQuery().queryKey, {
+        accepted: true,
+        currentVersion: CURRENT_TOS_VERSION,
       });
       void navigate("/");
     } catch {

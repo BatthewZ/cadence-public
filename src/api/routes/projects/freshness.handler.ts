@@ -6,26 +6,10 @@ import { task, taskGroup } from "../../../db/schema/task";
 import type { AppEnv } from "../../env";
 import { requireParam } from "../../lib/params";
 
-/**
- * Returns lightweight timestamps indicating when each entity type in a project
- * was last modified. Clients poll this endpoint at short intervals (1-2s) and
- * selectively refetch only the data that changed.
- *
- * `taskCount` / `taskGroupCount` let a poller notice a hard delete, which
- * leaves no row behind to move MAX(updatedAt).
- *
- * The response is user-independent (the max updatedAt for a project is the same
- * for every viewer), so we cache it at the edge via the Cloudflare Cache API
- * with a short TTL to collapse concurrent polls into a single D1 query.
- */
 export async function getProjectFreshness(c: Context<AppEnv>) {
   const projectId = requireParam(c, "projectId");
 
-  // Try edge cache first — freshness data is identical for all users viewing
-  // the same project, so a shared cache avoids redundant D1 reads at scale.
   const cacheKey = new Request(`https://cadence-cache/projects/${projectId}/freshness`);
-  // Cloudflare Workers expose caches.default for the zone-scoped cache.
-  // Access via bracket notation to avoid type conflict with standard CacheStorage.
   const cache = (caches as unknown as Record<string, Cache>)["default"] as Cache | undefined;
   try {
     if (cache) {
@@ -33,7 +17,7 @@ export async function getProjectFreshness(c: Context<AppEnv>) {
       if (cached) return cached;
     }
   } catch {
-    // caches.default may not be available in local dev — fall through to DB
+    // caches.default is missing in local development.
   }
 
   const db = c.get("db");
@@ -70,7 +54,6 @@ export async function getProjectFreshness(c: Context<AppEnv>) {
     },
   });
 
-  // Store in edge cache (non-blocking)
   if (cache) {
     c.executionCtx.waitUntil(cache.put(cacheKey, response.clone()));
   }

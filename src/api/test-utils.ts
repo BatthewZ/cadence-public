@@ -1,4 +1,6 @@
 export { createTestD1, createTestD1WithR2 } from "./test-utils/db-setup";
+export { itRepliesAsDeclared, type ReplyCase, requestFor } from "./test-utils/declared-replies";
+export { documentedApi } from "./test-utils/documented-api";
 export {
   fakeAuth,
   fakeEnv,
@@ -9,7 +11,7 @@ export {
   TEST_USER_2,
   type TestUserFixture,
 } from "./test-utils/fakes";
-export { jsonRequest } from "./test-utils/request-helpers";
+export { jsonRequest, sendAndSettle } from "./test-utils/request-helpers";
 export {
   seedComment,
   seedInvitation,

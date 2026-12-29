@@ -27,21 +27,21 @@ type Freshness = {
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
+let workspaceId: string;
 let projectId: string;
 let taskGroupId: string;
 let app: Hono<AppEnv>;
 
 beforeAll(async () => {
-  // No edge cache outside Workers; the handler then reads D1 every time.
   vi.stubGlobal("caches", {});
   ({ d1, dispose } = await createTestD1());
   await seedUser(d1);
-  const workspaceId = await seedWorkspace(d1, TEST_USER.id);
+  workspaceId = await seedWorkspace(d1, TEST_USER.id);
   projectId = await seedProject(d1, workspaceId);
   taskGroupId = await seedTaskGroup(d1, projectId);
 
   app = new Hono<AppEnv>();
-  app.use("*", fakeAuth(d1));
+  app.use("*", fakeAuth(d1, TEST_USER, { currentProject: { id: projectId, workspaceId } }));
   app.get("/projects/:projectId/freshness", getProjectFreshness);
   app.delete("/tasks/:taskId", deleteTask);
 });

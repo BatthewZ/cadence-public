@@ -7,18 +7,6 @@ import { workspace } from "../../../db/schema/workspace";
 import type { AppEnv } from "../../env";
 import { requireParam } from "../../lib/params";
 
-/**
- * Returns lightweight timestamps indicating when workspace-level data was last
- * modified. Clients poll this at a moderate interval (3s) to detect changes to
- * the project list, dashboard stats, and My Tasks data.
- *
- * The `tasks` timestamp is a workspace-wide MAX(task.updatedAt) across all
- * projects. It is not user-specific, which allows edge caching but may produce
- * occasional false-positive invalidations for users who can't see every project.
- *
- * `projectCount` / `taskCount` let a poller notice a hard delete, which leaves
- * no row behind to move MAX(updatedAt).
- */
 export async function getWorkspaceFreshness(c: Context<AppEnv>) {
   const workspaceId = requireParam(c, "workspaceId");
 
@@ -30,7 +18,7 @@ export async function getWorkspaceFreshness(c: Context<AppEnv>) {
       if (cached) return cached;
     }
   } catch {
-    // caches.default may not be available in local dev
+    // caches.default is missing in local development.
   }
 
   const db = c.get("db");

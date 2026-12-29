@@ -2,10 +2,6 @@ import type { Column } from "drizzle-orm";
 import { and, eq, gt, lt, or, type SQL } from "drizzle-orm";
 import type { Context } from "hono";
 
-/**
- * Parse cursor-based pagination params (limit + cursor) from query string.
- * Clamps limit between 1 and maxLimit, defaulting to defaultLimit.
- */
 export function parseCursorParams(
   c: Context,
   opts: { defaultLimit: number; maxLimit: number }
@@ -18,40 +14,10 @@ export function parseCursorParams(
   return { limit, cursor: cursor || undefined };
 }
 
-/**
- * Parse a cursor string as a Date, returning null if invalid or absent.
- */
-export function parseCursorDate(cursor: string | undefined): Date | null {
-  if (!cursor) return null;
-  const date = new Date(cursor);
-  return isNaN(date.getTime()) ? null : date;
-}
-
-/**
- * Compute the next cursor value from a result set.
- * Returns null when fewer items than the limit were returned (i.e. no more pages).
- */
-export function computeNextCursor<T>(
-  items: T[],
-  limit: number,
-  getDate: (item: T) => Date | string
-): string | null {
-  if (items.length < limit) return null;
-  const raw = getDate(items[items.length - 1]);
-  return raw instanceof Date ? raw.toISOString() : raw;
-}
-
-/**
- * Parse a compound cursor string of the form "isoDate|id".
- * Returns { date, id } if valid, or null if the cursor is absent/malformed.
- * A compound cursor ensures deterministic pagination when the primary sort
- * column (e.g. dueDate) has duplicate values — the id acts as a tiebreaker.
- */
 export function parseCompoundCursor(cursor: string | undefined): { date: Date; id: string } | null {
   if (!cursor) return null;
   const sep = cursor.indexOf("|");
   if (sep === -1) {
-    // Fallback: simple date-only cursor (backward compat)
     const date = new Date(cursor);
     return isNaN(date.getTime()) ? null : { date, id: "" };
   }
@@ -62,11 +28,6 @@ export function parseCompoundCursor(cursor: string | undefined): { date: Date; i
   return { date, id: idPart };
 }
 
-/**
- * Build a SQL condition for compound cursor pagination.
- * Handles the (dateCol >/< cursorDate) OR (dateCol = cursorDate AND idCol >/< cursorId)
- * pattern that ensures deterministic pagination when rows share identical dates.
- */
 export function compoundCursorCondition(
   compound: { date: Date; id: string },
   dateColumn: Column,
@@ -81,11 +42,6 @@ export function compoundCursorCondition(
   return dateCond;
 }
 
-/**
- * Compute a compound next cursor from a result set.
- * The compound cursor encodes both a date and an id so that rows with
- * identical dates are never skipped or duplicated during pagination.
- */
 export function computeCompoundNextCursor<T>(
   items: T[],
   limit: number,

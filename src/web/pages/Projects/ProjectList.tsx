@@ -1,10 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
+import type { ProjectStatus } from "@/shared/types/roles";
 import { Row, Stack } from "@/web/components/layout";
+import { CreateProjectDialog } from "@/web/components/project/CreateProjectDialog";
+import { NewProjectButton } from "@/web/components/project/NewProjectButton";
+import { ListNotice } from "@/web/components/shell/LoadNotice";
 import {
-  Alert,
   Card,
   EmptyState,
   EmptyStateActions,
@@ -16,8 +19,6 @@ import {
 } from "@/web/components/ui";
 import { Breadcrumbs } from "@/web/components/ui/Breadcrumbs";
 import { ConfirmDialog } from "@/web/components/ui/ConfirmDialog";
-import { CreateProjectDialog } from "@/web/components/ui/CreateProjectDialog";
-import { NewProjectButton } from "@/web/components/ui/NewProjectButton";
 import { useToast } from "@/web/components/ui/ToastContext";
 import { useWorkspace, type WorkspaceProject } from "@/web/contexts/WorkspaceContext";
 import { useDocumentTitle } from "@/web/hooks/use-document-title";
@@ -26,34 +27,48 @@ import {
   NO_PROJECTS_FOR_MEMBER_DESCRIPTION,
   useWorkspacePermissions,
 } from "@/web/hooks/use-permissions";
-import { api } from "@/web/lib/api/client";
-import { queryKeys } from "@/web/lib/query-keys";
+import { apiErrorMessage } from "@/web/lib/api/client";
+import { editProject } from "@/web/lib/writes/projects";
+import { deleteProject } from "@/web/lib/writes/projects-online";
+import { useWrite } from "@/web/lib/writes/use-write";
 
 import { DuplicateProjectDialog } from "./components/DuplicateProjectDialog";
 import { ProjectCardGrid } from "./components/ProjectCardGrid";
 import { RenameProjectDialog } from "./components/RenameProjectDialog";
 
+function ProjectListSkeleton() {
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+      {Array.from({ length: 3 }, (_, i) => (
+        <Card key={i}>
+          <Stack gap="r5">
+            <Skeleton variant="text" className="h-5 w-3/4" />
+            <Skeleton variant="text" className="h-4 w-full" />
+            <Skeleton variant="text" className="h-4 w-1/2" />
+            <Skeleton variant="rectangular" className="h-6 w-16 rounded" />
+            <Row gap="r4">
+              <Skeleton variant="text" className="h-3 w-20" />
+              <Skeleton variant="text" className="h-3 w-16" />
+            </Row>
+          </Stack>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 export default function ProjectList() {
   const navigate = useNavigate();
-  const { workspace, projects, loading, error, refetchProjects } = useWorkspace();
+  const { workspace, projects, projectsStatus, retryProjects, refetchProjects } = useWorkspace();
   useDocumentTitle(`${workspace.name} — Projects`);
   const { canCreateProject } = useWorkspacePermissions();
 
   const { toast } = useToast();
   const qc = useQueryClient();
+  const edit = useWrite(editProject);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceProject | null>(null);
   const [deleting, setDeleting] = useState(false);
-  // Tracks optimistic status changes per project so tab counts and tab membership
-  // (Active/Completed/Archived) update instantly without waiting for the refetch.
-  // We can't merely *hide* the project from the source tab, because that would
-  // also hide it from the target tab — leaving the target count stale until a
-  // full page reload. Storing the new status here makes the project move to the
-  // correct tab immediately. Entries are cleared after the refetch settles
-  // (success path) or on failure (rollback).
-  const [statusOverrides, setStatusOverrides] = useState<
-    Map<string, "active" | "completed" | "archived">
-  >(new Map());
   const [renameTarget, setRenameTarget] = useState<WorkspaceProject | null>(null);
   const [duplicateTarget, setDuplicateTarget] = useState<WorkspaceProject | null>(null);
   const { isFavorite, toggleFavorite } = useFavorites(workspace?.id ?? "");
@@ -64,72 +79,25 @@ export default function ProjectList() {
     void navigate(`/w/${workspace.slug}/projects/${projectId}/board`);
   }
 
-  function clearStatusOverride(projectId: string) {
-    setStatusOverrides((prev) => {
-      if (!prev.has(projectId)) return prev;
-      const next = new Map(prev);
-      next.delete(projectId);
-      return next;
-    });
-  }
-
   async function handleChangeProjectStatus(
-    projectId: string,
-    status: "active" | "completed" | "archived",
+    project: WorkspaceProject,
+    status: ProjectStatus,
     successMessage: string,
     failureMessage: string
   ) {
-    setStatusOverrides((prev) => new Map(prev).set(projectId, status));
-    toast(successMessage, { variant: "success" });
-    try {
-      await api.patch(`/api/projects/${projectId}`, { status });
-      if (workspace) {
-        void qc.invalidateQueries({ queryKey: queryKeys.workspaces.dashboard(workspace.id) });
-      }
-      // Don't clear the override here — the refetch may still be in flight, and
-      // dropping the override before upstream carries the new status would let
-      // the project briefly snap back to its previous tab. The reconciliation
-      // useEffect below clears the override the moment upstream agrees with it
-      // (or the project is gone), which keeps tests deterministic too: in unit
-      // tests where the upstream `projects` mock never updates, the override
-      // simply persists, preserving the optimistic state under assertion.
-      void refetchProjects();
-    } catch {
-      clearStatusOverride(projectId);
-      toast(failureMessage, { variant: "error" });
-    }
+    const outcome = await edit({ project, fields: { status } }, (error) =>
+      toast(apiErrorMessage(error, failureMessage), { variant: "error" })
+    );
+    if (outcome.status !== "refused") toast(successMessage, { variant: "success" });
   }
-
-  // Reconcile optimistic status overrides with the upstream `projects` list:
-  // drop an override entry once the server-confirmed project carries the same
-  // status (refetch caught up), or once the project no longer exists upstream
-  // (e.g. it was deleted). This avoids stale overrides "pinning" a project to
-  // the wrong tab if the server-side status diverges from our local guess.
-  useEffect(() => {
-    if (statusOverrides.size === 0) return;
-    setStatusOverrides((prev) => {
-      if (prev.size === 0) return prev;
-      let changed = false;
-      const next = new Map(prev);
-      for (const [id, status] of prev) {
-        const project = projects.find((p) => p.id === id);
-        if (!project || project.status === status) {
-          next.delete(id);
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
-  }, [projects, statusOverrides]);
 
   async function handleDeleteProject() {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await api.delete(`/api/projects/${deleteTarget.id}`);
+      await deleteProject(qc, deleteTarget);
       toast("Project deleted", { variant: "success" });
       setDeleteTarget(null);
-      void refetchProjects();
     } catch {
       toast("Failed to delete project", { variant: "error" });
     } finally {
@@ -137,55 +105,15 @@ export default function ProjectList() {
     }
   }
 
-  // Apply optimistic status overrides on top of upstream projects so the
-  // Active/Completed/Archived tabs reflect the target state instantly.
-  const visibleProjects = useMemo(() => {
-    if (statusOverrides.size === 0) return projects;
-    return projects.map((p) => {
-      const override = statusOverrides.get(p.id);
-      return override ? { ...p, status: override } : p;
-    });
-  }, [projects, statusOverrides]);
-
-  const activeProjects = useMemo(
-    () => visibleProjects?.filter((p) => p.status === "active") ?? [],
-    [visibleProjects]
-  );
+  const activeProjects = useMemo(() => projects.filter((p) => p.status === "active"), [projects]);
   const completedProjects = useMemo(
-    () => visibleProjects?.filter((p) => p.status === "completed") ?? [],
-    [visibleProjects]
+    () => projects.filter((p) => p.status === "completed"),
+    [projects]
   );
   const archivedProjects = useMemo(
-    () => visibleProjects?.filter((p) => p.status === "archived") ?? [],
-    [visibleProjects]
+    () => projects.filter((p) => p.status === "archived"),
+    [projects]
   );
-
-  if (loading) {
-    return (
-      <Stack gap="r4">
-        <Row justify="between">
-          <Text variant="h3">Projects</Text>
-          <NewProjectButton onClick={() => setDialogOpen(true)} disabled />
-        </Row>
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {Array.from({ length: 3 }, (_, i) => (
-            <Card key={i}>
-              <Stack gap="r5">
-                <Skeleton variant="text" className="h-5 w-3/4" />
-                <Skeleton variant="text" className="h-4 w-full" />
-                <Skeleton variant="text" className="h-4 w-1/2" />
-                <Skeleton variant="rectangular" className="h-6 w-16 rounded" />
-                <Row gap="r4">
-                  <Skeleton variant="text" className="h-3 w-20" />
-                  <Skeleton variant="text" className="h-3 w-16" />
-                </Row>
-              </Stack>
-            </Card>
-          ))}
-        </div>
-      </Stack>
-    );
-  }
 
   const gridProps = {
     onOpenProject: handleOpenProject,
@@ -211,21 +139,19 @@ export default function ProjectList() {
       </Breadcrumbs>
       <Row justify="between">
         <Text variant="h3">Projects</Text>
-        <NewProjectButton onClick={() => setDialogOpen(true)} />
+        <NewProjectButton
+          onClick={() => setDialogOpen(true)}
+          disabled={projectsStatus === "loading"}
+        />
       </Row>
 
-      {error && <Alert variant="error">{error}</Alert>}
+      <ListNotice what="Projects" status={projectsStatus} retry={retryProjects} />
 
-      {visibleProjects.length === 0 && !error ? (
+      {projectsStatus === "loading" && <ProjectListSkeleton />}
+
+      {projectsStatus !== "ready" ? null : projects.length === 0 ? (
         <EmptyState>
           <EmptyStateTitle>No projects yet</EmptyStateTitle>
-          {/*
-            The empty state has to change its story, not just disable its
-            button. "Create your first project" told a member the way forward
-            was an action they cannot take — the screen would look identical to
-            a bug. What a member in this position actually needs to know is
-            that the emptiness is expected and who resolves it.
-          */}
           <EmptyStateDescription>
             {canCreateProject
               ? "Create your first project to start tracking tasks"
@@ -311,11 +237,7 @@ export default function ProjectList() {
         }}
       />
 
-      <RenameProjectDialog
-        renameTarget={renameTarget}
-        onClose={() => setRenameTarget(null)}
-        onRenamed={() => void refetchProjects()}
-      />
+      <RenameProjectDialog renameTarget={renameTarget} onClose={() => setRenameTarget(null)} />
 
       <ConfirmDialog
         open={deleteTarget !== null}

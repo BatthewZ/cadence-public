@@ -1,8 +1,5 @@
 :root {
-  /* Canvas — the base layer beneath all surfaces */
   --C-CANVAS: oklch(1 0 0);
-
-  /* Brand */
   --C-PRIMARY: oklch(0.2795 0.0368 260.03);
   --C-PRIMARY-HOVER: oklch(0.2077 0.0398 265.75);
   --C-PRIMARY-ACTIVE: oklch(0.3717 0.0392 257.29);
@@ -10,31 +7,21 @@
   --C-SECONDARY-HOVER: oklch(0.869 0.0198 252.89);
   --C-ACCENT: oklch(0.5461 0.2152 262.88);
   --C-ACCENT-HOVER: oklch(0.4882 0.2172 264.38);
-
-  /* Surface */
   --C-SURFACE-0: oklch(1 0 0);
   --C-SURFACE-1: oklch(0.9846 0.0017 247.84);
   --C-SURFACE-2: oklch(0.967 0.0029 264.54);
   --C-SURFACE-3: oklch(0.9276 0.0058 264.53);
-
-  /* Text */
   --C-TEXT-PRIMARY: oklch(0.2101 0.0318 264.66);
   --C-TEXT-SECONDARY: oklch(0.4461 0.0263 256.8);
   --C-TEXT-MUTED: oklch(0.7137 0.0192 261.32);
   --C-TEXT-INVERSE: oklch(1 0 0);
   --C-TEXT-ON-PRIMARY: oklch(1 0 0);
   --C-TEXT-ON-ACCENT: oklch(1 0 0);
-
-  /* Accent tints */
-  --C-ACCENT-SUBTLE: color-mix(in oklch, var(--C-ACCENT) 6%, var(--C-SURFACE-0));
-  --C-ACCENT-MUTED: color-mix(in oklch, var(--C-ACCENT) 14%, var(--C-SURFACE-0));
-
-  /* Border */
+  --C-ACCENT-SUBTLE: color-mix(in oklab, var(--C-ACCENT) 6%, var(--C-SURFACE-0));
+  --C-ACCENT-MUTED: color-mix(in oklab, var(--C-ACCENT) 14%, var(--C-SURFACE-0));
   --C-BORDER-DEFAULT: oklch(0.9276 0.0058 264.53);
   --C-BORDER-STRONG: oklch(0.8717 0.0093 258.34);
   --C-BORDER-FOCUS: oklch(0.6231 0.188 259.81);
-
-  /* Status */
   --C-STATUS-ERROR: oklch(0.5771 0.2152 27.33);
   --C-STATUS-ERROR-BG: oklch(0.9705 0.0129 17.38);
   --C-STATUS-SUCCESS: oklch(0.6271 0.1699 149.21);
@@ -45,17 +32,8 @@
   --C-STATUS-INFO-BG: oklch(0.9705 0.0142 254.6);
 }
 
-/*
-* ------------
-*   Tailwind
-* ------------
-*/
-
 @theme inline {
-  /* Canvas */
   --color-canvas: var(--C-CANVAS);
-
-  /* Brand */
   --color-primary: var(--C-PRIMARY);
   --color-primary-hover: var(--C-PRIMARY-HOVER);
   --color-primary-active: var(--C-PRIMARY-ACTIVE);
@@ -65,27 +43,19 @@
   --color-accent-hover: var(--C-ACCENT-HOVER);
   --color-accent-subtle: var(--C-ACCENT-SUBTLE);
   --color-accent-muted: var(--C-ACCENT-MUTED);
-
-  /* Surface */
   --color-surface-0: var(--C-SURFACE-0);
   --color-surface-1: var(--C-SURFACE-1);
   --color-surface-2: var(--C-SURFACE-2);
   --color-surface-3: var(--C-SURFACE-3);
-
-  /* Text (fg- prefix avoids tailwind-merge conflicts with text-* font-size utilities) */
   --color-fg-primary: var(--C-TEXT-PRIMARY);
   --color-fg-secondary: var(--C-TEXT-SECONDARY);
   --color-fg-muted: var(--C-TEXT-MUTED);
   --color-fg-inverse: var(--C-TEXT-INVERSE);
   --color-fg-on-primary: var(--C-TEXT-ON-PRIMARY);
   --color-fg-on-accent: var(--C-TEXT-ON-ACCENT);
-
-  /* Border */
   --color-border-default: var(--C-BORDER-DEFAULT);
   --color-border-strong: var(--C-BORDER-STRONG);
   --color-border-focus: var(--C-BORDER-FOCUS);
-
-  /* Status */
   --color-status-error: var(--C-STATUS-ERROR);
   --color-status-error-bg: var(--C-STATUS-ERROR-BG);
   --color-status-success: var(--C-STATUS-SUCCESS);

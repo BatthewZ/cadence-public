@@ -83,13 +83,11 @@ describe("usePrefersReducedMotion", () => {
     const { result } = renderHook(() => usePrefersReducedMotion());
     expect(result.current).toBe(false);
 
-    // Simulate the user changing their OS preference
     matches = true;
     const changeListeners = listeners.get("change");
     expect(changeListeners).toBeDefined();
     expect(changeListeners!.size).toBeGreaterThan(0);
 
-    // Fire the change event inside act — useSyncExternalStore will re-call getSnapshot
     act(() => {
       for (const handler of changeListeners!) {
         handler(new Event("change"));

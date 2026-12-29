@@ -1,24 +1,3 @@
-/**
- * Component tests for the Workspace Settings → Data tab.
- *
- * Why these matter: this page is the ONLY UI wiring of the workspace
- * export/import contracts, and two of its behaviors are invisible-failure
- * traps if they drift:
- *
- * 1. The dry-run endpoint is STATELESS — confirming must re-POST the exact
- *    same `File` object that produced the preview. If a refactor drops the
- *    held File (e.g. by moving the preview into the query cache), the
- *    confirm button would silently import nothing or a different file. The
- *    confirm test pins object identity (`toBe`) across both POSTs.
- * 2. The export download is a plain anchor whose href carries the
- *    `includeActivity` opt-in — a broken href downloads a silently
- *    incomplete archive, the exact "data held hostage" failure the feature
- *    exists to prevent.
- *
- * The API client is mocked (WX7's endpoint is a separate unit); fixtures
- * are typed by the shared `ImportPreview` / `ImportResult` schemas so the
- * test inputs cannot drift from the real contract.
- */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -29,30 +8,9 @@ import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { MAX_IMPORT_FILE_BYTES } from "@/shared/schemas/workspace-export";
 import type { ImportPreview, ImportResult } from "@/shared/schemas/workspace-import";
 
-// ---------------------------------------------------------------------------
-// Mocks — declared before the dynamic import of the component under test
-// ---------------------------------------------------------------------------
-
-vi.mock("@/web/lib/api/client", () => {
-  class ApiError extends Error {
-    constructor(
-      public status: number,
-      message: string
-    ) {
-      super(message);
-      this.name = "ApiError";
-    }
-  }
-  return {
-    ApiError,
-    api: Object.assign(vi.fn(), {
-      get: vi.fn(),
-      post: vi.fn(),
-      put: vi.fn(),
-      patch: vi.fn(),
-      delete: vi.fn(),
-    }),
-  };
+vi.mock("@/web/lib/api/client", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/web/lib/api/client")>();
+  return { ...actual, api: Object.assign(vi.fn(), { get: vi.fn(), post: vi.fn() }) };
 });
 
 import { api, ApiError } from "@/web/lib/api/client";
@@ -70,7 +28,6 @@ vi.mock("@/web/contexts/WorkspaceContext", () => ({
     },
     members: [],
     projects: [],
-    teams: [],
     refetch: vi.fn(),
     refetchProjects: vi.fn(),
     loading: false,
@@ -78,7 +35,6 @@ vi.mock("@/web/contexts/WorkspaceContext", () => ({
   }),
 }));
 
-/** Flipped per-test to exercise the non-admin read-only state. */
 let mockCanManage = true;
 
 vi.mock("@/web/hooks/use-permissions", () => ({
@@ -92,23 +48,13 @@ vi.mock("@/web/hooks/use-permissions", () => ({
   }),
 }));
 
-// ---------------------------------------------------------------------------
-// Dynamic import so mocks are established first
-// ---------------------------------------------------------------------------
-
 const { default: WorkspaceData } = await import("./WorkspaceData");
-
-// ---------------------------------------------------------------------------
-// Fixtures — typed by the shared contracts so they cannot drift from WX7
-// ---------------------------------------------------------------------------
 
 const previewFixture: ImportPreview = {
   dryRun: true,
   sourceFormat: "trello",
   counts: { projects: 2, taskGroups: 5, tasks: 42, labels: 6, subtasks: 10, comments: 3 },
   unmatchedUsers: [{ email: "ghost@example.com", name: "Ghost User", taskCount: 7 }],
-  // webhooks/teams/invitations deliberately zero: the preview must render
-  // ONLY non-zero skipped rows.
   skipped: { webhooks: 0, teams: 0, invitations: 0, attachments: 4, activity: 0, closedItems: 9 },
   warnings: ["2 recurrence parents were not found in the file and were cleared."],
 };
@@ -127,17 +73,11 @@ function jsonFile(name = "export.json", content = "{}"): File {
   return new File([content], name, { type: "application/json" });
 }
 
-/** A File whose reported size exceeds the import cap without allocating
- *  20 MB in the test process. */
 function oversizeFile(): File {
   const file = jsonFile("huge.json");
   Object.defineProperty(file, "size", { value: MAX_IMPORT_FILE_BYTES + 1 });
   return file;
 }
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -163,19 +103,12 @@ function renderPage() {
   return { user };
 }
 
-/**
- * Selects a file through the hidden input with `fireEvent.change` rather
- * than `userEvent.upload`: upload() clicks the input, the click bubbles to
- * FileUpload's wrapper (whose onClick re-clicks the input), and jsdom has no
- * user-activation gate to break that recursion (ImportIcsDialog precedent).
- */
 function selectFile(file: File) {
   const input = document.querySelector<HTMLInputElement>('input[type="file"]');
   expect(input).not.toBeNull();
   fireEvent.change(input!, { target: { files: [file] } });
 }
 
-/** The bordered-list row (label + count) containing the given label text. */
 function rowFor(label: string): HTMLElement {
   const row = screen.getByText(label).closest("li");
   expect(row).not.toBeNull();
@@ -188,15 +121,7 @@ beforeEach(() => {
   mockPost.mockResolvedValue(previewFixture);
 });
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 describe("WorkspaceData", () => {
-  // -------------------------------------------------------------------------
-  // 1. Page chrome
-  // -------------------------------------------------------------------------
-
   it("renders the settings chrome with the Data tab active", () => {
     renderPage();
 
@@ -206,33 +131,26 @@ describe("WorkspaceData", () => {
     expect(screen.getByRole("heading", { name: "Import" })).toBeInTheDocument();
   });
 
-  // -------------------------------------------------------------------------
-  // 2. Export card — anchor href + includeActivity toggle
-  // -------------------------------------------------------------------------
-
-  it("renders the download link pointing at the export endpoint", () => {
-    renderPage();
-
-    expect(screen.getByRole("link", { name: "Download workspace (JSON)" })).toHaveAttribute(
-      "href",
-      "/api/workspaces/ws-1/export"
-    );
-  });
-
-  it("toggles includeActivity on the download href via the checkbox", async () => {
+  it("downloads the workspace, with its activity only when asked", async () => {
+    const downloaded = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      downloaded(this.getAttribute("href"));
+    });
     const { user } = renderPage();
+    const download = screen.getByRole("button", { name: "Download workspace (JSON)" });
 
+    await user.click(download);
+    await waitFor(() => expect(downloaded).toHaveBeenLastCalledWith("/api/workspaces/ws-1/export"));
     await user.click(screen.getByLabelText("Include activity history"));
-    expect(screen.getByRole("link", { name: "Download workspace (JSON)" })).toHaveAttribute(
-      "href",
-      "/api/workspaces/ws-1/export?includeActivity=true"
+    await user.click(download);
+    await waitFor(() =>
+      expect(downloaded).toHaveBeenLastCalledWith(
+        "/api/workspaces/ws-1/export?includeActivity=true"
+      )
     );
-
-    await user.click(screen.getByLabelText("Include activity history"));
-    expect(screen.getByRole("link", { name: "Download workspace (JSON)" })).toHaveAttribute(
-      "href",
-      "/api/workspaces/ws-1/export"
-    );
+    click.mockRestore();
   });
 
   it("states the honest attachment and CSV-pointer notes", () => {
@@ -243,10 +161,6 @@ describe("WorkspaceData", () => {
     ).toBeInTheDocument();
     expect(screen.getByText(/Export tasks as CSV from each project/)).toBeInTheDocument();
   });
-
-  // -------------------------------------------------------------------------
-  // 3. Import — upload triggers the dry-run POST and renders the preview
-  // -------------------------------------------------------------------------
 
   it("POSTs the file as FormData to the dryRun endpoint and renders the preview", async () => {
     renderPage();
@@ -264,11 +178,9 @@ describe("WorkspaceData", () => {
       expect(body.get("file")).toBe(file);
     }
 
-    // Detected-format badge + file name
     expect(await screen.findByText("Trello")).toBeInTheDocument();
     expect(screen.getByText("export.json")).toBeInTheDocument();
 
-    // Counts table
     expect(rowFor("Projects")).toHaveTextContent("2");
     expect(rowFor("Task groups")).toHaveTextContent("5");
     expect(rowFor("Tasks")).toHaveTextContent("42");
@@ -276,27 +188,18 @@ describe("WorkspaceData", () => {
     expect(rowFor("Subtasks")).toHaveTextContent("10");
     expect(rowFor("Comments")).toHaveTextContent("3");
 
-    // Unmatched users: name, email, task count
     expect(screen.getByText(/Ghost User/)).toBeInTheDocument();
     expect(screen.getByText(/ghost@example\.com/)).toBeInTheDocument();
     expect(screen.getByText("7 tasks")).toBeInTheDocument();
 
-    // Skipped summary: only the non-zero rows ("Invitations" is zero in the
-    // fixture and collides with nothing else on the page — its absence
-    // proves zero rows are filtered out)
     expect(rowFor("Attachments")).toHaveTextContent("4");
     expect(rowFor("Archived (closed) items")).toHaveTextContent("9");
     expect(screen.queryByText("Invitations")).not.toBeInTheDocument();
 
-    // Warnings
     expect(
       screen.getByText("2 recurrence parents were not found in the file and were cleared.")
     ).toBeInTheDocument();
   });
-
-  // -------------------------------------------------------------------------
-  // 4. Confirm — disabled until preview, re-POSTs the SAME file, then report
-  // -------------------------------------------------------------------------
 
   it("disables the confirm button until a preview succeeds", () => {
     renderPage();
@@ -326,12 +229,9 @@ describe("WorkspaceData", () => {
     expect(commitPath).toBe("/api/workspaces/ws-1/import");
     expect(commitBody).toBeInstanceOf(FormData);
     if (commitBody instanceof FormData) {
-      // Object identity: the stateless dry-run contract requires the exact
-      // File that produced the preview to be re-uploaded.
       expect(commitBody.get("file")).toBe(file);
     }
 
-    // Report: rollback summary, created counts, failed project with error
     expect(
       await screen.findByText("Imported 1 project; 1 failed and was rolled back.")
     ).toBeInTheDocument();
@@ -339,15 +239,10 @@ describe("WorkspaceData", () => {
     expect(screen.getByText("Roadmap")).toBeInTheDocument();
     expect(screen.getByText("UNIQUE constraint failed: task_group.position")).toBeInTheDocument();
 
-    // Reset path returns to the upload state
     await user.click(screen.getByRole("button", { name: "Import another file" }));
     expect(document.querySelector('input[type="file"]')).not.toBeNull();
     expect(screen.getByRole("button", { name: "Import" })).toBeDisabled();
   });
-
-  // -------------------------------------------------------------------------
-  // 5. Client-side size gate
-  // -------------------------------------------------------------------------
 
   it("rejects an oversize file client-side without POSTing", async () => {
     renderPage();
@@ -371,10 +266,6 @@ describe("WorkspaceData", () => {
     expect(mockPost).not.toHaveBeenCalled();
   });
 
-  // -------------------------------------------------------------------------
-  // 6. Server error states
-  // -------------------------------------------------------------------------
-
   it("shows the server's message in an alert on a 400 response", async () => {
     mockPost.mockRejectedValue(
       new ApiError(400, "Invalid file: projects[0].name must not be empty")
@@ -386,7 +277,6 @@ describe("WorkspaceData", () => {
     expect(
       await screen.findByText("Invalid file: projects[0].name must not be empty")
     ).toBeInTheDocument();
-    // No preview was produced, so the confirm button stays disabled
     expect(screen.getByRole("button", { name: "Import" })).toBeDisabled();
   });
 
@@ -401,27 +291,20 @@ describe("WorkspaceData", () => {
     ).toBeInTheDocument();
   });
 
-  // -------------------------------------------------------------------------
-  // 7. Non-admin read-only state
-  // -------------------------------------------------------------------------
-
   it("renders both cards read-only with an explanation for non-admins", () => {
     mockCanManage = false;
     renderPage();
 
-    // Page-level explanation
     expect(
       screen.getByText(/Only workspace owners and admins can export or import/)
     ).toBeInTheDocument();
 
-    // Export: the download is a disabled button, not a live link
     expect(
       screen.queryByRole("link", { name: "Download workspace (JSON)" })
     ).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download workspace (JSON)" })).toBeDisabled();
     expect(screen.getByLabelText("Include activity history")).toBeDisabled();
 
-    // Import: explanatory line, dead file input, disabled confirm
     expect(
       screen.getByText("Importing data requires the owner or admin role in this workspace.")
     ).toBeInTheDocument();

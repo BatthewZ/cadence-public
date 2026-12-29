@@ -10,7 +10,7 @@
 4. Better Auth creates a `user` record (with `emailVerified` false) and an `account` record (with `providerId: "credential"` and a hashed password).
 5. **No `session` record is created and no session cookie is set** — under `requireEmailVerification` the sign-up response carries `token: null`.
 6. `emailVerification.sendVerificationEmail` fires and the [email service](../api/email.md) delivers a verification link (via Resend in production, or logged to the console in development).
-7. The register page stays put and switches to a success state: "Account created. We've sent a verification link to *&lt;address&gt;*. You'll need it before you can sign in.", with an "Already verified? Sign In" link.
+7. The register page stays put and switches to a success state: "Account created. We've sent a verification link to _&lt;address&gt;_. You'll need it before you can sign in.", with an "Already verified? Sign In" link.
 8. Signing up with an address that is already registered returns a **synthetic success** rather than an error, so the page shows the same state either way and registration does not report whether an address already has an account.
 
 Because there is no session at any point in this flow, the registration page cannot call the `requireAuth`-gated `POST /api/legal/accept-tos`. It therefore does not ask for ToS acceptance; it links to the Terms and the Privacy Policy and states that the user will be asked to accept them on first sign-in.
@@ -24,7 +24,7 @@ Because there is no session at any point in this flow, the registration page can
 
 **Accounts created before verification was required** were grandfathered to verified by `migrations/0035_backfill_email_verified.sql`, which ships alongside the flag. Every account predating the flag has `emailVerified = 0`, so enabling verification on its own would have refused sign-in for the entire existing user base, workspace owners included, with no self-service way back in. The migration is data-only and idempotent, and re-running it cannot un-verify anyone.
 
-**In development**, no `RESEND_API_KEY` means the console transport is used: the recipient, sender, subject, and a text preview are printed to the Wrangler console instead of being sent. Copy the verification URL out of that log to complete the flow locally. Verification is *not* bypassed in development — there is no dev-only auto-verify — so a locally registered account must still follow a link from the log before it can sign in.
+**In development**, no `RESEND_API_KEY` means the console transport is used: the recipient, sender, subject, and a text preview are printed to the Wrangler console instead of being sent. Copy the verification URL out of that log to complete the flow locally. Verification is _not_ bypassed in development — there is no dev-only auto-verify — so a locally registered account must still follow a link from the log before it can sign in.
 
 ### Terms of Service Acceptance
 
@@ -32,7 +32,7 @@ Acceptance is collected **once, on first sign-in** — never at registration, be
 
 1. `/accept-terms` is reached whenever `TosGuard` finds the user has not accepted the current ToS version: on a brand-new account's first hop into a guarded route, and again for existing users when `CURRENT_TOS_VERSION` is bumped. Both cases use the same page.
 2. The user reviews the Terms of Service and the Privacy Policy, checks the agreement box, and clicks "Accept and Continue".
-3. The "Accept and Continue" button stays disabled until the box is checked. On click the page calls `POST /api/legal/accept-tos` with `CURRENT_TOS_VERSION`, invalidates the `legal.tosStatus` query cache, and navigates to `/`. A "Sign Out" action is offered for a user who does not want to accept.
+3. The "Accept and Continue" button stays disabled until the box is checked. On click the page calls `POST /api/legal/accept-tos` with `CURRENT_TOS_VERSION`, records the acceptance in the cached Terms status (only marking it out of date would let the guard send the user straight back), and navigates to `/`. A "Sign Out" action is offered for a user who does not want to accept.
 4. `/accept-terms` is mounted under `AuthGuard` **without** `TosGuard` (see `src/web/App.tsx`), which is what stops the guard redirecting the acceptance page to itself.
 5. `/invite/:token` is mounted under **neither** guard, so an invitee returning from verification accepts their invitation before any Terms prompt; the prompt appears on their next hop into a guarded route. That ordering is deliberate — the invite link has to work for someone who is not yet a member of anything — so this path should not be read as Terms-gated.
 
@@ -62,9 +62,10 @@ The final parser cross-check is deliberately redundant with the character checks
 ### Sign Out
 
 1. User clicks sign out.
-2. Frontend calls `signOut()` from the auth client.
-3. Better Auth deletes the session record and clears the session cookie.
-4. The user is redirected to `/login`.
+2. If changes made on this device haven't synced, or can't be read, the user confirms that they will be deleted.
+3. Frontend calls `signOut()` from the auth client, which needs a connection.
+4. Better Auth deletes the session record and clears the session cookie.
+5. This device's saved data is deleted ([Offline mode](../architecture/offline.md#sign-out-deletes-this-devices-data)) and the user is redirected to `/login`.
 
 ### Password Reset
 

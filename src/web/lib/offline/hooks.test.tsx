@@ -1,8 +1,3 @@
-/**
- * The sync hooks follow whichever account's queue is active: they mount before sign-in (no
- * queue yet), must attach once the runtime boots, and must re-attach to the new queue on an
- * account switch rather than keep listening to the stopped one. Real runtime, real IndexedDB.
- */
 import { onlineManager, QueryClient } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { IDBFactory } from "fake-indexeddb";

@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { StatCard } from "./StatCard";
 
-// Mock the reduced motion hook to avoid IntersectionObserver issues
 vi.mock("@/web/hooks/use-reduced-motion", () => ({
   usePrefersReducedMotion: () => true,
 }));

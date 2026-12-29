@@ -1,22 +1,8 @@
 import { Hono } from "hono";
 import { describe, expect, it } from "vitest";
 
-import {
-  computeCompoundNextCursor,
-  computeNextCursor,
-  parseCompoundCursor,
-  parseCursorDate,
-  parseCursorParams,
-} from "./pagination";
+import { computeCompoundNextCursor, parseCompoundCursor, parseCursorParams } from "./pagination";
 
-/**
- * Tests for the shared cursor-based pagination utility library.
- * These functions are critical shared infrastructure used by comments,
- * activity, and dashboard endpoints — regressions here silently break
- * pagination across the entire app.
- */
-
-// Helper: spin up a tiny Hono app so we get a real Context with query params
 function createPaginationApp(opts: { defaultLimit: number; maxLimit: number }) {
   const app = new Hono();
   app.get("/test", (c) => {
@@ -55,7 +41,6 @@ describe("parseCursorParams", () => {
   });
 
   it("falls back to defaultLimit when limit is zero (falsy parseInt result)", async () => {
-    // parseInt("0") === 0 which is falsy, so `0 || defaultLimit` yields defaultLimit
     const result = (await fetchParams("limit=0")) as { limit: number };
     expect(result.limit).toBe(20);
   });
@@ -87,84 +72,6 @@ describe("parseCursorParams", () => {
     expect(result.cursor).toBeUndefined();
   });
 });
-
-describe("parseCursorDate", () => {
-  it("returns null for undefined input", () => {
-    expect(parseCursorDate(undefined)).toBeNull();
-  });
-
-  it("returns null for empty string", () => {
-    expect(parseCursorDate("")).toBeNull();
-  });
-
-  it("returns null for invalid date string", () => {
-    expect(parseCursorDate("not-a-date")).toBeNull();
-  });
-
-  it("returns valid Date for ISO timestamp string", () => {
-    const result = parseCursorDate("2025-01-15T10:30:00.000Z");
-    expect(result).toBeInstanceOf(Date);
-    expect(result!.toISOString()).toBe("2025-01-15T10:30:00.000Z");
-  });
-
-  it("returns valid Date for date-only string", () => {
-    const result = parseCursorDate("2025-01-01");
-    expect(result).toBeInstanceOf(Date);
-    expect(result!.getFullYear()).toBe(2025);
-  });
-
-  it("returns null for 'Invalid Date' edge cases", () => {
-    expect(parseCursorDate("9999-99-99")).toBeNull();
-  });
-});
-
-describe("computeNextCursor", () => {
-  it("returns null when items.length < limit (no more pages)", () => {
-    const items = [{ createdAt: new Date("2025-01-01") }];
-    const result = computeNextCursor(items, 10, (i) => i.createdAt);
-    expect(result).toBeNull();
-  });
-
-  it("returns ISO string when items.length === limit and getDate returns Date", () => {
-    const date = new Date("2025-06-15T12:00:00.000Z");
-    const items = [{ createdAt: new Date("2025-06-14T12:00:00.000Z") }, { createdAt: date }];
-    const result = computeNextCursor(items, 2, (i) => i.createdAt);
-    expect(result).toBe("2025-06-15T12:00:00.000Z");
-  });
-
-  it("returns string directly when items.length === limit and getDate returns string", () => {
-    const items = [{ cursor: "2025-01-01T00:00:00.000Z" }, { cursor: "2025-01-02T00:00:00.000Z" }];
-    const result = computeNextCursor(items, 2, (i) => i.cursor);
-    expect(result).toBe("2025-01-02T00:00:00.000Z");
-  });
-
-  it("returns null for empty items array", () => {
-    const result = computeNextCursor([], 10, () => new Date());
-    expect(result).toBeNull();
-  });
-
-  it("correctly reads the last item's date (not first or middle)", () => {
-    const items = [
-      { date: new Date("2025-01-01T00:00:00.000Z") },
-      { date: new Date("2025-02-01T00:00:00.000Z") },
-      { date: new Date("2025-03-01T00:00:00.000Z") },
-    ];
-    const result = computeNextCursor(items, 3, (i) => i.date);
-    expect(result).toBe("2025-03-01T00:00:00.000Z");
-  });
-
-  it("handles limit of 1 with exactly 1 item", () => {
-    const items = [{ ts: new Date("2025-12-31T23:59:59.999Z") }];
-    const result = computeNextCursor(items, 1, (i) => i.ts);
-    expect(result).toBe("2025-12-31T23:59:59.999Z");
-  });
-});
-
-/**
- * Compound cursor utilities ensure deterministic pagination when the primary
- * sort column has duplicate values. Without them, rows sharing the same date
- * can be skipped or duplicated across pages.
- */
 
 describe("parseCompoundCursor", () => {
   it("returns null for undefined input", () => {

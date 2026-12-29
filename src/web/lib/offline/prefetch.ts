@@ -1,47 +1,49 @@
 import { onlineManager, type QueryClient, type QueryKey } from "@tanstack/react-query";
 
-import type { Task } from "@/web/contexts/ProjectContext";
+import type { Task, TaskDetail } from "@/shared/types/api";
 import { api, ApiError } from "@/web/lib/api/client";
-import { queryKeys } from "@/web/lib/query-keys";
-import type { TaskDetail } from "@/web/pages/TaskDetail/types";
+import { watchForChanges } from "@/web/lib/api/client-writes";
+import {
+  projectLabelsQuery,
+  projectMembersQuery,
+  projectQuery,
+  projectTaskGroupsQuery,
+  projectTasksQuery,
+  savedViewsQuery,
+  type SharedQuery,
+  taskQuery,
+  workspaceMembersQuery,
+  workspaceProjectsQuery,
+  workspaceQuery,
+  workspacesQuery,
+} from "@/web/lib/queries";
 
 import { KV_STORE, type OfflineDb } from "./idb";
 
-/**
- * Keeps every project the person can see readable offline, not just the ones they happened to
- * open while connected. While online, in the background, it loads each workspace's projects and,
- * per project, what its board and task panels show, into the same queries those screens read
- * (so the persister saves them like any other read).
- *
- * Per project it first asks the cheap freshness endpoint and skips a project whose freshness is
- * unchanged since its last load, unless that load is older than PREFETCH_MAX_AGE_MS: freshness
- * doesn't see every edit (subtasks, labels, members).
- */
-
-/** After the runtime starts, so the first screen's own requests go first. */
 export const PREFETCH_START_DELAY_MS = 5_000;
 export const PREFETCH_INTERVAL_MS = 15 * 60_000;
 export const PREFETCH_MAX_AGE_MS = 60 * 60_000;
-/** Workspace-level lists fetched less than this ago are left alone. */
 const WORKSPACE_FRESH_MS = 5 * 60_000;
-/** Completed tasks whose panel is kept: the Done column shows the most recent 10. */
 export const COMPLETED_DETAILS_PER_PROJECT = 10;
 const CONCURRENCY = 2;
 
 export interface PrefetchOutbox {
   getStatus(): { pending: number; sending: number };
-  writesMade(): number;
 }
 
 export interface PrefetchDeps {
   qc: QueryClient;
   db: OfflineDb;
   outbox: PrefetchOutbox;
-  /** False once this account's runtime has stopped (sign-out, account switch). */
   isCurrent: () => boolean;
   isOnline?: () => boolean;
   get?: <T>(path: string) => Promise<T>;
   now?: () => number;
+}
+
+interface Loaded<T> {
+  data: T;
+  isKept: boolean;
 }
 
 interface ProjectStamp {
@@ -58,7 +60,6 @@ interface PrefetchSummary {
 
 class Stopped extends Error {}
 
-/** No connection (status 0) or no session: nothing more will load this pass. */
 const endsPass = (err: unknown) =>
   err instanceof ApiError && (err.status === 0 || err.status === 401);
 
@@ -77,16 +78,13 @@ async function inPool<T>(items: T[], run: (item: T) => Promise<void>): Promise<v
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker));
 }
 
-type TaskWithSubtasks = Task & { subtasks?: TaskDetail["subtasks"] };
-
-function withoutSubtasks(task: TaskWithSubtasks): Task {
+function withoutSubtasks(task: Task): Task {
   const plain = { ...task };
   delete plain.subtasks;
   return plain;
 }
 
-/** The panels worth having offline: every open task, and the most recently completed. */
-function tasksWithDetail<T extends Task>(tasks: T[]): T[] {
+function tasksWithDetail(tasks: Task[]): Task[] {
   const completed = tasks
     .filter((t) => t.completed)
     .sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""))
@@ -94,57 +92,41 @@ function tasksWithDetail<T extends Task>(tasks: T[]): T[] {
   return [...tasks.filter((t) => !t.completed), ...completed];
 }
 
-/** One background pass. Exported for tests; the runtime calls it through `startOfflinePrefetch`. */
 export async function prefetchForOffline(deps: PrefetchDeps): Promise<PrefetchSummary | null> {
   const { qc, db, outbox, isCurrent } = deps;
   const get = deps.get ?? (<T>(path: string) => api.get<T>(path));
   const now = deps.now ?? Date.now;
   const online = deps.isOnline ?? (() => onlineManager.isOnline());
-  // Writes waiting to sync: the server's copy lacks them, so loading it would hide them on screen.
-  const canRun = () =>
-    isCurrent() &&
-    online() &&
-    !saveData() &&
-    outbox.getStatus().pending === 0 &&
-    outbox.getStatus().sending === 0;
+  const isQueueBusy = () => outbox.getStatus().pending > 0 || outbox.getStatus().sending > 0;
+  const canRun = () => isCurrent() && online() && !saveData() && !isQueueBusy();
   if (!canRun()) return null;
 
-  /** Fetches `path` into `key`, unless the run stopped or this device made a write meanwhile. */
   const load = async <T>(
-    key: QueryKey,
-    path: string,
-    onLoaded?: (data: T, startedAt: number) => unknown
-  ) => {
+    query: SharedQuery<T>,
+    from?: { path: string; toCached: (loaded: T, startedAt: number) => T }
+  ): Promise<Loaded<T>> => {
     const startedAt = now();
-    const writes = outbox.writesMade();
-    const data = await get<T>(path);
+    const isOvertaken = watchForChanges(isQueueBusy);
+    const loaded = await get<T>(from?.path ?? query.path);
     if (!canRun()) throw new Stopped();
-    if (outbox.writesMade() !== writes) return null;
-    qc.setQueryData(key, onLoaded ? onLoaded(data, startedAt) : data, { updatedAt: startedAt });
-    return data;
+    if (isOvertaken()) return { data: loaded, isKept: false };
+    const data = from ? from.toCached(loaded, startedAt) : loaded;
+    qc.setQueryData(query.queryKey, data, { updatedAt: startedAt });
+    return { data, isKept: true };
   };
   const freshEnough = (key: QueryKey) =>
     now() - (qc.getQueryState(key)?.dataUpdatedAt ?? 0) < WORKSPACE_FRESH_MS;
-  const loadUnlessFresh = <T>(key: QueryKey, path: string) =>
-    freshEnough(key) ? Promise.resolve(qc.getQueryData<T>(key) ?? null) : load<T>(key, path);
+  const loadUnlessFresh = async <T>(query: SharedQuery<T>): Promise<T | undefined> =>
+    freshEnough(query.queryKey) ? qc.getQueryData<T>(query.queryKey) : (await load(query)).data;
 
   const summary: PrefetchSummary = { projects: 0, loaded: 0, skipped: 0, failed: 0 };
   try {
-    const workspaces = await loadUnlessFresh<{ workspaces: { id: string }[] }>(
-      queryKeys.workspaces.all,
-      "/api/workspaces"
-    );
+    const workspaces = await loadUnlessFresh(workspacesQuery());
     const projectIds: string[] = [];
     for (const ws of workspaces?.workspaces ?? []) {
-      await loadUnlessFresh(queryKeys.workspaces.detail(ws.id), `/api/workspaces/${ws.id}`);
-      await loadUnlessFresh(
-        queryKeys.workspaces.members(ws.id),
-        `/api/workspaces/${ws.id}/members`
-      );
-      const projects = await loadUnlessFresh<{ projects: { id: string }[] }>(
-        queryKeys.workspaces.projects(ws.id),
-        `/api/workspaces/${ws.id}/projects`
-      );
+      await loadUnlessFresh(workspaceQuery(ws.id));
+      await loadUnlessFresh(workspaceMembersQuery(ws.id));
+      const projects = await loadUnlessFresh(workspaceProjectsQuery(ws.id));
       for (const p of projects?.projects ?? []) projectIds.push(p.id);
     }
     summary.projects = projectIds.length;
@@ -155,7 +137,6 @@ export async function prefetchForOffline(deps: PrefetchDeps): Promise<PrefetchSu
         await prefetchProject(projectId);
       } catch (err) {
         if (err instanceof Stopped || endsPass(err)) throw new Stopped();
-        // One project failing (access just removed, a server error) doesn't stop the others.
         summary.failed++;
       }
     });
@@ -169,62 +150,52 @@ export async function prefetchForOffline(deps: PrefetchDeps): Promise<PrefetchSu
     const { freshness } = await get<{ freshness: unknown }>(`/api/projects/${projectId}/freshness`);
     const signature = JSON.stringify(freshness);
     const stamp = await db.get<ProjectStamp>(KV_STORE, stampKey(projectId));
-    const cached = qc.getQueryData(queryKeys.projects.tasks(projectId)) !== undefined;
+    const cached = qc.getQueryData(projectTasksQuery(projectId).queryKey) !== undefined;
     if (cached && stamp?.signature === signature && now() - stamp.at < PREFETCH_MAX_AGE_MS) {
       summary.skipped++;
       return;
     }
     const at = now();
     const results = await Promise.all([
-      load(queryKeys.projects.detail(projectId), `/api/projects/${projectId}`),
-      load(queryKeys.projects.members(projectId), `/api/projects/${projectId}/members`),
-      load(queryKeys.projects.taskGroups(projectId), `/api/projects/${projectId}/task-groups`),
-      load(queryKeys.projects.labels(projectId), `/api/projects/${projectId}/labels`),
-      load(queryKeys.projects.savedViews(projectId), `/api/projects/${projectId}/views`),
-      load<{ tasks: TaskWithSubtasks[] }>(
-        queryKeys.projects.tasks(projectId),
-        `/api/projects/${projectId}/tasks?include=subtasks`,
-        (data, startedAt) => {
-          seedTaskDetails(qc, projectId, data.tasks, startedAt);
-          // The board's query holds the plain list; the subtasks went to each task's detail.
-          return { tasks: data.tasks.map(withoutSubtasks) };
-        }
-      ),
+      load(projectQuery(projectId)),
+      load(projectMembersQuery(projectId)),
+      load(projectTaskGroupsQuery(projectId)),
+      load(projectLabelsQuery(projectId)),
+      load(savedViewsQuery(projectId)),
+      load(projectTasksQuery(projectId), {
+        path: `${projectTasksQuery(projectId).path}?include=subtasks`,
+        toCached: (loaded, startedAt) => {
+          seedTaskDetails(qc, projectId, loaded.tasks, startedAt);
+          return { tasks: loaded.tasks.map(withoutSubtasks) };
+        },
+      }),
     ]);
-    // A write made meanwhile left something unloaded: no stamp, so the next pass tries again.
-    if (results.some((r) => r === null)) return;
+    if (results.some(({ isKept }) => !isKept)) return;
     await db.put(KV_STORE, { signature, at } satisfies ProjectStamp, stampKey(projectId));
     summary.loaded++;
   }
 }
 
-/**
- * Each task's detail (what its panel shows) from the list with subtasks. A detail already newer
- * than this load (fetched, or edited on this device since) is kept.
- */
 function seedTaskDetails(
   qc: QueryClient,
   projectId: string,
-  tasks: TaskWithSubtasks[],
+  tasks: Task[],
   startedAt: number
 ): void {
   for (const task of tasksWithDetail(tasks)) {
-    const key = queryKeys.tasks.detail(task.id);
-    if ((qc.getQueryState(key)?.dataUpdatedAt ?? 0) >= startedAt) continue;
+    const { queryKey } = taskQuery(task.id);
+    if ((qc.getQueryState(queryKey)?.dataUpdatedAt ?? 0) >= startedAt) continue;
     const detail: TaskDetail = {
       ...task,
       projectId,
       subtasks: task.subtasks ?? [],
       commentCount: task.commentCount ?? 0,
+      labels: task.labels ?? [],
     };
-    qc.setQueryData(key, { task: detail }, { updatedAt: startedAt });
+    qc.setQueryData(queryKey, { task: detail }, { updatedAt: startedAt });
   }
 }
 
-/**
- * Runs `prefetchForOffline` a little after start, every PREFETCH_INTERVAL_MS, and when the
- * connection returns. A pass due while writes wait to sync is retried shortly after. Returns stop.
- */
 export function startOfflinePrefetch(deps: PrefetchDeps): () => void {
   let stopped = false;
   let running = false;

@@ -31,7 +31,6 @@ describe("Breadcrumbs", () => {
     );
     const separators = container.querySelectorAll("[aria-hidden='true']");
     expect(separators.length).toBeGreaterThanOrEqual(2);
-    // Default separator is a ChevronRight SVG icon, not text
     const hasSvg = Array.from(separators).some((el) => el.querySelector("svg") !== null);
     expect(hasSvg).toBe(true);
   });

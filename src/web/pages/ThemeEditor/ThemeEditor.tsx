@@ -13,30 +13,22 @@ import type { TokenDef } from "./components/token-constants";
 import { ALL_TOKENS, TAB_CONFIG } from "./components/token-constants";
 import { TokenGroupSection } from "./components/TokenInputs";
 
-/* ------------------------------------------------------------------ */
-/*  Main Page                                                          */
-/* ------------------------------------------------------------------ */
-
 export function ThemeEditor() {
   useDocumentTitle("Theme Editor");
   const { toast } = useToast();
 
-  // Track which theme was active on mount so we can restore it on leave
   const originalThemeAttr = useRef(document.documentElement.getAttribute("data-theme"));
-  // Snapshot the initial computed values before any user overrides
   const baselineRef = useRef<Record<string, string>>(snapshotAll());
 
   const [overrides, setOverrides] = useState<Record<string, string>>(() => snapshotAll());
   const [changedKeys, setChangedKeys] = useState<Set<string>>(new Set());
 
-  // Clean up inline overrides on unmount
   useEffect(() => {
     const savedAttr = originalThemeAttr.current;
     return () => {
       for (const token of ALL_TOKENS) {
         document.documentElement.style.removeProperty(token.variable);
       }
-      // Restore original theme attribute
       if (savedAttr) {
         document.documentElement.setAttribute("data-theme", savedAttr);
       } else {
@@ -52,19 +44,16 @@ export function ThemeEditor() {
   }, []);
 
   const handleLoadTheme = useCallback((themeName: string) => {
-    // Clear all inline overrides first
     for (const token of ALL_TOKENS) {
       document.documentElement.style.removeProperty(token.variable);
     }
 
-    // Apply the theme via data attribute to get its computed values
     if (themeName === "default") {
       document.documentElement.removeAttribute("data-theme");
     } else {
       document.documentElement.setAttribute("data-theme", themeName);
     }
 
-    // Wait a frame for styles to recompute then snapshot
     requestAnimationFrame(() => {
       const snap = snapshotAll();
       setOverrides(snap);
@@ -112,7 +101,6 @@ export function ThemeEditor() {
 
   return (
     <div className="min-h-screen bg-canvas">
-      {/* Header */}
       <div className="border-b border-border-default bg-surface-0 sticky top-0 z-30">
         <Container size="full" className="!max-w-[87.5rem]">
           <div className="flex items-center justify-between py-r5 gap-r4 flex-wrap">
@@ -159,10 +147,8 @@ export function ThemeEditor() {
         </Container>
       </div>
 
-      {/* Body */}
       <Container size="full" className="!max-w-[87.5rem] py-r2">
         <div className="flex gap-r3 flex-col lg:flex-row lg:items-start">
-          {/* Editor panel */}
           <div className="flex-1 min-w-0">
             <Tabs defaultValue="colors" variant="pill">
               <Tabs.List className="mb-r4">
@@ -192,7 +178,6 @@ export function ThemeEditor() {
             </Tabs>
           </div>
 
-          {/* Preview panel */}
           <div className="w-full lg:w-[23.75rem] shrink-0">
             <LivePreview />
           </div>

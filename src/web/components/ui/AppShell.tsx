@@ -22,8 +22,6 @@ import { cn } from "@/web/util/style/style";
 import { Portal } from "./Portal";
 import { Tooltip } from "./Tooltip";
 
-/* ─── Context ─── */
-
 interface AppShellContextValue {
   open: boolean;
   setOpen: (open: boolean) => void;
@@ -41,16 +39,9 @@ export function useAppShell() {
   return ctx;
 }
 
-/**
- * Returns the AppShell context if available, or null when rendered outside
- * an <AppShell> provider. Useful for components like UserMenu that need to
- * adapt their behavior based on whether they're inside a shell layout.
- */
 export function useOptionalAppShell(): AppShellContextValue | null {
   return useContext(AppShellContext);
 }
-
-/* ─── Root ─── */
 
 type AppShellRootProps = {
   defaultOpen?: boolean;
@@ -77,7 +68,6 @@ const AppShellRoot = forwardRef<HTMLDivElement, AppShellRootProps>(function AppS
   ref
 ) {
   const [openInternal, setOpenInternal] = useState(() => {
-    // On mobile the sidebar renders as a portal drawer, so never auto-open it.
     if (typeof window !== "undefined" && window.matchMedia("(max-width: 639px)").matches) {
       return false;
     }
@@ -113,7 +103,6 @@ const AppShellRoot = forwardRef<HTMLDivElement, AppShellRootProps>(function AppS
     return () => mql.removeEventListener("change", handler);
   }, []);
 
-  // Close mobile sidebar on navigation (render-time state adjustment)
   const location = useLocation();
   const [prevPathname, setPrevPathname] = useState(location.pathname);
   if (prevPathname !== location.pathname) {
@@ -135,8 +124,6 @@ const AppShellRoot = forwardRef<HTMLDivElement, AppShellRootProps>(function AppS
   );
 });
 
-/* ─── Navbar ─── */
-
 const AppShellNavbar = forwardRef<HTMLElement, ComponentPropsWithRef<"header">>(
   function AppShellNavbar({ className, ...props }, ref) {
     return (
@@ -145,23 +132,17 @@ const AppShellNavbar = forwardRef<HTMLElement, ComponentPropsWithRef<"header">>(
   }
 );
 
-/* ─── Brand ─── */
-
 const AppShellBrand = forwardRef<HTMLDivElement, ComponentPropsWithRef<"div">>(
   function AppShellBrand({ className, ...props }, ref) {
     return <div ref={ref} className={cn("app-shell-brand", className)} {...props} />;
   }
 );
 
-/* ─── NavbarActions ─── */
-
 const AppShellNavbarActions = forwardRef<HTMLDivElement, ComponentPropsWithRef<"div">>(
   function AppShellNavbarActions({ className, ...props }, ref) {
     return <div ref={ref} className={cn("app-shell-navbar-actions", className)} {...props} />;
   }
 );
-
-/* ─── Toggle ─── */
 
 const AppShellToggle = forwardRef<HTMLButtonElement, Omit<ComponentPropsWithRef<"button">, "type">>(
   function AppShellToggle({ className, children, ...props }, ref) {
@@ -202,8 +183,6 @@ const AppShellToggle = forwardRef<HTMLButtonElement, Omit<ComponentPropsWithRef<
   }
 );
 
-/* ─── Sidebar ─── */
-
 type AppShellSidebarProps = Omit<ComponentPropsWithRef<"aside">, "role">;
 
 const AppShellSidebar = forwardRef<HTMLElement, AppShellSidebarProps>(function AppShellSidebar(
@@ -226,7 +205,6 @@ const AppShellSidebar = forwardRef<HTMLElement, AppShellSidebarProps>(function A
     return () => document.removeEventListener("keydown", handleEscape);
   }, [isMobile, open, setOpen]);
 
-  // Mobile: render in portal
   if (isMobile) {
     if (!open) return null;
     return (
@@ -247,7 +225,6 @@ const AppShellSidebar = forwardRef<HTMLElement, AppShellSidebarProps>(function A
     );
   }
 
-  // Desktop: inline sidebar
   return (
     <aside
       ref={merged}
@@ -262,8 +239,6 @@ const AppShellSidebar = forwardRef<HTMLElement, AppShellSidebarProps>(function A
     </aside>
   );
 });
-
-/* ─── SidebarSection ─── */
 
 type SidebarSectionProps = {
   title?: string;
@@ -280,13 +255,10 @@ const AppShellSidebarSection = forwardRef<HTMLDivElement, SidebarSectionProps>(
   }
 );
 
-/* ─── SidebarLink ─── */
-
 type SidebarLinkProps = {
   to: string;
   icon?: LucideIcon;
   end?: boolean;
-  /** Explicit accessible label. Falls back to `children` when it is a plain string. */
   label?: string;
   children: ReactNode;
 } & Omit<ComponentPropsWithRef<"a">, "href" | "children">;
@@ -303,10 +275,6 @@ const AppShellSidebarLink = forwardRef<HTMLAnchorElement, SidebarLinkProps>(
         : pathname === to || pathname.startsWith(to + "/");
     const showCollapsed = collapsed && !isMobile;
 
-    // Derive an accessible label: prefer explicit `label` prop, fall back to
-    // `children` when it is a plain string.  When the sidebar is collapsed the
-    // visible <span> gets `display:none` which removes it from the a11y tree,
-    // so this aria-label ensures the link always has an accessible name.
     const ariaLabel = label ?? (typeof children === "string" ? children : undefined);
 
     const link = (
@@ -332,16 +300,12 @@ const AppShellSidebarLink = forwardRef<HTMLAnchorElement, SidebarLinkProps>(
   }
 );
 
-/* ─── Main ─── */
-
 const AppShellMain = forwardRef<HTMLDivElement, ComponentPropsWithRef<"div">>(function AppShellMain(
   { className, ...props },
   ref
 ) {
   return <div ref={ref} className={cn("app-shell-main", className)} {...props} />;
 });
-
-/* ─── Export ─── */
 
 export const AppShell = Object.assign(AppShellRoot, {
   Navbar: AppShellNavbar,

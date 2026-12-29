@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import type { LoggablePath } from "../log-path";
 import { AnalyticsEngineSink } from "./analytics-engine";
 import type {
   CronRunEvent,
@@ -9,18 +10,6 @@ import type {
   WebhookRetryEvent,
 } from "./types";
 
-/**
- * These tests verify the Analytics Engine sink correctly maps every
- * TelemetryEvent variant to the expected blob/double layout.
- *
- * Because Miniflare does not support Analytics Engine, we mock the
- * `AnalyticsEngineDataset` binding and assert against the arguments
- * passed to `writeDataPoint`.
- *
- * We keep a separate reference to the `vi.fn()` mock so ESLint's
- * `unbound-method` rule does not fire when we pass it to `expect()`.
- */
-
 function createMockDataset() {
   const writeDataPoint = vi.fn();
   const dataset = { writeDataPoint } as unknown as AnalyticsEngineDataset;
@@ -28,9 +17,6 @@ function createMockDataset() {
 }
 
 describe("AnalyticsEngineSink", () => {
-  // -----------------------------------------------------------------------
-  // http_request
-  // -----------------------------------------------------------------------
   describe("http_request", () => {
     it("maps all fields to the correct blobs and doubles", () => {
       const { dataset, writeDataPoint } = createMockDataset();
@@ -39,7 +25,7 @@ describe("AnalyticsEngineSink", () => {
       const event: HttpRequestEvent = {
         type: "http_request",
         method: "GET",
-        path: "/api/tasks",
+        path: "/api/tasks" as LoggablePath,
         status: 200,
         durationMs: 42,
         requestId: "req-123",
@@ -64,7 +50,7 @@ describe("AnalyticsEngineSink", () => {
       const event: HttpRequestEvent = {
         type: "http_request",
         method: "POST",
-        path: "/api/auth/login",
+        path: "/api/auth/login" as LoggablePath,
         status: 401,
         durationMs: 5,
         requestId: "req-456",
@@ -88,7 +74,7 @@ describe("AnalyticsEngineSink", () => {
       const event: HttpRequestEvent = {
         type: "http_request",
         method: "GET",
-        path: "/api/health",
+        path: "/api/health" as LoggablePath,
         status: 200,
         durationMs: 1,
         requestId: "req-789",
@@ -104,9 +90,6 @@ describe("AnalyticsEngineSink", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // webhook_delivery
-  // -----------------------------------------------------------------------
   describe("webhook_delivery", () => {
     it("maps all fields to the correct blobs and doubles", () => {
       const { dataset, writeDataPoint } = createMockDataset();
@@ -160,9 +143,6 @@ describe("AnalyticsEngineSink", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // webhook_retry
-  // -----------------------------------------------------------------------
   describe("webhook_retry", () => {
     it("maps all fields to the correct blobs and doubles", () => {
       const { dataset, writeDataPoint } = createMockDataset();
@@ -216,9 +196,6 @@ describe("AnalyticsEngineSink", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // cron_run
-  // -----------------------------------------------------------------------
   describe("cron_run", () => {
     it("maps all fields to empty blobs and correct doubles", () => {
       const { dataset, writeDataPoint } = createMockDataset();
@@ -242,9 +219,6 @@ describe("AnalyticsEngineSink", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // cron_task
-  // -----------------------------------------------------------------------
   describe("cron_task", () => {
     it("maps all fields to the correct blobs and doubles", () => {
       const { dataset, writeDataPoint } = createMockDataset();
@@ -290,9 +264,6 @@ describe("AnalyticsEngineSink", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // Error isolation
-  // -----------------------------------------------------------------------
   describe("error isolation", () => {
     it("catches errors from writeDataPoint and does not propagate", () => {
       const { dataset, writeDataPoint } = createMockDataset();
@@ -307,7 +278,7 @@ describe("AnalyticsEngineSink", () => {
         sink.track({
           type: "http_request",
           method: "GET",
-          path: "/",
+          path: "/" as LoggablePath,
           status: 200,
           durationMs: 1,
           requestId: "req-err",
@@ -315,10 +286,12 @@ describe("AnalyticsEngineSink", () => {
       }).not.toThrow();
 
       expect(errorSpy).toHaveBeenCalledOnce();
-      expect(errorSpy).toHaveBeenCalledWith(
-        "[telemetry] Failed to write data point:",
-        expect.any(Error)
-      );
+      expect(JSON.parse(errorSpy.mock.calls[0][0] as string)).toMatchObject({
+        level: "error",
+        message: "[telemetry] Failed to write data point",
+        event: "http_request",
+        error: "Analytics Engine unavailable",
+      });
 
       errorSpy.mockRestore();
     });
@@ -361,9 +334,6 @@ describe("AnalyticsEngineSink", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // flush
-  // -----------------------------------------------------------------------
   describe("flush", () => {
     it("resolves immediately (no-op)", async () => {
       const { dataset } = createMockDataset();

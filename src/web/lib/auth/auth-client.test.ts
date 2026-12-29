@@ -1,3 +1,4 @@
+import { QueryClient } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -14,6 +15,9 @@ const sessionState = vi.hoisted(() => ({
 vi.mock("better-auth/react", () => ({
   createAuthClient: () => ({ useSession: () => sessionState.current }),
 }));
+
+import { accountInUse } from "@/web/lib/offline/account";
+import { startOfflineRuntime, stopOfflineRuntime } from "@/web/lib/offline/runtime";
 
 import { SESSION_FALLBACK_MS, useSession } from "./auth-client";
 import { readCachedSession } from "./session-cache";
@@ -124,5 +128,39 @@ describe("useSession (offline-tolerant)", () => {
 
     setServer({ data: null, error: new TypeError("Failed to fetch"), isPending: false });
     expect(renderHook(() => useSession()).result.current.data).toBeNull();
+  });
+});
+
+describe("the account a tab works for", () => {
+  beforeEach(async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    await startOfflineRuntime("u1", new QueryClient());
+    setServer({ data: serverSession, isPending: false });
+    renderHook(() => useSession());
+    expect(accountInUse()).toBe("u1");
+  });
+
+  afterEach(() => {
+    stopOfflineRuntime();
+    vi.restoreAllMocks();
+  });
+
+  it.each([
+    ["there is no session", null],
+    ["the session has ended (401)", { status: 401 }],
+  ])("ends when the server says %s", (_answer, error) => {
+    setServer({ data: null, error, isPending: false });
+    renderHook(() => useSession());
+    expect(accountInUse()).toBeNull();
+  });
+
+  it.each([
+    ["can't be reached", { data: null, error: new TypeError("Failed to fetch"), isPending: false }],
+    ["fails", { data: null, error: { status: 503 }, isPending: false }],
+    ["hasn't answered yet", { data: null, error: null, isPending: true }],
+  ])("carries on while the server %s", (_state, server) => {
+    setServer(server);
+    renderHook(() => useSession());
+    expect(accountInUse()).toBe("u1");
   });
 });

@@ -1,36 +1,3 @@
-/**
- * Workspace Settings → Data tab: one page, two cards, no wizard.
- *
- * ## Export card
- *
- * The download is a plain anchor to `GET /api/workspaces/:id/export` — the
- * server streams the JSON with a `Content-Disposition: attachment` header,
- * so the browser handles the (potentially large) download natively. Going
- * through `fetch` + Blob would buffer the whole document in JS memory for
- * zero benefit. The "Include activity history" checkbox only rewrites the
- * anchor's `?includeActivity=true` query — activity routinely outnumbers
- * tasks 10–20×, so it is opt-in to keep the default export small.
- *
- * The attachments note is an HONEST cut, not boilerplate: attachment
- * binaries are referenced by authenticated URL in the export manifest and
- * are NOT bundled (bundling N×10 MB files through a 128 MB Worker isolate
- * is infeasible without job infrastructure). Users must download them while
- * the workspace is still accessible — the UI says so out loud.
- *
- * ## Import card — upload → preview → confirm → report
- *
- * The dry-run endpoint is STATELESS by design: nothing is persisted between
- * preview and commit, so the confirm step re-POSTs the very same `File`
- * object held in component state. That is why the selected file lives in
- * `useState` and why the preview response also lives in component state
- * rather than the React Query cache — both are meaningless without the
- * exact `File` they were computed from, and caching a preview keyed by
- * anything else could show a stale preview for a different file.
- *
- * The client-side size gate mirrors the server's `MAX_IMPORT_FILE_BYTES`
- * check so an oversized file fails instantly with a readable message
- * instead of after a 20 MB upload ends in a 413.
- */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useState } from "react";
 
@@ -51,7 +18,8 @@ import { FileUpload } from "@/web/components/ui/FileUpload";
 import { useWorkspace } from "@/web/contexts/WorkspaceContext";
 import { useDocumentTitle } from "@/web/hooks/use-document-title";
 import { useWorkspacePermissions } from "@/web/hooks/use-permissions";
-import { api, ApiError } from "@/web/lib/api/client";
+import { api, ApiError, apiErrorMessage } from "@/web/lib/api/client";
+import { downloadWhenEditsAreSaved } from "@/web/lib/api/client-saved-edits";
 import { queryKeys } from "@/web/lib/query-keys";
 import { formatBytes } from "@/web/util/format";
 import { cn } from "@/web/util/style/style";
@@ -59,12 +27,6 @@ import { cn } from "@/web/util/style/style";
 import { AdminOnlyNotice } from "./components/AdminOnlyNotice";
 import { SettingsNav } from "./SettingsNav";
 
-/* ------------------------------------------------------------------ */
-/*  Shared display tables                                              */
-/* ------------------------------------------------------------------ */
-
-/** Display order + labels for the per-entity counts (preview AND report —
- *  the shared `importCountsSchema` shape is identical on purpose). */
 const COUNT_ROWS: ReadonlyArray<readonly [keyof ImportCounts, string]> = [
   ["projects", "Projects"],
   ["taskGroups", "Task groups"],
@@ -74,7 +36,6 @@ const COUNT_ROWS: ReadonlyArray<readonly [keyof ImportCounts, string]> = [
   ["comments", "Comments"],
 ];
 
-/** Labels for the honest-cuts ledger; only non-zero rows are rendered. */
 const SKIPPED_ROWS: ReadonlyArray<readonly [keyof ImportSkipped, string]> = [
   ["webhooks", "Webhooks"],
   ["teams", "Teams"],
@@ -90,15 +51,6 @@ function plural(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
-/**
- * Maps a failed import POST to the message the Alert shows.
- *
- * - 413: the server rejected on size before parsing — translate the bare
- *   status into the same friendly limit message the client-side gate uses.
- * - 400 (and other ApiErrors): the server's own message is the most
- *   specific information available (Zod issues, format-sniff failures) —
- *   surface it verbatim rather than flattening to a generic error.
- */
 function importErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.status === 413) {
@@ -109,15 +61,6 @@ function importErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Import failed. Please try again.";
 }
 
-/* ------------------------------------------------------------------ */
-/*  Small presentational pieces                                        */
-/* ------------------------------------------------------------------ */
-
-/** Bordered, hairline-divided list shell — the shared container for every
- *  summary list on this page (counts, skipped ledger, unmatched people,
- *  failed projects) and the same visual rhythm as the ImportIcsDialog preview
- *  list. `tone="error"` swaps the border for the rolled-back failed-project
- *  list; rows supply their own row layout. */
 function BorderedList({
   children,
   tone = "default",
@@ -137,8 +80,6 @@ function BorderedList({
   );
 }
 
-/** A label/value row inside a {@link BorderedList} — the counts table and the
- *  skipped-items ledger are both just lists of these. */
 function KeyValueRow({ label, value }: { label: string; value: number }) {
   return (
     <li className="flex items-center justify-between gap-r4 px-r4 py-r5">
@@ -150,7 +91,6 @@ function KeyValueRow({ label, value }: { label: string; value: number }) {
   );
 }
 
-/** Per-entity counts, reused for both the dry-run preview and the report. */
 function CountsTable({ counts }: { counts: ImportCounts }) {
   return (
     <BorderedList>
@@ -161,10 +101,6 @@ function CountsTable({ counts }: { counts: ImportCounts }) {
   );
 }
 
-/**
- * The honest-cuts ledger. Renders nothing when every count is zero — a
- * "Skipped: none" section would just add noise to clean imports.
- */
 function SkippedSummary({ skipped }: { skipped: ImportSkipped }) {
   const rows = SKIPPED_ROWS.filter(([key]) => skipped[key] > 0);
   if (rows.length === 0) return null;
@@ -201,18 +137,14 @@ function WarningsList({ warnings }: { warnings: string[] }) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Export card                                                        */
-/* ------------------------------------------------------------------ */
-
 function ExportCard({ workspaceId, canManage }: { workspaceId: string; canManage: boolean }) {
   const [includeActivity, setIncludeActivity] = useState(false);
   const onlineOnly = useOnlineOnly();
 
-  // Plain anchor target — see module JSDoc for why this is not a fetch.
-  const exportHref = `/api/workspaces/${workspaceId}/export${
+  const exportUrl = `/api/workspaces/${workspaceId}/export${
     includeActivity ? "?includeActivity=true" : ""
   }`;
+  const download = useMutation({ mutationFn: () => downloadWhenEditsAreSaved(exportUrl) });
 
   return (
     <Card>
@@ -238,16 +170,21 @@ function ExportCard({ workspaceId, canManage }: { workspaceId: string; canManage
         </Text>
 
         <div>
-          {canManage && onlineOnly.online ? (
-            <Button as="a" href={exportHref} download>
-              Download workspace (JSON)
-            </Button>
-          ) : (
-            <Button type="button" disabled title={onlineOnly.title}>
-              Download workspace (JSON)
-            </Button>
-          )}
+          <Button
+            disabled={!canManage || onlineOnly.disabled}
+            title={onlineOnly.title}
+            aria-busy={download.isPending || undefined}
+            onClick={() => !download.isPending && download.mutate()}
+          >
+            Download workspace (JSON)
+          </Button>
         </div>
+
+        {download.error && (
+          <Alert variant="error">
+            {apiErrorMessage(download.error, "Failed to export the workspace")}
+          </Alert>
+        )}
 
         <Alert variant="info">
           Attachments are referenced by URL in the export manifest — their files are not bundled
@@ -263,23 +200,11 @@ function ExportCard({ workspaceId, canManage }: { workspaceId: string; canManage
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Import card                                                        */
-/* ------------------------------------------------------------------ */
-
 function ImportCard({ workspaceId, canManage }: { workspaceId: string; canManage: boolean }) {
-  /**
-   * The selected file MUST stay in state across the whole preview → confirm
-   * flow: the dry-run is stateless server-side, so confirming re-uploads
-   * this exact File (see module JSDoc).
-   */
   const [file, setFile] = useState<File | null>(null);
-  /** Client-side gate failures (extension / size) shown inline on the dropzone. */
   const [uploadError, setUploadError] = useState<string | null>(null);
   const onlineOnly = useOnlineOnly();
-  /** Dry-run response — component state, deliberately NOT the query cache. */
   const [preview, setPreview] = useState<ImportPreview | null>(null);
-  /** Commit response; once set, the report pane replaces upload + preview. */
   const [result, setResult] = useState<ImportResult | null>(null);
 
   const queryClient = useQueryClient();
@@ -297,9 +222,6 @@ function ImportCard({ workspaceId, canManage }: { workspaceId: string; canManage
   const previewMutation = useMutation({
     mutationFn: (toUpload: File) => postImport(toUpload, true),
     onSuccess: (response) => {
-      // Narrow on the shared discriminant rather than trusting the call
-      // site: a server that ignored dryRun would otherwise render a
-      // commit report inside the preview pane.
       if (response.dryRun) setPreview(response);
     },
   });
@@ -310,9 +232,6 @@ function ImportCard({ workspaceId, canManage }: { workspaceId: string; canManage
       if (!response.dryRun) {
         setResult(response);
         setPreview(null);
-        // A commit creates projects — refresh the sidebar/workspace project
-        // list immediately (same invalidation CreateProjectDialog performs)
-        // so the imported projects appear without a manual reload.
         void queryClient.invalidateQueries({
           queryKey: queryKeys.workspaces.projects(workspaceId),
         });
@@ -323,8 +242,6 @@ function ImportCard({ workspaceId, canManage }: { workspaceId: string; canManage
   const { reset: resetPreviewMutation } = previewMutation;
   const { reset: resetCommitMutation } = commitMutation;
 
-  /** Single reset path for "Choose another file" / "Import another file" /
-   *  new selection — one function so the states can't drift apart. */
   const resetImport = useCallback(() => {
     setFile(null);
     setUploadError(null);
@@ -340,8 +257,6 @@ function ImportCard({ workspaceId, canManage }: { workspaceId: string; canManage
       if (!selected) return;
       resetImport();
 
-      // Extension OR MIME match: some platforms report an empty `file.type`
-      // for .json files, so a MIME-only check would reject valid exports.
       const isJson =
         selected.name.toLowerCase().endsWith(".json") || selected.type === "application/json";
       if (!isJson) {
@@ -531,10 +446,6 @@ function ImportCard({ workspaceId, canManage }: { workspaceId: string; canManage
     </Card>
   );
 }
-
-/* ------------------------------------------------------------------ */
-/*  WorkspaceData page                                                 */
-/* ------------------------------------------------------------------ */
 
 export default function WorkspaceData() {
   const { workspace } = useWorkspace();

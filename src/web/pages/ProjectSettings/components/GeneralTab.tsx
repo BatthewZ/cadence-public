@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, FolderKanban, ImagePlus, X } from "lucide-react";
-import { type FormEvent, useCallback, useRef, useState } from "react";
+import { type ChangeEvent, type FormEvent, useRef, useState } from "react";
 import type { useNavigate } from "react-router-dom";
 
 import { ALLOWED_IMAGE_TYPES, MAX_UPLOAD_SIZE } from "@/shared/schemas/upload";
+import type { ProjectStatus } from "@/shared/types/roles";
 import { Checkbox, Field, Input, Label, Select, Textarea } from "@/web/components/form";
 import { Row, Stack } from "@/web/components/layout";
 import { useOnlineOnly } from "@/web/components/sync/use-online-only";
@@ -13,150 +14,66 @@ import { IconPicker } from "@/web/components/ui/IconPicker";
 import type { useToast } from "@/web/components/ui/ToastContext";
 import type { useProject } from "@/web/contexts/ProjectContext";
 import { useProjectCover } from "@/web/hooks/use-project-cover";
-import { api, apiErrorMessage } from "@/web/lib/api/client";
-import { sendWrite } from "@/web/lib/offline/send-write";
-import { queryKeys } from "@/web/lib/query-keys";
+import { apiErrorMessage } from "@/web/lib/api/client";
+import { downloadWhenEditsAreSaved } from "@/web/lib/api/client-saved-edits";
+import { editProject } from "@/web/lib/writes/projects";
+import { deleteProject } from "@/web/lib/writes/projects-online";
+import { useWrite } from "@/web/lib/writes/use-write";
 import { formatBytes } from "@/web/util/format";
 
-import type { UpdateProjectInput } from "./types";
+type Project = ReturnType<typeof useProject>["project"];
+
+const savedForm = (project: Project) => ({
+  name: project.name,
+  description: project.description ?? "",
+  status: project.status,
+  budget: project.budget != null ? String(project.budget / 100) : "",
+  autoAssignCreator: project.autoAssignCreator ?? false,
+});
 
 export function GeneralTab({
-  projectId,
   project,
-  refetch,
-  updateProject,
   toast,
   navigate,
 }: {
-  projectId: string;
-  project: ReturnType<typeof useProject>["project"];
-  refetch: () => void;
-  updateProject: ReturnType<typeof useProject>["updateProject"];
+  project: Project;
   toast: ReturnType<typeof useToast>["toast"];
   navigate: ReturnType<typeof useNavigate>;
 }) {
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [status, setStatus] = useState<"active" | "archived" | "completed">("active");
-  const [budget, setBudget] = useState<string>("");
-  const [icon, setIcon] = useState<string | null>(null);
-  const [autoAssignCreator, setAutoAssignCreator] = useState(false);
+  const { id: projectId } = project;
+  const icon = project.icon ?? null;
+  const [typed, setTyped] = useState<Partial<ReturnType<typeof savedForm>>>({});
+  const { name, description, status, budget, autoAssignCreator } = {
+    ...savedForm(project),
+    ...typed,
+  };
+  const type = (fields: typeof typed) => setTyped((current) => ({ ...current, ...fields }));
   const [iconDialogOpen, setIconDialogOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const [confirmText, setConfirmText] = useState("");
   const [coverValidationError, setCoverValidationError] = useState<string | null>(null);
   const coverInputRef = useRef<HTMLInputElement>(null);
-  const {
-    coverUrl,
-    uploading: coverUploading,
-    handleUpload: handleCoverUpload,
-    handleRemove: handleCoverRemove,
-  } = useProjectCover(
-    projectId,
-    project.coverImageKey,
-    project.coverUnsplash,
-    updateProject,
-    () => {
-      toast("Failed to remove cover image.", { variant: "error" });
-      refetch();
-    },
-    () => {
-      toast("Failed to apply Unsplash cover.", { variant: "error" });
-      refetch();
-    }
-  );
+  const { coverUrl, coverUploading, handleCoverUpload, handleCoverRemove } =
+    useProjectCover(project);
 
   const qc = useQueryClient();
   const onlineOnly = useOnlineOnly();
-
-  const {
-    mutateAsync: patchProject,
-    isPending: saving,
-    error: saveErrorObj,
-  } = useMutation({
-    networkMode: "always",
-    mutationFn: (input: UpdateProjectInput) =>
-      sendWrite({
-        method: "PATCH",
-        path: `/api/projects/${projectId}`,
-        body: input,
-        label: `Update project “${project.name}”`,
-      }),
-    onMutate: async (input) => {
-      const key = queryKeys.projects.detail(projectId);
-      const wpKey = queryKeys.workspaces.projects(project.workspaceId);
-      await qc.cancelQueries({ queryKey: key });
-      await qc.cancelQueries({ queryKey: wpKey });
-      const previousData = qc.getQueryData(key);
-      const previousWorkspaceProjects = qc.getQueryData(wpKey);
-      updateProject(input);
-      // Optimistically update sidebar project list
-      qc.setQueryData(
-        wpKey,
-        (
-          old:
-            | {
-                projects: Array<{ id: string; name: string; description?: string; status: string }>;
-              }
-            | undefined
-        ) =>
-          old
-            ? {
-                projects: old.projects.map((p) =>
-                  p.id === projectId
-                    ? {
-                        ...p,
-                        name: input.name,
-                        description: input.description,
-                        status: input.status,
-                      }
-                    : p
-                ),
-              }
-            : old
-      );
-      return { previousData, previousWorkspaceProjects };
-    },
-    onError: (_err, _input, context) => {
-      if (context?.previousData) {
-        qc.setQueryData(queryKeys.projects.detail(projectId), context.previousData);
-      }
-      if (context?.previousWorkspaceProjects) {
-        qc.setQueryData(
-          queryKeys.workspaces.projects(project.workspaceId),
-          context.previousWorkspaceProjects
-        );
-      }
-    },
-    onSettled: (result) => {
-      // A queued write's reply comes with the refresh after the queue drains.
-      if (result?.status === "queued") return;
-      void qc.invalidateQueries({ queryKey: queryKeys.projects.detail(projectId) });
-      void qc.invalidateQueries({ queryKey: queryKeys.workspaces.projects(project.workspaceId) });
-      void qc.invalidateQueries({ queryKey: queryKeys.workspaces.dashboard(project.workspaceId) });
-    },
+  const csvExport = useMutation({
+    mutationFn: () => downloadWhenEditsAreSaved(`/api/projects/${projectId}/export/csv`),
+    onError: (error) =>
+      toast(apiErrorMessage(error, "Failed to export tasks"), { variant: "error" }),
   });
-  const saveError = saveErrorObj?.message ?? null;
 
-  const {
-    mutateAsync: deleteProject,
-    isPending: deleting,
-    error: deleteErrorObj,
-  } = useMutation({
-    mutationFn: () => api.delete<unknown>(`/api/projects/${projectId}`),
-  });
-  const deleteError = deleteErrorObj?.message ?? null;
+  const edit = useWrite(editProject);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  // Sync form fields when project data arrives or changes
-  const [prevProjectId, setPrevProjectId] = useState<string | null>(null);
-  if (project && project.id !== prevProjectId) {
-    setPrevProjectId(project.id);
-    setName(project.name);
-    setDescription(project.description ?? "");
-    setStatus(project.status);
-    setBudget(project.budget != null ? String(project.budget / 100) : "");
-    setIcon(project.icon ?? null);
-    setAutoAssignCreator(project.autoAssignCreator ?? false);
+  const [typedFor, setTypedFor] = useState(projectId);
+  if (typedFor !== projectId) {
+    setTypedFor(projectId);
+    setTyped({});
   }
 
   async function handleSubmit(e: FormEvent) {
@@ -166,90 +83,67 @@ export function GeneralTab({
     const budgetCents = budget.trim() === "" ? null : Math.round(parseFloat(budget) * 100);
     if (budgetCents !== null && (isNaN(budgetCents) || budgetCents < 0)) return;
 
-    try {
-      await patchProject({
-        name: name.trim(),
-        description: description.trim(),
-        status,
-        budget: budgetCents,
-        autoAssignCreator,
-      });
-      toast("Project settings updated.", { variant: "success" });
-    } catch {
-      // error is captured by the mutation state
-    }
+    setSaving(true);
+    setSaveError(null);
+    const { status: outcome } = await edit(
+      {
+        project,
+        fields: {
+          name: name.trim(),
+          description: description.trim(),
+          status,
+          budget: budgetCents,
+          autoAssignCreator,
+        },
+      },
+      (error) => setSaveError(editProject.refusalMessage(error))
+    );
+    setSaving(false);
+    if (outcome === "refused") return;
+    setTyped((current) => (current === typed ? {} : current));
+    toast("Project settings updated.", { variant: "success" });
   }
 
-  const handleIconChange = useCallback(
-    async (newIcon: string | null) => {
-      setIcon(newIcon);
-      // Persist to API and optimistically update project detail cache
-      updateProject({ icon: newIcon });
-      // Also optimistically update the workspace projects cache (drives sidebar)
-      const wpKey = queryKeys.workspaces.projects(project.workspaceId);
-      qc.setQueryData(
-        wpKey,
-        (old: { projects: Array<{ id: string; icon?: string | null }> } | undefined) =>
-          old
-            ? {
-                projects: old.projects.map((p) =>
-                  p.id === projectId ? { ...p, icon: newIcon } : p
-                ),
-              }
-            : old
+  const handleIconChange = (newIcon: string | null) => {
+    setIconDialogOpen(false);
+    void edit({ project, fields: { icon: newIcon } });
+  };
+
+  function handleCoverFileChange(e: ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+
+    if (!(ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type)) {
+      setCoverValidationError(
+        `File type "${file.type || "unknown"}" is not allowed. Accepted: ${ALLOWED_IMAGE_TYPES.join(", ")}.`
       );
-      try {
-        await sendWrite({
-          method: "PATCH",
-          path: `/api/projects/${projectId}`,
-          body: { icon: newIcon },
-          label: `Change icon of “${project.name}”`,
-        });
-      } catch (err) {
-        // Revert on failure by re-syncing with server
-        toast(apiErrorMessage(err, "Failed to update icon."), { variant: "error" });
-        refetch();
-        void qc.invalidateQueries({ queryKey: wpKey });
-      }
-    },
-    [projectId, project.workspaceId, project.name, updateProject, qc, toast, refetch]
-  );
+      return;
+    }
+    if (file.size > MAX_UPLOAD_SIZE) {
+      setCoverValidationError(
+        `File is too large (${formatBytes(file.size)}). Maximum size is ${formatBytes(MAX_UPLOAD_SIZE)}.`
+      );
+      return;
+    }
 
-  const handleCoverFileChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const file = e.target.files?.[0];
-      if (!file) return;
-      e.target.value = "";
-
-      if (!(ALLOWED_IMAGE_TYPES as readonly string[]).includes(file.type)) {
-        setCoverValidationError(
-          `File type "${file.type || "unknown"}" is not allowed. Accepted: ${ALLOWED_IMAGE_TYPES.join(", ")}.`
-        );
-        return;
-      }
-      if (file.size > MAX_UPLOAD_SIZE) {
-        setCoverValidationError(
-          `File is too large (${formatBytes(file.size)}). Maximum size is ${formatBytes(MAX_UPLOAD_SIZE)}.`
-        );
-        return;
-      }
-
-      setCoverValidationError(null);
-      handleCoverUpload(file);
-    },
-    [handleCoverUpload]
-  );
+    setCoverValidationError(null);
+    void handleCoverUpload(file);
+  }
 
   async function handleDelete() {
     if (confirmText !== "DELETE") return;
 
+    setDeleting(true);
+    setDeleteError(null);
     try {
-      await deleteProject();
+      await deleteProject(qc, project);
       toast("Project deleted.", { variant: "success" });
-      void qc.invalidateQueries({ queryKey: queryKeys.workspaces.all });
       void navigate("/workspaces");
-    } catch {
-      // error is captured by the mutation state
+    } catch (error) {
+      setDeleteError(apiErrorMessage(error, "Failed to delete project"));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -267,7 +161,7 @@ export function GeneralTab({
                   <button
                     type="button"
                     onClick={() => setIconDialogOpen(true)}
-                    className="shrink-0 inline-flex items-center justify-center py-r5 px-r5 rounded-md border border-dashed border-border-secondary bg-surface-0 hover:bg-surface-2 active:bg-surface-3 active:scale-95 duration-fast cursor-pointer ring-2 ring-transparent focus-visible:ring-border-focus focus-visible:ring-offset-2 data-has-icon:border-solid data-has-icon:border-border-strong"
+                    className="shrink-0 inline-flex items-center justify-center py-r5 px-r5 rounded-md border border-dashed border-border-default bg-surface-0 hover:bg-surface-2 active:bg-surface-3 active:scale-95 duration-fast cursor-pointer ring-2 ring-transparent focus-visible:ring-border-focus focus-visible:ring-offset-2 data-has-icon:border-solid data-has-icon:border-border-strong"
                     aria-label={icon ? `Change icon (${icon})` : "Choose icon"}
                     data-has-icon={icon ? "" : undefined}
                   >
@@ -282,7 +176,7 @@ export function GeneralTab({
                   id="proj-name"
                   type="text"
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
+                  onChange={(e) => type({ name: e.target.value })}
                   placeholder="My Project"
                   className="flex-1"
                 />
@@ -294,7 +188,7 @@ export function GeneralTab({
               <Textarea
                 id="proj-desc"
                 value={description}
-                onChange={(e) => setDescription(e.target.value)}
+                onChange={(e) => type({ description: e.target.value })}
                 placeholder="What is this project about?"
               />
             </Field>
@@ -304,7 +198,7 @@ export function GeneralTab({
               <Select
                 id="proj-status"
                 value={status}
-                onChange={(e) => setStatus(e.target.value as "active" | "archived" | "completed")}
+                onChange={(e) => type({ status: e.target.value as ProjectStatus })}
               >
                 <option value="active">Active</option>
                 <option value="archived">Archived</option>
@@ -324,7 +218,7 @@ export function GeneralTab({
                   min="0"
                   step="0.01"
                   value={budget}
-                  onChange={(e) => setBudget(e.target.value)}
+                  onChange={(e) => type({ budget: e.target.value })}
                   placeholder="0.00"
                   className="flex-1"
                 />
@@ -339,7 +233,7 @@ export function GeneralTab({
                 <Checkbox
                   id="proj-auto-assign"
                   checked={autoAssignCreator}
-                  onChange={(e) => setAutoAssignCreator(e.target.checked)}
+                  onChange={(e) => type({ autoAssignCreator: e.target.checked })}
                 />
                 <Label htmlFor="proj-auto-assign" className="mb-0 cursor-pointer">
                   Auto-assign tasks to creator
@@ -386,9 +280,7 @@ export function GeneralTab({
                       type="button"
                       variant="ghost"
                       size="sm"
-                      onClick={() => {
-                        void handleCoverRemove();
-                      }}
+                      onClick={() => void handleCoverRemove()}
                       disabled={onlineOnly.disabled}
                       title={onlineOnly.title}
                     >
@@ -425,15 +317,6 @@ export function GeneralTab({
         </form>
       </Card>
 
-      {/*
-        Data export lives on the General tab because it is project-level
-        housekeeping, not membership/groups/webhooks/theming — the same
-        judgment that puts the budget and Danger Zone here. A plain anchor
-        (Button as="a") is deliberate: the endpoint responds with
-        Content-Disposition: attachment, so the browser downloads natively —
-        no fetch/blob plumbing, and the download keeps working even if JS
-        state is wedged.
-      */}
       <Card>
         <Stack gap="r4">
           <Text variant="h5">Export</Text>
@@ -442,22 +325,17 @@ export function GeneralTab({
             date, priority, labels, completion state, and cost.
           </Text>
           <div>
-            {onlineOnly.online ? (
-              <Button
-                as="a"
-                variant="secondary"
-                size="md"
-                href={`/api/projects/${projectId}/export/csv`}
-              >
-                <Download size={16} className="mr-1" />
-                Export tasks (CSV)
-              </Button>
-            ) : (
-              <Button variant="secondary" size="md" disabled title={onlineOnly.title}>
-                <Download size={16} className="mr-1" />
-                Export tasks (CSV)
-              </Button>
-            )}
+            <Button
+              variant="secondary"
+              size="md"
+              disabled={onlineOnly.disabled}
+              title={onlineOnly.title}
+              aria-busy={csvExport.isPending || undefined}
+              onClick={() => !csvExport.isPending && csvExport.mutate()}
+            >
+              <Download size={16} className="mr-1" />
+              Export tasks (CSV)
+            </Button>
           </div>
         </Stack>
       </Card>
@@ -553,26 +431,9 @@ export function GeneralTab({
           <Text variant="body-2" color="secondary">
             Select an icon to represent this project in navigation and breadcrumbs.
           </Text>
-          <IconPicker
-            value={icon}
-            onChange={(newIcon) => {
-              void handleIconChange(newIcon);
-              if (newIcon !== null) {
-                setIconDialogOpen(false);
-              }
-            }}
-            portal={false}
-          />
+          <IconPicker value={icon} onChange={handleIconChange} portal={false} />
           {icon && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => {
-                void handleIconChange(null);
-                setIconDialogOpen(false);
-              }}
-            >
+            <Button type="button" variant="ghost" size="sm" onClick={() => handleIconChange(null)}>
               Clear icon
             </Button>
           )}

@@ -7,19 +7,6 @@ A search input with a search icon, clear button, and optional debounce support. 
 
 ---
 
-## Props
-
-| Prop          | Type                       | Default        | Description                                   |
-| ------------- | -------------------------- | -------------- | --------------------------------------------- |
-| `value`       | `string`                   | --             | The current search value (controlled)         |
-| `onChange`     | `(value: string) => void`  | --             | Called with the new value when the input changes |
-| `placeholder` | `string`                   | `"Search..."`  | Placeholder text                              |
-| `onClear`     | `() => void`               | --             | Called when the clear button is clicked        |
-| `size`        | `"sm" \| "md"`             | `"md"`         | Input size variant                            |
-| `className`   | `string`                   | --             | Additional CSS classes on the wrapper          |
-
-Also accepts all native `input` props except `onChange`, `value`, `type`, and `size`.
-
 ---
 
 ## Features
@@ -76,11 +63,7 @@ function SearchPage() {
 ### With Clear Callback
 
 ```tsx
-<SearchInput
-  value={query}
-  onChange={setQuery}
-  onClear={() => console.log("Search cleared")}
-/>
+<SearchInput value={query} onChange={setQuery} onClear={() => console.log("Search cleared")} />
 ```
 
 ---

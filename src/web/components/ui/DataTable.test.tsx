@@ -168,4 +168,58 @@ describe("DataTable", () => {
 
     expect(screen.getByText("Nothing to see here")).toBeInTheDocument();
   });
+
+  describe("sorting", () => {
+    type Row = { id: string; owner: string | null; size: number | null };
+    const rows: Row[] = [
+      { id: "u1", owner: null, size: 10 },
+      { id: "u2", owner: "bea", size: 9 },
+      { id: "u3", owner: "", size: null },
+      { id: "u4", owner: "Al", size: 100 },
+    ];
+
+    async function orders(column: Partial<ColumnDef<Row>> & { key: string }) {
+      const user = userEvent.setup();
+      render(
+        <DataTable
+          data={rows}
+          columns={[
+            { key: "id", header: "Id" },
+            { header: "Sorted", sortable: true, render: () => null, ...column },
+          ]}
+          rowKey={(row) => row.id}
+        />
+      );
+      const shown = () => screen.getAllByText(/^u\d$/).map((cell) => cell.textContent);
+      await user.click(screen.getByText("Sorted"));
+      const asc = shown();
+      await user.click(screen.getByText("Sorted"));
+      const desc = shown();
+      await user.click(screen.getByText("Sorted"));
+      return { asc, desc, off: shown() };
+    }
+
+    it("keeps empty text last in both directions", async () => {
+      expect(await orders({ key: "owner" })).toEqual({
+        asc: ["u4", "u2", "u1", "u3"],
+        desc: ["u2", "u4", "u1", "u3"],
+        off: ["u1", "u2", "u3", "u4"],
+      });
+    });
+
+    it("sorts numbers by size, with empty ones last in both directions", async () => {
+      expect(await orders({ key: "size" })).toMatchObject({
+        asc: ["u2", "u1", "u4", "u3"],
+        desc: ["u4", "u1", "u2", "u3"],
+      });
+    });
+
+    it("sorts by the column's sortValue when it has one", async () => {
+      const rank: Record<string, number | null> = { u1: 2, u2: null, u3: 0, u4: 1 };
+      expect(await orders({ key: "size", sortValue: (row) => rank[row.id] })).toMatchObject({
+        asc: ["u3", "u4", "u1", "u2"],
+        desc: ["u1", "u4", "u3", "u2"],
+      });
+    });
+  });
 });

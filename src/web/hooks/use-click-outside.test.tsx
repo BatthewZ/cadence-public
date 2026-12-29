@@ -17,10 +17,6 @@ function TestComponent({ handler, enabled = true }: { handler: () => void; enabl
   );
 }
 
-// Models a floating element (e.g. a dropdown) that lives *inside* a modal
-// dialog. Clicks elsewhere in the dialog are genuinely outside the dropdown and
-// must still close it — the dialog wraps the ref, so it must NOT be treated as
-// an overlay that protects the ref from outside clicks.
 function DialogWrappedComponent({ handler }: { handler: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   useClickOutside(ref, handler, true);
@@ -35,9 +31,6 @@ function DialogWrappedComponent({ handler }: { handler: () => void }) {
 }
 
 describe("useClickOutside", () => {
-  // The hook defers listener registration via requestAnimationFrame to avoid
-  // the toggle-click that opens a panel from immediately closing it again.
-  // We stub rAF to fire synchronously so tests can assert without waiting.
   beforeEach(() => {
     vi.stubGlobal("requestAnimationFrame", (cb: FrameRequestCallback) => {
       cb(performance.now());
@@ -92,13 +85,10 @@ describe("useClickOutside", () => {
     const handler = vi.fn();
     render(<TestComponent handler={handler} />);
 
-    // Create an element inside the ref, then remove it before the document listener runs
     const inside = screen.getByTestId("inside");
     const ephemeral = document.createElement("button");
     inside.appendChild(ephemeral);
 
-    // Simulate: element is clicked but removed from DOM (e.g. optimistic delete)
-    // by removing it before firing the click on document
     inside.removeChild(ephemeral);
     fireEvent.click(ephemeral);
 
@@ -106,17 +96,10 @@ describe("useClickOutside", () => {
   });
 
   it("does not call handler when a press starts inside and releases outside (drag-to-select)", () => {
-    // Reproduces the UX bug where selecting text inside the panel and dragging
-    // the cursor past its edge before releasing the mouse closed the panel and
-    // discarded the in-progress edit. A browser `click` fires on the common
-    // ancestor of mousedown/mouseup, so the click target is outside the ref
-    // even though the interaction began inside it.
     const handler = vi.fn();
     render(<TestComponent handler={handler} />);
 
-    // Press begins inside the ref...
     fireEvent.mouseDown(screen.getByTestId("inside"));
-    // ...but the resulting click resolves to an element outside the ref.
     fireEvent.click(screen.getByTestId("outside"));
 
     expect(handler).not.toHaveBeenCalled();
@@ -136,7 +119,6 @@ describe("useClickOutside", () => {
     const handler = vi.fn();
     render(<TestComponent handler={handler} />);
 
-    // Simulate a floating-ui portal container outside the ref element
     const portal = document.createElement("div");
     portal.setAttribute("data-floating-ui-portal", "");
     const portalChild = document.createElement("button");
@@ -151,12 +133,6 @@ describe("useClickOutside", () => {
   });
 
   it("does not call handler when clicking inside an open dialog mounted outside the ref", () => {
-    // Reproduces the bug where a delete-confirmation <dialog> (showModal paints
-    // it in the top layer, so it is mounted as a sibling of the panel it
-    // overlays) closed the panel out from under itself: a click on the dialog's
-    // own text resolves to a target outside the panel ref, which a naive
-    // contains() check reads as an outside click. The dialog floats *over* the
-    // panel and does not contain it, so its clicks must be ignored.
     const handler = vi.fn();
     render(<TestComponent handler={handler} />);
 
@@ -175,10 +151,6 @@ describe("useClickOutside", () => {
   });
 
   it("still calls handler when clicking elsewhere in a dialog that wraps the ref", () => {
-    // Guards the inverse: when the ref (e.g. a dropdown) lives *inside* a modal
-    // dialog, a click on other dialog content is a real outside click for the
-    // dropdown and must still close it. The dialog contains the ref, so the
-    // overlay exception must not apply.
     const handler = vi.fn();
     render(<DialogWrappedComponent handler={handler} />);
 

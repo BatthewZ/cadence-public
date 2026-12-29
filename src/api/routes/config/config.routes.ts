@@ -1,36 +1,31 @@
-/**
- * Public runtime config endpoint.
- *
- * Exposes a small set of feature flags the web client needs at boot (e.g. to
- * decide whether to render the Unsplash tab in the cover picker). This is
- * intentionally unauthenticated — the information is non-sensitive (just the
- * presence of server-side configuration) and must be readable before login so
- * we can render correctly for unauthenticated visitors.
- *
- * Why a `Cache-Control: private, max-age=300` header:
- * - `private` so shared caches (Cloudflare edge) never store it — the flag
- *   value depends on deployment env, not on shared origin-wide state, but we
- *   keep it conservative so we retain the freedom to make it user-specific.
- * - `max-age=300` (5 min) so clients do not hammer the endpoint on SPA
- *   navigations; a reload every 5 minutes is plenty for feature flags.
- */
+import { createRoute, OpenAPIHono } from "@hono/zod-openapi";
+import type { Context } from "hono";
 
-import { Hono } from "hono";
-
+import { configResponseSchema } from "../../../shared/schemas/responses/config";
 import type { AppEnv } from "../../env";
+import { validationHook } from "../../middleware/validate";
+import { jsonResponse, noAuth, registerRoute } from "../openapi-helpers";
 
-const app = new Hono<AppEnv>();
-
-app.get("/config", (c) => {
-  c.header("Cache-Control", "private, max-age=300");
-  return c.json({
-    features: {
-      // Match the whitespace-tolerant check in createUnsplashService so the
-      // flag never claims the feature is enabled when the upstream routes
-      // will return 503.
-      unsplash: Boolean(c.env.UNSPLASH_ACCESS_KEY?.trim()),
-    },
-  });
+const getConfigRoute = createRoute({
+  method: "get",
+  path: "/config",
+  tags: ["Config"],
+  summary: "Get the server's feature flags",
+  description:
+    "Says which optional features this server has set up. Needs no sign-in and holds nothing sensitive, so a client can read it before showing the sign-in page.\n\nThe reply carries `Cache-Control: private, max-age=300`: a client may reuse it for five minutes, and shared caches must not store it.\n\n**Who:** anyone.",
+  security: noAuth,
+  responses: {
+    200: jsonResponse(configResponseSchema, "The feature flags"),
+  },
 });
+
+function getConfig(c: Context<AppEnv>) {
+  c.header("Cache-Control", "private, max-age=300");
+  return c.json({ features: { unsplash: Boolean(c.env.UNSPLASH_ACCESS_KEY?.trim()) } });
+}
+
+const app = new OpenAPIHono<AppEnv>({ defaultHook: validationHook });
+
+registerRoute(app, getConfigRoute, getConfig);
 
 export default app;

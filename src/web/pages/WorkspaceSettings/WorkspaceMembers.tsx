@@ -6,6 +6,7 @@ import type { Invitation } from "@/shared/types/invitations";
 import { parseWorkspaceRole, ROLE_LABELS, type WorkspaceRole } from "@/shared/types/roles";
 import { Input } from "@/web/components/form";
 import { Container, Divider, Row, Stack } from "@/web/components/layout";
+import { ListNotice } from "@/web/components/shell/LoadNotice";
 import { isUnavailableOffline, useOnlineOnly } from "@/web/components/sync/use-online-only";
 import {
   Badge,
@@ -37,7 +38,7 @@ interface InvitationInput {
 }
 
 export default function WorkspaceMembers() {
-  const { workspace, members } = useWorkspace();
+  const { workspace, members, membersStatus, retryMembers } = useWorkspace();
   useDocumentTitle(`${workspace.name} — Members`);
   const { toast } = useToast();
   const { canManageWorkspace, isWorkspaceOwner } = useWorkspacePermissions();
@@ -48,17 +49,6 @@ export default function WorkspaceMembers() {
   const [roleDialogOpen, setRoleDialogOpen] = useState(false);
   const [selectedMember, setSelectedMember] = useState<WorkspaceMember | null>(null);
   const [newRole, setNewRole] = useState<WorkspaceRole>("member");
-  /**
-   * The member row pending removal, held whole rather than as a scatter of
-   * extracted fields.
-   *
-   * That is deliberate. The bug this page carried was an *id* picked out of the
-   * row at selection time — the `workspace_member` PK where the endpoint wanted
-   * the user — and by the time it reached the request there was nothing left to
-   * check it against. Keeping the row means the call site reads
-   * `.userId` from the thing it is acting on, and the confirmation can name the
-   * member fully.
-   */
   const [memberPendingRemoval, setMemberPendingRemoval] = useState<WorkspaceMember | null>(null);
   const [removing, setRemoving] = useState(false);
   const [copyingLinkId, setCopyingLinkId] = useState<string | null>(null);
@@ -68,8 +58,6 @@ export default function WorkspaceMembers() {
     url: string;
   } | null>(null);
 
-  // `useWorkspace()` throws when there is no workspace, so `workspace` is
-  // non-nullable here — no optional chain or `?? ""` fallback to write.
   const workspaceId = workspace.id;
   const qc = useQueryClient();
 
@@ -124,28 +112,10 @@ export default function WorkspaceMembers() {
       setInviteEmail("");
       setInviteRole("member");
     } catch {
-      // error is captured by the mutation state
+      // the mutation holds the error, and the form shows it.
     }
   }
 
-  /**
-   * Copy the shareable `/invite/:token` URL for one pending invitation.
-   *
-   * Why the members page needs this at all: invitation email is best-effort.
-   * It bounces, it lands in spam, and self-hosted deployments without a mail
-   * provider send nothing at all — before this control there was no way to
-   * get the link to the invitee, which is half of why inviting anyone new was
-   * a dead end (audit finding 03). This is the manual delivery channel that
-   * always works.
-   *
-   * The URL is fetched on demand rather than carried in the invitations list,
-   * because the token inside it is a bearer credential and the list response
-   * is fetched and cached on every visit to this page (audit finding 04).
-   *
-   * `navigator.clipboard` throws in non-secure contexts and when the
-   * permission is denied, so failure falls back to rendering the URL in a
-   * selectable field instead of leaving the admin with nothing.
-   */
   async function handleCopyInviteLink(invitationId: string) {
     setCopyFallbackUrl(null);
     setCopyingLinkId(invitationId);
@@ -156,7 +126,6 @@ export default function WorkspaceMembers() {
       try {
         await navigator.clipboard.writeText(url);
         setCopiedLinkId(invitationId);
-        // Clear the confirmation so a second copy still gives visible feedback.
         window.setTimeout(() => setCopiedLinkId(null), 2000);
       } catch {
         setCopyFallbackUrl({ invitationId, url });
@@ -178,24 +147,6 @@ export default function WorkspaceMembers() {
     }
   }
 
-  /**
-   * Promote or demote a member.
-   *
-   * ## Why the URL carries `userId` and not `id`
-   *
-   * A member row is `{ id, userId, … }`, where `id` is the `workspace_member`
-   * table's primary key and `userId` is the person. The endpoint is
-   * `PATCH /api/workspaces/:workspaceId/members/:userId` and its handler
-   * matches on `workspaceMember.userId` — so interpolating `id` here addressed
-   * a user id that does not exist, and every request came back
-   * `404 {"error":"Member not found"}`. Because the failure was a plausible
-   * 404 rather than a crash, the page looked healthy while role changes and
-   * removals had never once worked from the UI.
-   *
-   * Both fields are non-null strings of the same shape, so nothing about the
-   * types catches the swap. The rule is simply: `id` identifies the row (React
-   * keys, list diffing), `userId` identifies the person (every API path).
-   */
   async function handleChangeRole() {
     if (!selectedMember) return;
     setUpdatingRole(true);
@@ -215,30 +166,10 @@ export default function WorkspaceMembers() {
     }
   }
 
-  /**
-   * Remove a member from the workspace.
-   *
-   * Addressed by `userId` for the reason spelled out on `handleChangeRole` —
-   * the endpoint is keyed by user, not by membership row.
-   *
-   * ## Why the server's message is shown verbatim
-   *
-   * Removal has a governance policy behind it, and every refusal names a rule
-   * the admin can act on: "Only the workspace owner can remove an admin" (403),
-   * "Cannot remove the workspace owner" (403), "Cannot remove yourself from the
-   * workspace" (400), and a 409 when the target's role changed mid-edit and the
-   * write was refused rather than applied to a row nobody had checked. Folding
-   * all of those into one "Failed to remove member." toast told the admin only
-   * that something went wrong, leaving them to retry the exact same thing.
-   * `ApiError.message` already carries the server's text — the generic string
-   * survives only as the fallback for a transport failure, which is the one
-   * case where there is no server message to show.
-   */
   async function handleRemoveMember() {
     if (!memberPendingRemoval) return;
     setRemoving(true);
     try {
-      // `.userId`, not `.id` — the endpoint is keyed by user, not by row.
       await api.delete(`/api/workspaces/${workspaceId}/members/${memberPendingRemoval.userId}`);
       toast("Member removed.", { variant: "success" });
       setMemberPendingRemoval(null);
@@ -265,7 +196,8 @@ export default function WorkspaceMembers() {
 
         <Row justify="between" align="center">
           <Text variant="body-2" color="secondary">
-            {members.length} {members.length === 1 ? "member" : "members"}
+            {membersStatus === "ready" &&
+              `${members.length} ${members.length === 1 ? "member" : "members"}`}
           </Text>
           {canManageWorkspace && (
             <Button
@@ -280,14 +212,15 @@ export default function WorkspaceMembers() {
           )}
         </Row>
 
-        {/*
-          No `loading` prop: the roster arrives with the workspace context, and
-          `WorkspaceGuard` does not render this route until that has resolved.
-          The prop used to read `loading={!workspace}`, which is a constant
-          `false` — `useWorkspace()` throws rather than returning a nullish
-          workspace — so it described a state this table can never be in.
-        */}
-        <DataTable data={members} columns={columns} rowKey={(row) => row.id} />
+        <ListNotice what="Members" status={membersStatus} retry={retryMembers} />
+        {(membersStatus === "ready" || membersStatus === "loading") && (
+          <DataTable
+            data={members}
+            columns={columns}
+            rowKey={(row) => row.id}
+            loading={membersStatus === "loading"}
+          />
+        )}
 
         <Divider />
 

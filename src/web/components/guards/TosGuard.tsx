@@ -6,20 +6,10 @@ import { OfflineUnavailable } from "@/web/components/sync/OfflineUnavailable";
 import { isUnavailableOffline } from "@/web/components/sync/use-online-only";
 import { QueryErrorRetry } from "@/web/components/ui/QueryErrorRetry";
 import { Spinner } from "@/web/components/ui/Spinner";
-import { api } from "@/web/lib/api/client";
-import { queryKeys } from "@/web/lib/query-keys";
-
-type TosStatusResponse = {
-  accepted: boolean;
-  currentVersion: string;
-};
+import { tosStatusQuery } from "@/web/lib/queries";
 
 export function TosGuard({ children }: { children: React.ReactNode }) {
-  const query = useQuery({
-    queryKey: queryKeys.legal.tosStatus,
-    queryFn: () => api.get<TosStatusResponse>("/api/legal/tos-status"),
-    staleTime: 5 * 60 * 1000,
-  });
+  const query = useQuery({ ...tosStatusQuery(), staleTime: 5 * 60 * 1000 });
   const { data, isPending, isError, refetch } = query;
 
   if (isUnavailableOffline(query)) {

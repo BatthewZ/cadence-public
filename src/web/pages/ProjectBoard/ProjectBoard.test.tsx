@@ -5,14 +5,11 @@ import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { Task, TaskGroup } from "@/web/contexts/ProjectContext";
+import type { Task, TaskGroup } from "@/shared/types/api";
 import { api } from "@/web/lib/api/client";
+import { taskFixture, taskGroupFixture } from "@/web/test-fixtures";
 
 import ProjectBoard, { COLUMN_TASK_LIMIT, COMPLETION_COLUMN_TASK_LIMIT } from "./ProjectBoard";
-
-// ---------------------------------------------------------------------------
-// Mocks
-// ---------------------------------------------------------------------------
 
 const mockUseProject = vi.fn();
 
@@ -20,19 +17,12 @@ vi.mock("@/web/contexts/ProjectContext", () => ({
   useProject: (): unknown => mockUseProject(),
 }));
 
-// Permissions are stubbed rather than derived from rosters so a test can pick a
-// role in one line. Default is the ordinary editing member, which is what every
-// test that is not about permissions assumes.
-let mockPermissions = { canEditTasks: true, isProjectAdmin: false };
+let mockPermissions = { canEditTasks: true, canEditColumns: false };
 
 vi.mock("@/web/hooks/use-permissions", () => ({
   useProjectPermissions: () => mockPermissions,
 }));
 
-// Spread the real module so EVERY export stays available — TaskCard calls the
-// real useTaskFilterControls (so click-to-filter tests exercise genuine URL
-// read/write through MemoryRouter), while the board-level useTaskFilters is
-// stubbed to a pass-through so filter state never hides cards from the suite.
 vi.mock("@/web/hooks/use-task-filters", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/web/hooks/use-task-filters")>();
   return {
@@ -53,7 +43,6 @@ vi.mock("@/web/contexts/WorkspaceContext", () => ({
   useWorkspace: () => ({
     workspace: { id: "ws-1", name: "Test Workspace", slug: "test" },
     members: [],
-    teams: [],
     refetch: vi.fn(),
   }),
 }));
@@ -68,7 +57,6 @@ vi.mock("@/web/lib/api/client", () => ({
   }),
 }));
 
-// Track items passed to each SortableContext so we can assert DnD integration
 const capturedSortableContextItems: string[][] = [];
 
 type CapturedDragEnd = (event: { active: { id: string }; over: { id: string } | null }) => void;
@@ -111,19 +99,13 @@ vi.mock("@dnd-kit/utilities", () => ({
   CSS: { Transform: { toString: () => "" } },
 }));
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function makeTask(index: number, groupId: string): Task {
-  return {
+  return taskFixture({
     id: `task-${index}`,
     title: `Task ${index}`,
     taskGroupId: groupId,
-    priority: "none",
-    completed: false,
     position: String(index).padStart(6, "0"),
-  };
+  });
 }
 
 function makeTasks(count: number, groupId: string): Task[] {
@@ -136,7 +118,7 @@ function makeGroup(
   position: string,
   isCompletionGroup = false
 ): TaskGroup {
-  return { id, name, isCompletionGroup, position };
+  return taskGroupFixture({ id, name, isCompletionGroup, position });
 }
 
 function setupProjectMock(groups: TaskGroup[], tasks: Task[]) {
@@ -149,22 +131,11 @@ function setupProjectMock(groups: TaskGroup[], tasks: Task[]) {
     refetchTaskGroups: vi.fn(),
     refetch: vi.fn(),
     updateProject: vi.fn(),
-    updateTask: vi.fn(),
-    removeTask: vi.fn(),
-    addTask: vi.fn(),
-    updateTaskGroup: vi.fn(),
-    removeTaskGroup: vi.fn(),
-    addTaskGroup: vi.fn(),
   };
   mockUseProject.mockReturnValue(ctx);
   return ctx;
 }
 
-/**
- * Exposes the router's current search string in the DOM so tests can assert
- * on URL state (the single source of truth for filters) — MemoryRouter never
- * touches window.location, so there is nothing else to read it from.
- */
 function LocationSpy() {
   return <div data-testid="location-search">{useLocation().search}</div>;
 }
@@ -188,22 +159,14 @@ function renderBoard() {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 beforeEach(() => {
   vi.clearAllMocks();
   capturedSortableContextItems.length = 0;
-  mockPermissions = { canEditTasks: true, isProjectAdmin: false };
+  mockPermissions = { canEditTasks: true, canEditColumns: false };
 });
 
 describe("Board column task cap", () => {
   const group = makeGroup("g1", "To Do", "a");
-
-  // -----------------------------------------------------------------------
-  // Group A: Rendering Limit Tests
-  // -----------------------------------------------------------------------
 
   describe("rendering limits", () => {
     it("renders all tasks when column has fewer than COLUMN_TASK_LIMIT tasks", () => {
@@ -236,12 +199,10 @@ describe("Board column task cap", () => {
       setupProjectMock([group], tasks);
       renderBoard();
 
-      // First 30 should be visible
       for (let i = 1; i <= COLUMN_TASK_LIMIT; i++) {
         expect(screen.getByText(`Task ${i}`)).toBeInTheDocument();
       }
 
-      // Task 31+ should NOT be visible
       for (let i = COLUMN_TASK_LIMIT + 1; i <= totalTasks; i++) {
         expect(screen.queryByText(`Task ${i}`)).not.toBeInTheDocument();
       }
@@ -253,14 +214,9 @@ describe("Board column task cap", () => {
       setupProjectMock([group], tasks);
       renderBoard();
 
-      // The Badge should show the total count (45), not just visible (30)
       expect(screen.getByText(String(totalTasks))).toBeInTheDocument();
     });
   });
-
-  // -----------------------------------------------------------------------
-  // Group B: "Show More" Button Tests
-  // -----------------------------------------------------------------------
 
   describe('"Show more" button', () => {
     it("displays correct hidden count text", () => {
@@ -296,14 +252,11 @@ describe("Board column task cap", () => {
       setupProjectMock([group], tasks);
       renderBoard();
 
-      // Verify some tasks are hidden
       expect(screen.queryByText(`Task ${totalTasks}`)).not.toBeInTheDocument();
 
-      // Click "Show more"
       const showMoreBtn = screen.getByText(/Show \d+ more tasks/);
       await user.click(showMoreBtn);
 
-      // All tasks should now be visible
       for (let i = 1; i <= totalTasks; i++) {
         expect(screen.getByText(`Task ${i}`)).toBeInTheDocument();
       }
@@ -385,10 +338,6 @@ describe("Board column task cap", () => {
     });
   });
 
-  // -----------------------------------------------------------------------
-  // Group C: SortableContext Integration Tests
-  // -----------------------------------------------------------------------
-
   describe("SortableContext integration", () => {
     it("provides only visible task IDs to SortableContext when collapsed", () => {
       const totalTasks = 45;
@@ -396,9 +345,6 @@ describe("Board column task cap", () => {
       setupProjectMock([group], tasks);
       renderBoard();
 
-      // Find the SortableContext that received task IDs (not group IDs).
-      // Group-level SortableContext has items like "group-g1".
-      // Column-level SortableContext has items like "task-task-1".
       const taskContextCaptures = capturedSortableContextItems.filter(
         (items) => items.length > 0 && items[0].startsWith("task-")
       );
@@ -415,11 +361,9 @@ describe("Board column task cap", () => {
       setupProjectMock([group], tasks);
       renderBoard();
 
-      // Expand the column
       const showMoreBtn = screen.getByText(/Show \d+ more tasks/);
       await user.click(showMoreBtn);
 
-      // After expansion, the last captured task context should have all IDs
       const taskContextCaptures = capturedSortableContextItems.filter(
         (items) => items.length > 0 && items[0].startsWith("task-")
       );
@@ -428,10 +372,6 @@ describe("Board column task cap", () => {
       expect(lastTaskCapture).toHaveLength(totalTasks);
     });
   });
-
-  // -----------------------------------------------------------------------
-  // Multiple columns
-  // -----------------------------------------------------------------------
 
   describe("multiple columns", () => {
     it("each column independently tracks its own expansion state", async () => {
@@ -449,15 +389,12 @@ describe("Board column task cap", () => {
       setupProjectMock([group1, group2], allTasks);
       renderBoard();
 
-      // Both columns show "Show more" buttons
       const showMoreBtns = screen.getAllByText(/Show \d+ more task/);
       expect(showMoreBtns).toHaveLength(2);
 
-      // Expand only the first column (5 hidden tasks)
       const g1Btn = screen.getByText("Show 5 more tasks");
       await user.click(g1Btn);
 
-      // After expanding G1, only G2 should still have a "Show more" button
       const remaining = screen.getAllByText(/Show \d+ more task/);
       expect(remaining).toHaveLength(1);
       expect(remaining[0].textContent).toBe("Show 10 more tasks");
@@ -465,15 +402,6 @@ describe("Board column task cap", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Click-to-filter on card chips
-// ---------------------------------------------------------------------------
-//
-// These tests matter because every chip lives INSIDE a card whose own click
-// opens the task detail panel (`?task=<id>`) and whose pointerdown arms
-// dnd-kit dragging — a regression in the stopPropagation wiring would make
-// "filter by label" silently open the detail panel instead. Asserting the
-// `task` param stays absent is the guard for exactly that.
 describe("click-to-filter on card chips", () => {
   const group = makeGroup("g1", "To Do", "a");
 
@@ -500,7 +428,6 @@ describe("click-to-filter on card chips", () => {
     expect(searchParams().get("priority")).toBe("high");
     expect(searchParams().get("task")).toBeNull();
 
-    // XOR semantics: clicking again removes the value (param disappears).
     await user.click(priorityButton);
     expect(searchParams().get("priority")).toBeNull();
     expect(searchParams().get("task")).toBeNull();
@@ -557,7 +484,6 @@ describe("click-to-filter on card chips", () => {
 
     expect(searchParams().get("priority")).toBe("high,low");
 
-    // Removing one value keeps the other.
     await user.click(screen.getByRole("button", { name: "Filter by priority: High" }));
     expect(searchParams().get("priority")).toBe("low");
   });
@@ -572,16 +498,10 @@ describe("click-to-filter on card chips", () => {
   });
 
   it("opening the task detail preserves active filter params (regression: object-form setSearchParams wiped them)", async () => {
-    // `setSearchParams({ task: id })` REPLACES the whole query string — a
-    // user who built up filters via click-to-filter would lose them all the
-    // moment they opened a task. The open handler must use the functional
-    // updater and only set `task`, so the filter params survive the
-    // open/close round-trip (the close handler deletes only `task`).
     const user = userEvent.setup();
     setupProjectMock([group], [makeFilterableTask()]);
     renderBoard();
 
-    // Build filter state first, exactly as a user would.
     await user.click(screen.getByRole("button", { name: "Filter by priority: High" }));
     expect(searchParams().get("priority")).toBe("high");
 
@@ -591,33 +511,16 @@ describe("click-to-filter on card chips", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Within-column reorder via the card menu (non-drag fallback)
-// ---------------------------------------------------------------------------
-//
-// These tests guard the menu-driven "Move up / Move down" path, which is the
-// ONLY way to reorder a task within a column on touch devices (dnd-kit's
-// press-and-hold drag is unreliable there, and was the user-reported gap).
-// A regression here would silently strand mobile users with no way to reorder.
 async function openTaskMenu(user: ReturnType<typeof userEvent.setup>, taskIndex: number) {
   const triggers = screen.getAllByRole("button", { name: "Task actions" });
   await user.click(triggers[taskIndex]);
 }
 
-// ---------------------------------------------------------------------------
-// Read-only board for project viewers
-// ---------------------------------------------------------------------------
-//
-// A `viewer` holds read access only, so every entry behind the card's hover
-// "..." menu (priority, assignee, move to group, reorder, due date, delete) is
-// a write the API will reject. Rendering the trigger would advertise actions
-// that dead-end in an error toast, so the whole menu is withheld — the cards
-// themselves must still render, because viewing is exactly what the role is for.
 describe("viewer permissions", () => {
   const group = makeGroup("g1", "To Do", "a");
 
   it("hides the card actions menu when the user cannot edit tasks", () => {
-    mockPermissions = { canEditTasks: false, isProjectAdmin: false };
+    mockPermissions = { canEditTasks: false, canEditColumns: false };
     setupProjectMock([group], makeTasks(3, "g1"));
     renderBoard();
 
@@ -632,14 +535,8 @@ describe("viewer permissions", () => {
     expect(screen.getAllByRole("button", { name: "Task actions" })).toHaveLength(3);
   });
 
-  // The cursor is the board's only hint that a card or column can be dragged.
-  // ProjectBoard builds its sensors with `enabled: canEditTasks`, so for a
-  // viewer there is no sensor to arm and a grab cursor would promise a
-  // reorder that silently never happens. Cards keep `cursor-pointer` because
-  // clicking still opens the detail panel; the column header has no click
-  // behaviour of its own, so it drops to the default cursor.
   it("drops the grab cursor on cards and column headers for a viewer", () => {
-    mockPermissions = { canEditTasks: false, isProjectAdmin: false };
+    mockPermissions = { canEditTasks: false, canEditColumns: false };
     setupProjectMock([group], makeTasks(1, "g1"));
     renderBoard();
 
@@ -659,12 +556,21 @@ describe("viewer permissions", () => {
   });
 });
 
+it.each([true, false])("offers the column controls when columns may be edited: %s", (may) => {
+  mockPermissions = { canEditTasks: true, canEditColumns: may };
+  setupProjectMock([makeGroup("g1", "To Do", "a")], []);
+  renderBoard();
+
+  const shown = may ? 1 : 0;
+  for (const name of ["Column actions", "Change column color", /Add Section/]) {
+    expect(screen.queryAllByRole("button", { name })).toHaveLength(shown);
+  }
+});
+
 describe("within-column reorder menu", () => {
   const group = makeGroup("g1", "To Do", "a");
 
   beforeEach(() => {
-    // Resolve the move endpoint with a representative task so the optimistic
-    // handler's `res.task` apply doesn't throw and fall into the revert branch.
     vi.mocked(api.patch).mockResolvedValue({ task: makeTask(2, "g1") });
   });
 
@@ -673,16 +579,12 @@ describe("within-column reorder menu", () => {
     setupProjectMock([group], makeTasks(3, "g1"));
     renderBoard();
 
-    await openTaskMenu(user, 1); // middle task
+    await openTaskMenu(user, 1);
 
     expect(screen.getByRole("menuitem", { name: "Move up" })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: "Move down" })).toBeInTheDocument();
   });
 
-  // Split into two single-menu tests: an open DropdownMenu traps focus and
-  // marks the rest of the page aria-hidden, so opening a second menu in the
-  // same test (even after Escape) races the exit transition and hides the
-  // other cards' triggers. One menu per render keeps the assertion robust.
   it("disables Move up for the first task (already at the top)", async () => {
     const user = userEvent.setup();
     setupProjectMock([group], makeTasks(3, "g1"));
@@ -713,10 +615,10 @@ describe("within-column reorder menu", () => {
 
   it("Move down on the middle task PATCHes the move endpoint with the same group and a new position", async () => {
     const user = userEvent.setup();
-    const ctx = setupProjectMock([group], makeTasks(3, "g1"));
+    setupProjectMock([group], makeTasks(3, "g1"));
     renderBoard();
 
-    await openTaskMenu(user, 1); // Task 2 (position "000002")
+    await openTaskMenu(user, 1);
     await user.click(screen.getByRole("menuitem", { name: "Move down" }));
 
     await waitFor(() => {
@@ -726,18 +628,11 @@ describe("within-column reorder menu", () => {
       );
     });
 
-    // New position sorts AFTER the previously-last task (moved past Task 3).
     const moveCall = vi.mocked(api.patch).mock.calls[0] as [
       string,
       { taskGroupId: string; position: string },
     ];
     expect(moveCall[1].position > "000003").toBe(true);
-
-    // The optimistic context update uses the SAME position that gets persisted,
-    // so it should have fired for the moved task before the request resolved.
-    expect(ctx.updateTask).toHaveBeenCalledWith("task-2", {
-      position: moveCall[1].position,
-    });
   });
 
   it("Move up on the middle task computes a position between the two preceding tasks", async () => {
@@ -745,7 +640,7 @@ describe("within-column reorder menu", () => {
     setupProjectMock([group], makeTasks(3, "g1"));
     renderBoard();
 
-    await openTaskMenu(user, 1); // Task 2
+    await openTaskMenu(user, 1);
     await user.click(screen.getByRole("menuitem", { name: "Move up" }));
 
     await waitFor(() => {
@@ -755,7 +650,6 @@ describe("within-column reorder menu", () => {
       );
     });
 
-    // Moving up past Task 1 → new position sorts BEFORE Task 1 ("000001").
     const moveCall = vi.mocked(api.patch).mock.calls[0] as [
       string,
       { taskGroupId: string; position: string },

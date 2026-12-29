@@ -1,5 +1,3 @@
-/* ─── Task Property Picker (Priority, Group, Assignee) ─── */
-
 .task-property-picker__trigger {
   display: inline-flex;
   align-items: center;
@@ -116,8 +114,6 @@
   font-size: 0.6875rem;
   color: var(--C-STATUS-SUCCESS);
 }
-
-/* Assignee-specific styles */
 
 .task-property-picker__avatar-row {
   display: flex;

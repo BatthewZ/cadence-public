@@ -1,24 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Tests for the PAT audit-ledger middleware.
- *
- * The middleware turns successful 2xx PAT-attributed mutations into rows in
- * `audit_log` so an operator can answer "what has this token done?" before
- * deciding whether to revoke it. The risk of regression is concrete:
- *
- *  - If derivation breaks, the audit ledger fills with rows tagged
- *    `resourceType = "unknown"` and the "by-resource" filter becomes
- *    useless.
- *  - If the middleware writes rows for non-2xx responses, an attacker can
- *    flood the audit table with failed attempts (DoS the audit surface).
- *  - If the middleware audits cookie traffic, the table conflates human
- *    edits with machine edits and the security signal degrades.
- *  - If the middleware doesn't audit a mutation that succeeds, the
- *    documented "every PAT mutation is attributed" claim is false.
- *
- * The derivation logic is exported as a pure helper so we can lock down
- * each rule without standing up D1.
- */
 
 import { Hono } from "hono";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -39,10 +19,8 @@ beforeAll(async () => {
   d1 = result.d1;
   dispose = result.dispose;
   await seedUser(d1);
-  // seedWorkspace already creates the owner workspace_member row.
   workspaceId = await seedWorkspace(d1, TEST_USER.id);
 
-  // Insert a token row we can attribute audit log entries against.
   tokenId = crypto.randomUUID();
   await d1
     .prepare(
@@ -76,10 +54,6 @@ afterAll(async () => {
 beforeEach(async () => {
   await d1.prepare("DELETE FROM audit_log").run();
 });
-
-// ---------------------------------------------------------------------------
-// deriveAuditFields — pure logic
-// ---------------------------------------------------------------------------
 
 describe("deriveAuditFields", () => {
   it("treats /collection/:id with PATCH as an update on the resource", () => {
@@ -124,16 +98,11 @@ describe("deriveAuditFields", () => {
   });
 
   it("maps PUT to 'replace' on a plain /collection/:id path", () => {
-    // No verb on the end so the method-derived action applies.
     const r = deriveAuditFields("/projects/:projectId", "PUT");
     expect(r.action).toBe("replace");
   });
 
   it("treats /collection/:id/subcollection (plural-trailing) as a subcollection POST", () => {
-    // `comments` ends in 's' so we treat the URL as a collection-level op
-    // on the child collection, not a verb. `POST /tasks/:id/comments`
-    // creates a comment — there's no comment id yet so idParamName is
-    // null; the parent task id will land in metadata via c.req.param().
     const r = deriveAuditFields("/tasks/:taskId/comments", "POST");
     expect(r.resourceType).toBe("comments");
     expect(r.idParamName).toBeNull();
@@ -141,16 +110,11 @@ describe("deriveAuditFields", () => {
   });
 
   it("keeps verb derivation for non-plural trailing words", () => {
-    // `cover` does not end in 's' so it remains a verb action on the task.
     const r = deriveAuditFields("/tasks/:taskId/cover", "PUT");
     expect(r.resourceType).toBe("tasks");
     expect(r.action).toBe("cover");
   });
 });
-
-// ---------------------------------------------------------------------------
-// auditPatMutations — integration against a real D1
-// ---------------------------------------------------------------------------
 
 function buildAuditApp(opts: { withToken: boolean; status?: number }): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
@@ -215,7 +179,6 @@ describe("auditPatMutations", () => {
     );
     expect(res.status).toBe(200);
 
-    // Let deferWork settle.
     await new Promise((r) => setTimeout(r, 25));
 
     const rows = await readAuditRows();
@@ -286,6 +249,4 @@ describe("auditPatMutations", () => {
   });
 });
 
-// Touch apiToken import so eslint doesn't flag it; the variable participates
-// in seed-time SQL but never in an assertion.
 void apiToken;

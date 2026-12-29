@@ -1,48 +1,23 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for the API token (PAT) library.
- *
- * These tests cover the security-critical primitives that back every
- * bearer-token-authenticated request:
- *
- * - `mintToken` / `generateApiToken` / `hashToken` — the cryptographic
- *   foundation. We assert format, length, randomness and hash determinism
- *   so a regression that, for example, accidentally re-uses entropy or
- *   drifts the hash algorithm shows up immediately. A bug here invalidates
- *   every minted token after the next deploy. `mintToken` is the shared
- *   mint path for every credential class (PATs and `cdn_cal_` calendar
- *   feed tokens), so its tests also guard the feed-token mint flow that
- *   the calendar feed endpoint consumes — and we pin down that a
- *   `cdn_cal_` token can NEVER pass `verifyToken`, because feed tokens
- *   live in plaintext-stored calendar URLs and must not be promotable to
- *   API credentials.
- * - `verifyToken` — the only path that turns a plaintext token into a
- *   trusted identity. We run it against a real in-memory D1 (via Miniflare)
- *   so the JOIN, revocation check, expiry check and workspace-membership
- *   re-verification are exercised against actual SQL. The "wrong-prefix
- *   short-circuits before the DB" assertion guards a small but real
- *   denial-of-service surface (garbage Authorization headers must not
- *   cost us a SHA-256 + query).
- * - `hasScope` / `canAccessProject` — authorization helpers. The aggregate
- *   `read:*` / `write:*` cases and the deliberate `project:delete`
- *   exclusion from `write:*` are the load-bearing behaviour: a wrong
- *   answer here is a privilege escalation. We also pin down the
- *   fail-closed behaviour for corrupted JSON columns so a bad row never
- *   silently over-grants.
- * - `bumpLastUsedAt` — must never throw, because it runs after the
- *   response is sent and an uncaught rejection here would surface as an
- *   unhandled-promise alert during normal happy-path traffic.
- */
+
+import fs from "node:fs";
+import path from "node:path";
 
 import { eq } from "drizzle-orm";
 import type { Context } from "hono";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 import { createDb } from "../../db";
-import { type ApiToken, apiToken } from "../../db/schema";
+import { type ApiToken, apiToken, calendarFeedToken } from "../../db/schema";
+import {
+  type ScopeResource,
+  TOKEN_SCOPES,
+  type TokenScope,
+} from "../../shared/constants/token-scopes";
 import type { AppEnv } from "../env";
 import {
   createTestD1,
+  makeTestUser,
   seedUser,
   seedWorkspace,
   seedWorkspaceMember,
@@ -63,12 +38,9 @@ import {
   parseProjectIds,
   parseScopes,
   TOKEN_PREFIX,
+  tokenStatus,
   verifyToken,
 } from "./api-tokens";
-
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -88,15 +60,6 @@ afterAll(async () => {
   await dispose();
 });
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Build a minimal `ApiToken` row in memory for the pure-function tests
- * (hasScope, canAccessProject, etc.). These never touch the DB; the helper
- * just spares us repeating the full column list.
- */
 function makeToken(overrides: Partial<ApiToken> = {}): ApiToken {
   const base: ApiToken = {
     id: "tok-test",
@@ -118,10 +81,6 @@ function makeToken(overrides: Partial<ApiToken> = {}): ApiToken {
   return { ...base, ...overrides };
 }
 
-/**
- * Insert a token directly into D1 for the `verifyToken` tests.
- * Returns the inserted row so callers can assert on its shape.
- */
 async function insertToken(opts: {
   id?: string;
   userId?: string;
@@ -134,6 +93,7 @@ async function insertToken(opts: {
   expiresAt?: Date | null;
   revokedAt?: Date | null;
   revokeAt?: Date | null;
+  rotatedToId?: string | null;
 }) {
   const db = createDb(d1);
   const id = opts.id ?? newApiTokenId();
@@ -155,14 +115,11 @@ async function insertToken(opts: {
     expiresAt: opts.expiresAt ?? null,
     revokedAt: opts.revokedAt ?? null,
     revokeAt: opts.revokeAt ?? null,
+    rotatedToId: opts.rotatedToId ?? null,
     createdAt: new Date(),
   });
   return id;
 }
-
-// ---------------------------------------------------------------------------
-// Format / generation
-// ---------------------------------------------------------------------------
 
 describe("generateApiToken", () => {
   it("returns a plaintext that starts with the cdn_pat_ prefix", async () => {
@@ -172,7 +129,6 @@ describe("generateApiToken", () => {
 
   it("encodes 32 random bytes as base64url (43 chars) plus the 8-char prefix", async () => {
     const { plaintext } = await generateApiToken(TEST_TOKEN_HASH_PEPPER);
-    // 32 bytes → ceil(32 * 8 / 6) = 43 base64url characters (no padding).
     expect(plaintext.length).toBe(TOKEN_PREFIX.length + 43);
   });
 
@@ -203,23 +159,16 @@ describe("generateApiToken", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// mintToken (generalized mint primitive — backs PATs AND calendar feed tokens)
-// ---------------------------------------------------------------------------
-
 describe("mintToken", () => {
   it("produces cdn_cal_ + 43 base64url chars for the calendar feed prefix", async () => {
     const { plaintext } = await mintToken(CALENDAR_FEED_TOKEN_PREFIX, TEST_TOKEN_HASH_PEPPER);
     expect(plaintext.startsWith(CALENDAR_FEED_TOKEN_PREFIX)).toBe(true);
     const body = plaintext.slice(CALENDAR_FEED_TOKEN_PREFIX.length);
-    // 32 bytes → ceil(32 * 8 / 6) = 43 base64url characters (no padding).
     expect(body.length).toBe(43);
     expect(body).toMatch(/^[A-Za-z0-9_-]+$/);
   });
 
   it("returns a hash equal to hashToken(plaintext, pepper)", async () => {
-    // The stored hash and the verification-time hash must be the same
-    // peppered HMAC — a drift here would orphan every minted feed token.
     const { plaintext, hash } = await mintToken(CALENDAR_FEED_TOKEN_PREFIX, TEST_TOKEN_HASH_PEPPER);
     const recomputed = await hashToken(plaintext, TEST_TOKEN_HASH_PEPPER);
     expect(hash).toBe(recomputed);
@@ -232,10 +181,6 @@ describe("mintToken", () => {
     expect(a.hash).not.toBe(b.hash);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Hashing
-// ---------------------------------------------------------------------------
 
 describe("hashToken", () => {
   it("is deterministic for the same input + pepper", async () => {
@@ -256,19 +201,11 @@ describe("hashToken", () => {
   });
 
   it("produces different output for the same plaintext under a different pepper", async () => {
-    // Critical: this is what makes the pepper a meaningful defense against
-    // database-only exfiltration. Two deployments using different peppers
-    // hashing the same plaintext MUST land on different stored values, so
-    // an attacker who steals one DB cannot probe the other.
     const a = await hashToken("cdn_pat_same", "pepper-one");
     const b = await hashToken("cdn_pat_same", "pepper-two");
     expect(a).not.toBe(b);
   });
 });
-
-// ---------------------------------------------------------------------------
-// newApiTokenId
-// ---------------------------------------------------------------------------
 
 describe("newApiTokenId", () => {
   it("returns a unique string on each call", () => {
@@ -280,27 +217,43 @@ describe("newApiTokenId", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// KNOWN_SCOPES
-// ---------------------------------------------------------------------------
-
 describe("KNOWN_SCOPES", () => {
-  it("contains the documented scope strings", () => {
-    expect(KNOWN_SCOPES.has("task:write")).toBe(true);
-    expect(KNOWN_SCOPES.has("project:delete")).toBe(true);
-    expect(KNOWN_SCOPES.has("read:*")).toBe(true);
-    expect(KNOWN_SCOPES.has("write:*")).toBe(true);
+  it("accepts exactly the scopes tokens may already be stored with", () => {
+    expect([...KNOWN_SCOPES].sort()).toEqual([
+      "attachment:read",
+      "attachment:write",
+      "invitation:write",
+      "label:read",
+      "label:write",
+      "project:delete",
+      "project:read",
+      "project:write",
+      "read:*",
+      "task:delete",
+      "task:read",
+      "task:write",
+      "team:read",
+      "team:write",
+      "webhook:read",
+      "webhook:write",
+      "workspace:read",
+      "workspace:write",
+      "write:*",
+    ]);
   });
 
-  it("does not contain unknown scopes", () => {
-    expect(KNOWN_SCOPES.has("admin")).toBe(false);
-    expect(KNOWN_SCOPES.has("workspace:delete")).toBe(false);
+  it("accepts exactly the shared scope catalogue", () => {
+    expect([...KNOWN_SCOPES]).toEqual([...TOKEN_SCOPES]);
+  });
+
+  it("makes a misspelt scope or resource a type error", () => {
+    expectTypeOf<"task:wirte">().not.toExtend<TokenScope>();
+    expectTypeOf<string>().not.toExtend<TokenScope>();
+    expectTypeOf<ScopeResource>().toEqualTypeOf<
+      "attachment" | "invitation" | "label" | "project" | "task" | "team" | "webhook" | "workspace"
+    >();
   });
 });
-
-// ---------------------------------------------------------------------------
-// parseScopes / parseProjectIds
-// ---------------------------------------------------------------------------
 
 describe("parseScopes", () => {
   it("returns the parsed array for valid JSON", () => {
@@ -350,10 +303,6 @@ describe("parseProjectIds", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// hasScope
-// ---------------------------------------------------------------------------
-
 describe("hasScope", () => {
   it("matches an exact scope grant", () => {
     const t = makeToken({ scopes: JSON.stringify(["task:write"]) });
@@ -388,7 +337,6 @@ describe("hasScope", () => {
   });
 
   it("does not grant project:delete through write:*", () => {
-    // Critical: delete is a heightened action that must be granted explicitly.
     const t = makeToken({ scopes: JSON.stringify(["write:*"]) });
     expect(hasScope(t, "project:delete")).toBe(false);
     expect(hasScope(t, "task:delete")).toBe(false);
@@ -414,10 +362,6 @@ describe("hasScope", () => {
     expect(hasScope(t, "future:thing")).toBe(true);
   });
 });
-
-// ---------------------------------------------------------------------------
-// canAccessProject
-// ---------------------------------------------------------------------------
 
 describe("canAccessProject", () => {
   it("returns true for projectScope=all regardless of projectId", () => {
@@ -465,9 +409,77 @@ describe("canAccessProject", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// verifyToken (real D1)
-// ---------------------------------------------------------------------------
+const NOW = Date.UTC(2026, 0, 15);
+const justBefore = new Date(NOW - 1000);
+const atNow = new Date(NOW);
+const justAfter = new Date(NOW + 1000);
+
+const LIFECYCLES = [
+  { state: "untouched", token: {}, status: "active" },
+  { state: "not yet expired", token: { expiresAt: justAfter }, status: "active" },
+  { state: "expiring this instant", token: { expiresAt: atNow }, status: "active" },
+  { state: "past expiresAt", token: { expiresAt: justBefore }, status: "expired" },
+  {
+    state: "rotated, in its grace period",
+    token: { rotatedToId: "next", revokeAt: justAfter },
+    status: "rotating",
+  },
+  {
+    state: "rotated, then expired within its grace period",
+    token: { rotatedToId: "next", revokeAt: justAfter, expiresAt: justBefore },
+    status: "expired",
+  },
+  {
+    state: "rotated, at revokeAt, not yet swept",
+    token: { rotatedToId: "next", revokeAt: atNow },
+    status: "revoked",
+  },
+  {
+    state: "rotated, past revokeAt, not yet swept",
+    token: { rotatedToId: "next", revokeAt: justBefore },
+    status: "revoked",
+  },
+  {
+    state: "past revokeAt and expiresAt",
+    token: { revokeAt: justBefore, expiresAt: justBefore },
+    status: "revoked",
+  },
+  { state: "revoked by hand", token: { revokedAt: justBefore }, status: "revoked" },
+  {
+    state: "revoked by hand during its grace period",
+    token: { rotatedToId: "next", revokeAt: justAfter, revokedAt: justBefore },
+    status: "revoked",
+  },
+] as const;
+
+describe("token lifecycle", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it.each(LIFECYCLES)("a token $state is $status", ({ token, status }) => {
+    expect(tokenStatus(makeToken(token), NOW)).toBe(status);
+  });
+
+  it.each(LIFECYCLES)(
+    "authentication agrees with the status of a token $state",
+    async ({ token, status }) => {
+      const { plaintext, hash, prefix } = await generateApiToken(TEST_TOKEN_HASH_PEPPER);
+      const successorId = await insertToken({ hash: `successor-${hash}`, prefix });
+      await insertToken({
+        hash,
+        prefix,
+        ...token,
+        rotatedToId: "rotatedToId" in token ? successorId : null,
+      });
+      vi.useFakeTimers({ now: NOW, toFake: ["Date"] });
+
+      const verified = await verifyToken(createDb(d1), plaintext, TEST_TOKEN_HASH_PEPPER);
+
+      expect(verified !== null).toBe(status === "active" || status === "rotating");
+    }
+  );
+});
 
 describe("verifyToken", () => {
   it("returns user/token/membership for a valid, active token", async () => {
@@ -487,7 +499,6 @@ describe("verifyToken", () => {
 
   it("returns null and skips DB lookup when prefix is wrong", async () => {
     const db = createDb(d1);
-    // Spy on db.select to ensure no DB call is made.
     const selectSpy = vi.spyOn(db, "select");
 
     const result = await verifyToken(db, "ghp_not_our_token_at_all", TEST_TOKEN_HASH_PEPPER);
@@ -498,11 +509,6 @@ describe("verifyToken", () => {
   });
 
   it("cheap-rejects a cdn_cal_ calendar feed token (feed tokens never grant API access)", async () => {
-    // Security boundary: feed tokens live inside ICS URLs that calendar
-    // providers store in plaintext and leak into request logs. If one ever
-    // authenticated through verifyToken, a leaked calendar URL would become
-    // a leaked API credential. The prefix check must reject it before the
-    // hash + DB lookup, exactly like any other foreign token.
     const { plaintext } = await mintToken(CALENDAR_FEED_TOKEN_PREFIX, TEST_TOKEN_HASH_PEPPER);
 
     const db = createDb(d1);
@@ -517,7 +523,6 @@ describe("verifyToken", () => {
 
   it("returns null when the hash is not in the DB", async () => {
     const { plaintext } = await generateApiToken(TEST_TOKEN_HASH_PEPPER);
-    // Do NOT insert.
     const db = createDb(d1);
     const result = await verifyToken(db, plaintext, TEST_TOKEN_HASH_PEPPER);
     expect(result).toBeNull();
@@ -534,6 +539,21 @@ describe("verifyToken", () => {
     const db = createDb(d1);
     const result = await verifyToken(db, plaintext, TEST_TOKEN_HASH_PEPPER);
     expect(result).toBeNull();
+  });
+
+  it("returns null once revokeAt has passed, before any sweep has set revokedAt", async () => {
+    const { plaintext, hash, prefix } = await generateApiToken(TEST_TOKEN_HASH_PEPPER);
+    await insertToken({ hash, prefix, revokeAt: new Date(Date.now() - 60_000) });
+
+    expect(await verifyToken(createDb(d1), plaintext, TEST_TOKEN_HASH_PEPPER)).toBeNull();
+  });
+
+  it("returns the token while revokeAt is in the future (rotation grace period)", async () => {
+    const { plaintext, hash, prefix } = await generateApiToken(TEST_TOKEN_HASH_PEPPER);
+    const id = await insertToken({ hash, prefix, revokeAt: new Date(Date.now() + 60_000) });
+
+    const result = await verifyToken(createDb(d1), plaintext, TEST_TOKEN_HASH_PEPPER);
+    expect(result?.token.id).toBe(id);
   });
 
   it("returns null when the token has expired", async () => {
@@ -572,7 +592,6 @@ describe("verifyToken", () => {
   });
 
   it("returns null when the owning user is no longer a workspace member", async () => {
-    // Use TEST_USER_2 with no workspace_member row in this workspace.
     const { plaintext, hash, prefix } = await generateApiToken(TEST_TOKEN_HASH_PEPPER);
     await insertToken({
       hash,
@@ -587,7 +606,6 @@ describe("verifyToken", () => {
   });
 
   it("returns the token when the owning user becomes a member again", async () => {
-    // Add membership for TEST_USER_2 and confirm a new token works.
     await seedWorkspaceMember(d1, workspaceId, TEST_USER_2.id, "member");
     const { plaintext, hash, prefix } = await generateApiToken(TEST_TOKEN_HASH_PEPPER);
     await insertToken({
@@ -604,9 +622,102 @@ describe("verifyToken", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// bumpLastUsedAt
-// ---------------------------------------------------------------------------
+describe("0041_end_former_member_credentials", () => {
+  const FORMER_MEMBER = makeTestUser("former-member", "Former Member");
+  const MEMBER = makeTestUser("current-member", "Current Member");
+  const migration = fs.readFileSync(
+    path.resolve(__dirname, "../../../migrations/0041_end_former_member_credentials.sql"),
+    "utf-8"
+  );
+  let leftWorkspaceId: string;
+  let currentWorkspaceId: string;
+
+  async function runMigration(): Promise<void> {
+    await d1.batch(
+      migration.split("--> statement-breakpoint").map((statement) => d1.prepare(statement))
+    );
+  }
+
+  async function seedCredentials(userId: string, inWorkspaceId: string, label: string) {
+    await insertToken({
+      id: `${label}-live`,
+      userId,
+      workspaceId: inWorkspaceId,
+      hash: `${label}-live`,
+      prefix: "cdn_pat_live",
+    });
+    await insertToken({
+      id: `${label}-revoked`,
+      userId,
+      workspaceId: inWorkspaceId,
+      hash: `${label}-revoked`,
+      prefix: "cdn_pat_dead",
+      revokedAt: new Date(1_760_000_000_000),
+    });
+    await createDb(d1)
+      .insert(calendarFeedToken)
+      .values({
+        id: `${label}-feed`,
+        userId,
+        workspaceId: inWorkspaceId,
+        tokenHash: `${label}-feed`,
+        createdAt: new Date(),
+      });
+  }
+
+  async function storedTokens() {
+    const { results } = await d1
+      .prepare(
+        "SELECT * FROM api_token WHERE userId IN ('former-member', 'current-member') ORDER BY id"
+      )
+      .all<{ id: string; revokedAt: number | null }>();
+    return results;
+  }
+
+  async function storedFeedIds(): Promise<string[]> {
+    const { results } = await d1
+      .prepare("SELECT id FROM calendar_feed_token ORDER BY id")
+      .all<{ id: string }>();
+    return results.map((row) => row.id);
+  }
+
+  beforeAll(async () => {
+    await seedUser(d1, FORMER_MEMBER);
+    await seedUser(d1, MEMBER);
+    leftWorkspaceId = await seedWorkspace(d1, TEST_USER.id, { slug: "left-workspace" });
+    currentWorkspaceId = await seedWorkspace(d1, TEST_USER.id, { slug: "current-workspace" });
+    await seedWorkspaceMember(d1, leftWorkspaceId, MEMBER.id, "member");
+    await seedWorkspaceMember(d1, currentWorkspaceId, FORMER_MEMBER.id, "member");
+
+    await seedCredentials(FORMER_MEMBER.id, leftWorkspaceId, "left");
+    await seedCredentials(FORMER_MEMBER.id, currentWorkspaceId, "still-in");
+    await seedCredentials(MEMBER.id, leftWorkspaceId, "colleague");
+  });
+
+  it("ends only credentials without a membership, and changes nothing when run again", async () => {
+    const before = await storedTokens();
+    const startedAt = Math.floor(Date.now() / 1000);
+
+    await runMigration();
+
+    const after = await storedTokens();
+    const ended = after.find((token) => token.id === "left-live");
+    expect(ended?.revokedAt).toBeGreaterThanOrEqual(startedAt);
+    expect(ended?.revokedAt).toBeLessThanOrEqual(Math.ceil(Date.now() / 1000));
+    expect(after).toEqual(
+      before.map((token) =>
+        token.id === "left-live" ? { ...token, revokedAt: ended?.revokedAt } : token
+      )
+    );
+    expect(await storedFeedIds()).toEqual(["colleague-feed", "still-in-feed"]);
+
+    await d1.prepare("UPDATE api_token SET revokedAt = 1770000000 WHERE id = 'left-live'").run();
+    const settled = await storedTokens();
+    await runMigration();
+    expect(await storedTokens()).toEqual(settled);
+    expect(await storedFeedIds()).toEqual(["colleague-feed", "still-in-feed"]);
+  });
+});
 
 describe("bumpLastUsedAt", () => {
   it("updates lastUsedAt on the token row", async () => {
@@ -617,14 +728,12 @@ describe("bumpLastUsedAt", () => {
     const c = {
       get: (key: string) => (key === "db" ? db : undefined),
       get executionCtx() {
-        // Force the test-environment branch in deferWork that runs inline.
         throw new Error("no execution context");
       },
     } as unknown as Context<AppEnv>;
 
     bumpLastUsedAt(c, tokenId);
 
-    // Yield to let the inline promise settle.
     await new Promise((r) => setTimeout(r, 10));
 
     const [row] = await db.select().from(apiToken).where(eq(apiToken.id, tokenId));
@@ -633,7 +742,6 @@ describe("bumpLastUsedAt", () => {
   });
 
   it("does not throw when the DB query fails", async () => {
-    // Build a Context whose db.update throws — bumpLastUsedAt must swallow it.
     const fakeDb = {
       update: () => {
         throw new Error("boom");
@@ -642,21 +750,17 @@ describe("bumpLastUsedAt", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
 
     const c = {
+      req: { url: "http://localhost/api/tasks", path: "/api/tasks" },
       get: (key: string) => (key === "db" ? fakeDb : undefined),
       get executionCtx() {
         throw new Error("no execution context");
       },
     } as unknown as Context<AppEnv>;
 
-    // Must not throw synchronously.
     expect(() => bumpLastUsedAt(c, "tok-nonexistent")).not.toThrow();
 
-    // Yield for the inline promise chain inside deferWork to complete.
     await new Promise((r) => setTimeout(r, 10));
 
-    // Was logged once (either via the lib's inner try/catch or deferWork's
-    // outer catch — either path is acceptable; the contract is "no unhandled
-    // rejection escapes").
     expect(errorSpy).toHaveBeenCalled();
     errorSpy.mockRestore();
   });

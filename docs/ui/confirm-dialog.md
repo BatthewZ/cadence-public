@@ -4,18 +4,7 @@ A pre-built confirmation modal for destructive actions. Wraps the base [`Dialog`
 
 **Source:** `src/web/components/ui/ConfirmDialog.tsx`
 
-## Props
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `open` | `boolean` | **(required)** | Controls dialog visibility. |
-| `onClose` | `() => void` | **(required)** | Called when Cancel is clicked or the dialog is dismissed. |
-| `onConfirm` | `() => void` | **(required)** | Called when the confirm button is clicked. |
-| `title` | `string` | **(required)** | Dialog heading text. |
-| `children` | `ReactNode` | **(required)** | Description body rendered as secondary text. |
-| `confirmLabel` | `string` | `"Delete"` | Label for the confirm button in its default state. |
-| `confirmingLabel` | `string` | `"Deleting..."` | Label shown while `confirming` is `true`. |
-| `confirming` | `boolean` | `false` | When `true`, disables both buttons and shows `confirmingLabel`. |
+While `confirming` is true both buttons are disabled. If the action fails, keep the dialog open and pass the reason as `error`: it is shown above the buttons, where the person is looking.
 
 ## Usage
 

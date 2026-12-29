@@ -2,19 +2,18 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { useParams } from "react-router-dom";
 
-import type { WorkspaceRole } from "@/shared/types/roles";
+import type { ProjectStatus, WorkspaceRole } from "@/shared/types/roles";
+import { parseWorkspaceRole } from "@/shared/types/roles";
 import type { WorkspacePolicy } from "@/shared/types/workspace-policy";
-import { api } from "@/web/lib/api/client";
+import { type LoadStatus, loadStatus } from "@/web/components/sync/use-online-only";
+import { useSession } from "@/web/lib/auth/auth-client";
+import {
+  workspaceMembersQuery,
+  workspaceProjectsQuery,
+  workspaceQuery,
+  workspacesQuery,
+} from "@/web/lib/queries";
 import { queryKeys } from "@/web/lib/query-keys";
-
-/* ─── Types ─── */
-
-export interface WorkspaceTeam {
-  id: string;
-  name: string;
-  description?: string;
-  memberCount: number;
-}
 
 export interface Workspace {
   id: string;
@@ -26,24 +25,8 @@ export interface Workspace {
   role?: WorkspaceRole;
   memberCount?: number;
   members?: WorkspaceMember[];
-  teams?: WorkspaceTeam[];
 }
 
-/**
- * A workspace as returned by the DETAIL endpoint (`GET /api/workspaces/:id`).
- *
- * The extra field over {@link Workspace} is `policy`, and it is non-optional
- * on purpose. The server resolves every toggle before responding, so consumers
- * read a plain boolean and no screen carries its own copy of a default that
- * could drift from the server's.
- *
- * This is a distinct type from {@link Workspace} rather than an optional field
- * on it because the list endpoint genuinely does not return a policy — making
- * it `policy?:` would push an `undefined` case onto every call site, and the
- * natural way to resolve that case (`?? true`) is exactly the duplicated
- * default this design is avoiding. Anything that needs the policy needs the
- * detail query, and the type now says so.
- */
 export interface WorkspaceDetail extends Workspace {
   policy: WorkspacePolicy;
 }
@@ -67,101 +50,103 @@ export interface WorkspaceMember {
 
 export interface WorkspaceProject {
   id: string;
+  workspaceId: string;
   name: string;
-  status: string;
-  description?: string;
+  description: string | null;
+  status: ProjectStatus;
   theme?: string | null;
-  icon?: string | null;
-  memberCount?: number;
-  taskCount?: number;
-  taskCounts?: { total: number; completed: number };
+  icon: string | null;
+  coverImageKey?: string | null;
+  coverImagePosition?: number | null;
   position?: string | null;
+  createdAt: string;
+  updatedAt: string;
+  memberCount: number;
+  taskGroupCount: number;
 }
 
 export interface WorkspaceContextValue {
   workspace: WorkspaceDetail;
+  role: WorkspaceRole | null | undefined;
   members: WorkspaceMember[];
+  membersStatus: LoadStatus;
+  retryMembers: () => void;
   projects: WorkspaceProject[];
+  projectsStatus: LoadStatus;
+  retryProjects: () => void;
   refetchProjects: () => Promise<void>;
   refetch: () => void;
-  loading: boolean;
   error: string | null;
 }
 
-/* ─── Helpers ─── */
-
-/**
- * Finds the best workspace match for a given slug from a list.
- *
- * Slugs are unique per owner, but a user could be a member of two workspaces
- * with the same slug (one they own, one they were invited to). In that case
- * this prefers the workspace the user owns, falling back to the first match.
- */
 export function findWorkspaceBySlug(workspaces: Workspace[], slug: string): Workspace | undefined {
   const matches = workspaces.filter((w) => w.slug === slug);
   if (matches.length <= 1) return matches[0];
   return matches.find((w) => w.role === "owner") ?? matches[0];
 }
 
-/* ─── Internal Hooks ─── */
+interface ListedWorkspace {
+  id: string;
+  role: WorkspaceRole | undefined;
+  updatedAt: number;
+}
 
-/**
- * Resolves the current workspace ID from the URL slug.
- * Returns null when rendered outside a workspace route.
- * Reads from the same cached workspaces-list query that WorkspaceGuard
- * populates, so no additional network request is made.
- */
-function useWorkspaceId(): string | null {
+function useListedWorkspace(): ListedWorkspace | null {
   const { workspaceSlug } = useParams<{ workspaceSlug: string }>();
-  const { data } = useQuery({
-    queryKey: queryKeys.workspaces.all,
-    queryFn: () => api.get<WorkspacesResponse>("/api/workspaces"),
+  const { data, dataUpdatedAt } = useQuery({
+    ...workspacesQuery(),
     staleTime: 5 * 60_000,
     enabled: !!workspaceSlug,
   });
   if (!workspaceSlug || !data) return null;
-  return findWorkspaceBySlug(data.workspaces, workspaceSlug)?.id ?? null;
+  const listed = findWorkspaceBySlug(data.workspaces, workspaceSlug);
+  return listed ? { id: listed.id, role: listed.role, updatedAt: dataUpdatedAt } : null;
 }
 
-/**
- * Fires workspace detail, members, and projects queries via React Query.
- * When workspaceId is null the queries are disabled and return defaults.
- * Multiple components calling this hook share the same cache entries —
- * React Query deduplicates the underlying requests.
- */
+interface MemberList {
+  members: WorkspaceMember[];
+  updatedAt: number;
+}
+
+function newestKnownRole(
+  listed: ListedWorkspace,
+  memberList: MemberList | null,
+  userId: string | undefined
+): WorkspaceRole | null | undefined {
+  const memberListIsNewer = memberList !== null && memberList.updatedAt > listed.updatedAt;
+  if (!userId || !memberList || (listed.role && !memberListIsNewer)) return listed.role;
+  const own = memberList.members.find((m) => m.userId === userId);
+  return own ? parseWorkspaceRole(own.role) : null;
+}
+
 function useWorkspaceQueries(workspaceId: string | null) {
   const qc = useQueryClient();
   const enabled = !!workspaceId;
   const id = workspaceId ?? "";
 
   const { data: workspaceData } = useQuery({
-    queryKey: queryKeys.workspaces.detail(id),
-    queryFn: () => api.get<{ workspace: WorkspaceDetail }>(`/api/workspaces/${id}`),
+    ...workspaceQuery(id),
     staleTime: 5 * 60_000,
     enabled,
   });
 
-  const {
-    data: membersData,
-    error: membersError,
-    isLoading: membersLoading,
-  } = useQuery({
-    queryKey: queryKeys.workspaces.members(id),
-    queryFn: () => api.get<{ members: WorkspaceMember[] }>(`/api/workspaces/${id}/members`),
+  const membersList = useQuery({
+    ...workspaceMembersQuery(id),
     staleTime: 5 * 60_000,
     enabled,
   });
 
-  const {
-    data: projectsData,
-    error: projectsError,
-    isLoading: projectsLoading,
-  } = useQuery({
-    queryKey: queryKeys.workspaces.projects(id),
-    queryFn: () => api.get<{ projects: WorkspaceProject[] }>(`/api/workspaces/${id}/projects`),
+  const projectsList = useQuery({
+    ...workspaceProjectsQuery(id),
     staleTime: 5 * 60_000,
     enabled,
+    retryOnMount: false,
   });
+
+  const { data: membersData, refetch: refetchMembersList } = membersList;
+  const { data: projectsData, refetch: refetchProjectsList } = projectsList;
+  const retryMembers = useCallback(() => void refetchMembersList(), [refetchMembersList]);
+  const retryProjects = useCallback(() => void refetchProjectsList(), [refetchProjectsList]);
 
   const refetch = useCallback(() => {
     if (workspaceId) {
@@ -177,26 +162,20 @@ function useWorkspaceQueries(workspaceId: string | null) {
 
   return {
     workspace: workspaceData?.workspace ?? null,
-    members: membersData?.members ?? [],
+    memberList: membersData
+      ? { members: membersData.members, updatedAt: membersList.dataUpdatedAt }
+      : null,
+    membersStatus: loadStatus(membersList),
+    retryMembers,
     projects: projectsData?.projects ?? [],
+    projectsStatus: loadStatus(projectsList),
+    retryProjects,
     refetchProjects,
     refetch,
-    loading: membersLoading || projectsLoading,
-    error: membersError?.message ?? projectsError?.message ?? null,
+    error: membersList.error?.message ?? projectsList.error?.message ?? null,
   };
 }
 
-/* ─── Hooks ─── */
-
-/**
- * Access workspace data from the React Query cache.
- * Must be called under a workspace route (`/w/:workspaceSlug/…`)
- * and after WorkspaceGuard has loaded the workspace detail.
- *
- * Data lives in the React Query cache which is external to the React
- * component tree, so it survives Vite HMR without the context-identity
- * issues that plagued the former WorkspaceProvider approach.
- */
 export function useWorkspace(): WorkspaceContextValue {
   const ctx = useOptionalWorkspace();
   if (!ctx) {
@@ -207,24 +186,24 @@ export function useWorkspace(): WorkspaceContextValue {
   return ctx;
 }
 
-/**
- * Returns the workspace data if available, or null if rendered outside
- * a workspace route. Useful for components that can be rendered both inside
- * and outside workspace layout (e.g., Notifications page).
- */
 export function useOptionalWorkspace(): WorkspaceContextValue | null {
-  const workspaceId = useWorkspaceId();
-  const result = useWorkspaceQueries(workspaceId);
+  const { data: session } = useSession();
+  const listed = useListedWorkspace();
+  const result = useWorkspaceQueries(listed?.id ?? null);
 
-  if (!workspaceId || !result.workspace) return null;
+  if (!listed || !result.workspace) return null;
 
   return {
     workspace: result.workspace,
-    members: result.members,
+    role: newestKnownRole(listed, result.memberList, session?.user.id),
+    members: result.memberList?.members ?? [],
+    membersStatus: result.membersStatus,
+    retryMembers: result.retryMembers,
     projects: result.projects,
+    projectsStatus: result.projectsStatus,
+    retryProjects: result.retryProjects,
     refetchProjects: result.refetchProjects,
     refetch: result.refetch,
-    loading: result.loading,
     error: result.error,
   };
 }

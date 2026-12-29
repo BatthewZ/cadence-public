@@ -1,27 +1,10 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for project handler functions.
- *
- * These tests exercise real SQL queries against an in-memory D1 database via
- * Miniflare. By testing handler logic with actual database operations we catch
- * query bugs, constraint violations, and incorrect result shapes that unit
- * tests with mocks would miss.
- *
- * Authorization middleware (requireProjectAccess, requireProjectRole,
- * requireWorkspaceMember) is bypassed — the focus here is handler logic, not
- * auth policy enforcement which has its own test surface.
- *
- * Cover-image upload/delete handlers require R2 storage; the Unsplash-apply
- * handler also exercises the storage-cleanup path when swapping sources. Those
- * tests provision an in-memory R2 bucket via Miniflare (see the
- * `coverMiniflare` block) so the real shared `cover-image.ts` helpers can run
- * end-to-end.
- */
 import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createDb } from "../../../db";
+import { generateNKeysBetween } from "../../../shared/lib/fractional-index";
 import {
   addProjectMemberSchema,
   createProjectSchema,
@@ -35,6 +18,7 @@ import type {
 } from "../../../shared/schemas/unsplash";
 import { unsplashCoverPayloadSchema } from "../../../shared/schemas/unsplash";
 import type { AppEnv } from "../../env";
+import { requireAccess } from "../../middleware/authorize";
 import { validateBody } from "../../middleware/validate";
 import {
   createTestD1,
@@ -55,6 +39,7 @@ import {
   seedWorkspaceMember,
   TEST_USER,
   TEST_USER_2,
+  type TestUserFixture,
 } from "../../test-utils";
 import {
   addMember,
@@ -71,31 +56,12 @@ import {
   updateProject,
   uploadProjectCover,
 } from "./projects.handlers";
-
-// ---------------------------------------------------------------------------
-// Shared state
-// ---------------------------------------------------------------------------
+import projectRoutes from "./projects.routes";
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
 let workspaceId: string;
 
-/**
- * A live member of a SECOND workspace, and never a `workspace_member` of
- * `workspaceId`.
- *
- * Distinct from the orphan fixture used by the duplication tests: an orphan has
- * no `workspace_member` row anywhere, so it is refused by the "is a member"
- * half of the rule alone. This principal is genuinely a member — of somebody
- * else's tenant — so only the "of THIS workspace" half can refuse them. That is
- * the difference between a test that pins a tenancy boundary and a test that
- * pins account existence.
- *
- * Individual tests DO give them `project_member` rows under `workspaceId`, and
- * that is the point rather than a contradiction: an orphaned project row held
- * by a real member of another tenant is precisely the state that must confer
- * nothing here.
- */
 const FOREIGN_WORKSPACE_USER = makeTestUser("foreign-workspace-user-id", "Foreign Tenant User");
 const FOREIGN_WORKSPACE_USER_ID = FOREIGN_WORKSPACE_USER.id;
 let foreignWorkspaceId: string;
@@ -119,10 +85,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await dispose();
 });
-
-// ---------------------------------------------------------------------------
-// createProject
-// ---------------------------------------------------------------------------
 
 describe("createProject", () => {
   function createApp() {
@@ -157,7 +119,6 @@ describe("createProject", () => {
     expect(body.project.description).toBe("A test project");
     expect(body.project.workspaceId).toBe(workspaceId);
 
-    // Verify 3 default task groups were created
     const groups = await d1
       .prepare("SELECT * FROM task_group WHERE projectId = ? ORDER BY position")
       .bind(body.project.id)
@@ -165,7 +126,6 @@ describe("createProject", () => {
     expect(groups.results).toHaveLength(3);
     expect(groups.results.map((g) => g.name)).toEqual(["To Do", "In Progress", "Done"]);
 
-    // Verify the creator was auto-added as an admin member
     const members = await d1
       .prepare("SELECT * FROM project_member WHERE projectId = ? AND userId = ?")
       .bind(body.project.id, TEST_USER.id)
@@ -269,10 +229,6 @@ describe("createProject", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// listProjects
-// ---------------------------------------------------------------------------
-
 describe("listProjects", () => {
   let listWorkspaceId: string;
 
@@ -283,7 +239,6 @@ describe("listProjects", () => {
     });
     await seedWorkspaceMember(d1, listWorkspaceId, TEST_USER_2.id, "member");
 
-    // Seed projects — one with TEST_USER_2 as member, one without
     const projA = await seedProject(d1, listWorkspaceId, {
       name: "Visible Project",
     });
@@ -383,10 +338,6 @@ describe("listProjects", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// getProject
-// ---------------------------------------------------------------------------
-
 describe("getProject", () => {
   let existingProjectId: string;
 
@@ -434,10 +385,6 @@ describe("getProject", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// updateProject
-// ---------------------------------------------------------------------------
-
 describe("updateProject", () => {
   let updateProjectId: string;
 
@@ -480,13 +427,6 @@ describe("updateProject", () => {
     expect(body.project.status).toBe("archived");
   });
 
-  // `updateProject` assigns columns field-by-field rather than spreading the
-  // request body, so that the set of client-writable columns is visible at the
-  // write site and `coverImageKey` cannot creep back in. The cost of that
-  // choice is that a field present in `updateProjectSchema` but forgotten in the
-  // handler would be silently ignored — a PATCH that returns 200 and changes
-  // nothing. This test is the guard: it drives EVERY field the schema still
-  // permits through one request and reads the stored row back.
   it("writes every field the update schema permits", async () => {
     const projId = await seedProject(d1, workspaceId, { name: "All Fields" });
 
@@ -525,8 +465,6 @@ describe("updateProject", () => {
       auto: 1,
     });
 
-    // Every schema key is exercised above — if someone adds a field to the
-    // schema without adding it here, this fails and forces the decision.
     expect(Object.keys(updateProjectSchema.shape).sort()).toEqual([
       "autoAssignCreator",
       "budget",
@@ -551,28 +489,10 @@ describe("updateProject", () => {
     expect(res.status).toBe(200);
     const body = await res.json<{ project: { name: string; status: string } }>();
     expect(body.project.name).toBe("Renamed Again");
-    // status should remain from the previous update
     expect(body.project.status).toBe("archived");
   });
 
-  // -------------------------------------------------------------------------
-  // `coverImageKey` is NOT client-writable through this endpoint.
-  //
-  // Why this matters: `serveUpload` authorizes a `project-cover` download by
-  // finding the project whose `cover_image_key` equals the requested R2 key. If
-  // a client could write that column, "which project owns this object" would be
-  // client-declared — a user could point their OWN project at another
-  // workspace's cover key and read the image back through their own legitimate
-  // project access. The field is therefore absent from `updateProjectSchema`,
-  // and `updateProject` assigns columns field-by-field (never `...body`) so a
-  // future schema addition cannot silently re-open the hole.
-  //
-  // These tests assert the STORED ROW, not the response echo: a handler that
-  // returned the requested key while writing nothing, or wrote it while
-  // returning the old one, must both be caught.
-  // -------------------------------------------------------------------------
   describe("coverImageKey is not writable via PATCH", () => {
-    /** Read `cover_image_key` straight from SQLite, bypassing the handler. */
     async function storedCoverKey(projectIdParam: string): Promise<string | null> {
       const row = await d1
         .prepare("SELECT cover_image_key AS k FROM project WHERE id = ?")
@@ -584,7 +504,6 @@ describe("updateProject", () => {
     it("is absent from updateProjectSchema", () => {
       expect(Object.keys(updateProjectSchema.shape)).not.toContain("coverImageKey");
       expect(Object.keys(updateProjectSchema.shape)).not.toContain("coverUnsplash");
-      // The framing offset stays patchable — it carries no authorization meaning.
       expect(Object.keys(updateProjectSchema.shape)).toContain("coverImagePosition");
     });
 
@@ -642,8 +561,6 @@ describe("updateProject", () => {
     });
 
     it("still applies legitimate fields sent alongside coverImageKey", async () => {
-      // The field is STRIPPED by zod, not rejected — a client that PATCHes a
-      // whole project object must keep working, just without cover authority.
       const victimKey = "project-cover/victim-user/alongside.jpg";
       const projId = await seedProject(d1, workspaceId, {
         name: "Mixed Patch",
@@ -711,14 +628,12 @@ describe("updateProject", () => {
   });
 
   it("deletes project-scoped webhooks when archiving a project", async () => {
-    // Create a fresh active project with a project-scoped webhook
     const projId = await seedProject(d1, workspaceId, { name: "Archive Webhook Test" });
     await seedWebhook(d1, workspaceId, {
       name: "Project Webhook",
       projectId: projId,
       events: JSON.stringify(["task.created"]),
     });
-    // Also seed a workspace-scoped webhook (no projectId) — should NOT be deleted
     const wsHook = await seedWebhook(d1, workspaceId, {
       name: "Workspace Webhook",
       events: JSON.stringify(["task.created"]),
@@ -731,14 +646,12 @@ describe("updateProject", () => {
     );
     expect(res.status).toBe(200);
 
-    // Project-scoped webhook should be gone
     const projectHooks = await d1
       .prepare("SELECT id FROM webhook WHERE projectId = ?")
       .bind(projId)
       .all();
     expect(projectHooks.results).toHaveLength(0);
 
-    // Workspace-scoped webhook should still exist
     const wsHookRow = await d1
       .prepare("SELECT id FROM webhook WHERE id = ?")
       .bind(wsHook.id)
@@ -746,10 +659,6 @@ describe("updateProject", () => {
     expect(wsHookRow).not.toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// deleteProject
-// ---------------------------------------------------------------------------
 
 describe("deleteProject", () => {
   function createApp() {
@@ -778,7 +687,6 @@ describe("deleteProject", () => {
     const body = await res.json<{ ok: boolean }>();
     expect(body.ok).toBe(true);
 
-    // Verify project no longer exists
     const row = await d1.prepare("SELECT id FROM project WHERE id = ?").bind(projId).first();
     expect(row).toBeNull();
   });
@@ -799,7 +707,6 @@ describe("deleteProject", () => {
     const projId = await seedProject(d1, workspaceId, {
       name: "Delete With Tasks",
     });
-    // Manually insert a task group and task so the cascade path is exercised
     const groupId = crypto.randomUUID();
     const now = Date.now();
     await d1
@@ -826,10 +733,6 @@ describe("deleteProject", () => {
     expect(body.ok).toBe(true);
   });
 });
-
-// ---------------------------------------------------------------------------
-// duplicateProject
-// ---------------------------------------------------------------------------
 
 describe("duplicateProject", () => {
   function createApp(authUser = TEST_USER) {
@@ -871,7 +774,7 @@ describe("duplicateProject", () => {
     expect(p.theme).toBe("blue");
     expect(p.budget).toBe(50000);
     expect(p.autoAssignCreator).toBe(true);
-    expect(p.status).toBe("active"); // always active regardless of source
+    expect(p.status).toBe("active");
     expect(p.coverImageKey).toBeNull();
     expect(p.coverImagePosition).toBeNull();
     expect(p.coverUnsplash).toBeNull();
@@ -986,43 +889,20 @@ describe("duplicateProject", () => {
       .all();
 
     expect(members.results).toHaveLength(2);
-    // duplicating user is always admin, not duplicated
     expect(members.results).toContainEqual(
       expect.objectContaining({ userId: TEST_USER.id, role: "admin" })
     );
     expect(members.results).toContainEqual(
       expect.objectContaining({ userId: TEST_USER_2.id, role: "viewer" })
     );
-    // Nobody was dropped — the workspace-membership filter must not be a
-    // blanket "copy nobody".
     expect(body.skippedMemberIds).toEqual([]);
   });
 
-  // -------------------------------------------------------------------------
-  // Orphaned `project_member` rows must not propagate through duplication.
-  //
-  // When a user is removed from a workspace their `project_member` rows are
-  // left behind. Such a row confers no access on its own, but copying it
-  // forward mints a FRESH stale row on a brand-new project — duplication would
-  // be actively spreading exactly the state that has to be treated as
-  // meaningless. `addMember` already refuses to create a `project_member` row
-  // for a non-workspace-member ("User is not a member of the workspace", 400);
-  // duplication performs the same write and consults the same authority
-  // (`workspace_member`), so the two can never drift apart.
-  //
-  // It SKIPS rather than refuses: a departed teammate is routine and invisible
-  // to whoever clicks Duplicate, so a 400 would permanently brick duplication
-  // of any project someone ever left. The drop is made visible instead, via
-  // `skippedMemberIds` on the 201 — that field is the whole reason skipping is
-  // an acceptable choice, so it is asserted here rather than left implicit.
-  // -------------------------------------------------------------------------
   describe("orphaned project members", () => {
     const ORPHAN_USER = makeTestUser("dup-orphan-user-id", "Offboarded User");
     const ORPHAN_USER_ID = ORPHAN_USER.id;
 
     beforeAll(async () => {
-      // A real user row with NO `workspace_member` row for `workspaceId` —
-      // exactly the state left behind by removing someone from the workspace.
       await seedUser(d1, ORPHAN_USER);
     });
 
@@ -1047,9 +927,7 @@ describe("duplicateProject", () => {
         .all<{ userId: string; role: string }>();
       const copiedIds = members.results.map((m) => m.userId);
 
-      // The orphan is gone from the copy...
       expect(copiedIds).not.toContain(ORPHAN_USER_ID);
-      // ...and the genuine member is still there (the filter is not "copy nobody").
       expect(members.results).toContainEqual(
         expect.objectContaining({ userId: TEST_USER_2.id, role: "viewer" })
       );
@@ -1058,11 +936,8 @@ describe("duplicateProject", () => {
       );
       expect(members.results).toHaveLength(2);
 
-      // The drop is reported, not silent.
       expect(body.skippedMemberIds).toEqual([ORPHAN_USER_ID]);
 
-      // The source project is untouched — duplication cleans the COPY, it does
-      // not retroactively repair the original.
       const sourceMembers = await d1
         .prepare("SELECT userId FROM project_member WHERE projectId = ?")
         .bind(projId)
@@ -1088,8 +963,6 @@ describe("duplicateProject", () => {
         .bind(body.project.id)
         .all<{ userId: string; role: string }>();
 
-      // The duplicating user is still admin — the guard must never strand a
-      // project with no one able to administer it.
       expect(members.results).toEqual([
         expect.objectContaining({ userId: TEST_USER.id, role: "admin" }),
       ]);
@@ -1116,30 +989,13 @@ describe("duplicateProject", () => {
         .all<{ userId: string }>();
 
       expect(members.results.map((m) => m.userId)).toEqual([TEST_USER.id]);
-      // Nothing was "skipped" — members simply weren't requested. Reporting the
-      // orphan here would be a false alarm on every non-member duplicate.
       expect(body.skippedMemberIds).toEqual([]);
     });
 
-    /**
-     * Same helper, second caller, and the half of it the orphan cases above
-     * cannot reach.
-     *
-     * Every principal in the orphan tests belongs to no workspace at all, so
-     * they are dropped by the "is a member" half of `selectWorkspaceMemberIds`
-     * on its own. Deleting the `workspaceId` predicate leaves all three of them
-     * still skipped and this whole describe still green — while duplication
-     * starts minting `project_member` rows for members of OTHER tenants, on a
-     * brand-new project, in one click, with the drop silently absent from
-     * `skippedMemberIds`. `addMember` and `duplicateProject` share the helper
-     * precisely so they cannot drift, which is why the boundary is pinned from
-     * both callers rather than once.
-     */
     it("does not copy a source member who belongs to a different workspace", async () => {
       const projId = await seedProject(d1, workspaceId, { name: "Has Foreign Member" });
       await seedProjectMember(d1, projId, TEST_USER.id, "admin");
       await seedProjectMember(d1, projId, TEST_USER_2.id, "viewer");
-      // A live member of `foreignWorkspaceId`, stray-listed on a project of ours.
       await seedProjectMember(d1, projId, FOREIGN_WORKSPACE_USER_ID, "member");
 
       const app = createApp();
@@ -1157,7 +1013,6 @@ describe("duplicateProject", () => {
         .all<{ userId: string; role: string }>();
 
       expect(members.results.map((m) => m.userId)).not.toContain(FOREIGN_WORKSPACE_USER_ID);
-      // The genuine members still copy — the rule is "wrong tenant", not "copy nobody".
       expect(members.results).toContainEqual(
         expect.objectContaining({ userId: TEST_USER.id, role: "admin" })
       );
@@ -1168,8 +1023,6 @@ describe("duplicateProject", () => {
 
       expect(body.skippedMemberIds).toEqual([FOREIGN_WORKSPACE_USER_ID]);
 
-      // The copy lives in OUR workspace, so the foreign user's own tenant is
-      // not what excluded them — the workspace of the project being copied is.
       const copiedProject = await d1
         .prepare("SELECT workspaceId FROM project WHERE id = ?")
         .bind(body.project.id)
@@ -1198,7 +1051,6 @@ describe("duplicateProject", () => {
       .bind(body.project.id)
       .all();
 
-    // duplicating user should appear exactly once as admin
     const userEntries = members.results.filter(
       (m: Record<string, unknown>) => m.userId === TEST_USER.id
     );
@@ -1261,10 +1113,6 @@ describe("duplicateProject", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// listMembers
-// ---------------------------------------------------------------------------
-
 describe("listMembers", () => {
   let memberProjectId: string;
 
@@ -1304,7 +1152,6 @@ describe("listMembers", () => {
     const userIds = body.members.map((m) => m.userId).sort();
     expect(userIds).toEqual([TEST_USER.id, TEST_USER_2.id].sort());
 
-    // Each member should have nested user details
     for (const m of body.members) {
       expect(m.user).toBeDefined();
       expect(typeof m.user.name).toBe("string");
@@ -1327,10 +1174,6 @@ describe("listMembers", () => {
     expect(body.members).toEqual([]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// addMember
-// ---------------------------------------------------------------------------
 
 describe("addMember", () => {
   let addMemberProjectId: string;
@@ -1373,7 +1216,6 @@ describe("addMember", () => {
 
   it("returns 409 when adding a duplicate member", async () => {
     const app = createApp();
-    // TEST_USER_2 was already added in the previous test
     const res = await app.request(
       `/projects/${addMemberProjectId}/members`,
       jsonRequest("POST", `/projects/${addMemberProjectId}/members`, {
@@ -1402,24 +1244,6 @@ describe("addMember", () => {
     expect(body.error).toBe("User is not a member of the workspace");
   });
 
-  /**
-   * The WORKSPACE half of the membership check — the half that makes this a
-   * tenancy boundary rather than a "does this account exist" test.
-   *
-   * `selectWorkspaceMemberIds` asks two things at once: is this user a member,
-   * and is it THIS workspace they are a member of. Every other negative fixture
-   * here uses a user who belongs to no workspace at all, and such a user is
-   * rejected by the first half alone — so the `workspaceId` predicate can be
-   * deleted, silently weakening the rule from "member of this workspace" to
-   * "member of any workspace", without a single assertion in this file
-   * changing colour. What ships then is cross-tenant member injection: any
-   * signed-up user of any other customer's workspace can be dropped into this
-   * project, and because `resolveProjectAccess` honours a `project_member` row
-   * joined against workspace membership they land inside someone else's data.
-   *
-   * The fixture therefore has to be a real, live member of a DIFFERENT
-   * workspace — the one shape that separates the two rules.
-   */
   it("returns 400 when the user is a member of a DIFFERENT workspace", async () => {
     const app = createApp();
     const res = await app.request(
@@ -1434,8 +1258,6 @@ describe("addMember", () => {
     const body = await res.json<{ error: string }>();
     expect(body.error).toBe("User is not a member of the workspace");
 
-    // And nothing was written — a handler that returns 400 after inserting is
-    // exactly what a status-only assertion cannot see.
     const row = await d1
       .prepare("SELECT id FROM project_member WHERE projectId = ? AND userId = ?")
       .bind(addMemberProjectId, FOREIGN_WORKSPACE_USER_ID)
@@ -1473,7 +1295,6 @@ describe("addMember", () => {
   });
 
   it("creates a notification for the added user", async () => {
-    // Seed a fresh project so we have a clean state
     const notifProjId = await seedProject(d1, workspaceId, {
       name: "Notif Project",
     });
@@ -1487,7 +1308,6 @@ describe("addMember", () => {
       })
     );
 
-    // Verify notification was created
     const row = await d1
       .prepare(
         "SELECT * FROM notification WHERE userId = ? AND type = 'project_member_added' AND projectId = ?"
@@ -1499,30 +1319,15 @@ describe("addMember", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// removeMember
-// ---------------------------------------------------------------------------
-
 describe("updateMemberRole", () => {
-  /**
-   * Mounts the route WITHOUT `fakeAuth`'s `projectAccess` injection on purpose.
-   *
-   * In production `requireProjectRole("admin")` runs first and caches the
-   * answer, so the handler's own `resolveProjectAccess` call never fires. Tests
-   * that pre-seed the cache would therefore only ever exercise the branch that
-   * cannot fail, and the fallback — the thing standing between a dropped
-   * middleware and an open member-management endpoint — would be untested
-   * forever. Leaving the cache empty makes every test below run the real
-   * resolution against real rows, which is also what lets the "not an admin"
-   * case be expressed as a seeded role rather than as an injected claim.
-   */
-  function createApp(user = TEST_USER) {
+  function createApp(user: TestUserFixture = TEST_USER) {
     const app = new Hono<AppEnv>();
     app.patch(
       "/projects/:projectId/members/:userId",
       fakeAuth(d1, user, {
         workspaceMembership: { id: "wm-update-role", role: "owner" },
       }),
+      requireAccess("project", "admin"),
       validateBody(updateProjectMemberRoleSchema),
       updateMemberRole
     );
@@ -1551,17 +1356,6 @@ describe("updateMemberRole", () => {
     expect(row?.role).toBe("admin");
   });
 
-  /**
-   * Bounds the blast radius, which asserting the target row alone cannot.
-   *
-   * The UPDATE is keyed on (projectId, userId, oldRole). Drop the `projectId`
-   * half and the statement still satisfies the assertion above while rewriting
-   * that user's role in every project they belong to, across every workspace in
-   * the deployment — "make Dana an admin of the Q3 board" would make Dana an
-   * admin of the company. Silent, 200, no error path. A bystander membership in
-   * a DIFFERENT WORKSPACE is the only thing that catches it, and it is asserted
-   * to keep its original role rather than merely to exist.
-   */
   it("changes the role in ONLY the named project", async () => {
     const targetProjId = await seedProject(d1, workspaceId, { name: "Scoped Role Target" });
     const bystanderProjId = await seedProject(d1, workspaceId, { name: "Scoped Role Bystander" });
@@ -1594,13 +1388,6 @@ describe("updateMemberRole", () => {
     expect((await res.json<{ error: string }>()).error).toBe("Member not found");
   });
 
-  /**
-   * Self-demotion is the one move whose damage the actor cannot undo: a project
-   * admin who is only a plain workspace member and re-roles their own row to
-   * `viewer` loses the settings page that submitted the request. The refusal is
-   * asserted alongside the row being untouched, because a 403 that had already
-   * written would be the worst of both outcomes.
-   */
   it("refuses to let an admin change their own role", async () => {
     const projId = await seedProject(d1, workspaceId, { name: "Self Role Change" });
     await seedProjectMember(d1, projId, TEST_USER.id, "admin");
@@ -1619,48 +1406,6 @@ describe("updateMemberRole", () => {
     expect(row?.role).toBe("admin");
   });
 
-  /**
-   * The handler's own authority check, exercised with NO middleware in front of
-   * it — which is precisely the scenario it exists for. `TEST_USER_2` is a plain
-   * workspace member seeded as a project `member`, so `resolveProjectAccess`
-   * resolves a real, non-elevated, non-admin role and the handler must refuse
-   * on its own rather than on a mount it cannot see.
-   */
-  it("returns 403 when the caller is not a project admin", async () => {
-    const projId = await seedProject(d1, workspaceId, { name: "Non Admin Role Change" });
-    await seedProjectMember(d1, projId, TEST_USER_2.id, "member");
-    await seedProjectMember(d1, projId, FOREIGN_WORKSPACE_USER_ID, "viewer");
-
-    const app = new Hono<AppEnv>();
-    app.patch(
-      "/projects/:projectId/members/:userId",
-      // No `workspaceMembership` and no `projectAccess`: nothing is injected,
-      // so the handler's own resolution is the only thing deciding.
-      fakeAuth(d1, TEST_USER_2),
-      validateBody(updateProjectMemberRoleSchema),
-      updateMemberRole
-    );
-
-    const res = await patchRole(app, projId, FOREIGN_WORKSPACE_USER_ID, "admin");
-
-    expect(res.status).toBe(403);
-    expect((await res.json<{ error: string }>()).error).toBe("Forbidden");
-
-    const row = await d1
-      .prepare("SELECT role FROM project_member WHERE projectId = ? AND userId = ?")
-      .bind(projId, FOREIGN_WORKSPACE_USER_ID)
-      .first<{ role: string }>();
-    expect(row?.role).toBe("viewer");
-  });
-
-  /**
-   * Submitting the role the member already holds is the default path through
-   * the dialog (it pre-selects the current role), so it must succeed — and it
-   * must not be reported as a change. The `project.updatedAt` bump is the
-   * observable proxy for "the write path ran": a no-op that touches it would
-   * also have emitted a `member_role_changed` webhook whose `from` equals its
-   * `to`, teaching every integration downstream to filter our events for us.
-   */
   it("treats an unchanged role as a no-op and does not touch the project", async () => {
     const projId = await seedProject(d1, workspaceId, { name: "No Op Role Change" });
     await seedProjectMember(d1, projId, TEST_USER_2.id, "member");
@@ -1728,7 +1473,6 @@ describe("removeMember", () => {
     const body = await res.json<{ ok: boolean }>();
     expect(body.ok).toBe(true);
 
-    // Verify the membership row is gone
     const row = await d1
       .prepare("SELECT id FROM project_member WHERE projectId = ? AND userId = ?")
       .bind(projId, TEST_USER_2.id)
@@ -1736,24 +1480,6 @@ describe("removeMember", () => {
     expect(row).toBeNull();
   });
 
-  /**
-   * The blast radius of the removal, which asserting only that the target row
-   * is gone can never bound.
-   *
-   * The DELETE is keyed on (projectId, userId). Drop the `projectId` half and
-   * the statement still removes the row this test looks for — and every other
-   * `project_member` row that user holds, in every project, in every workspace
-   * in the deployment. "Remove Dana from the Q3 launch board" would evict Dana
-   * from the company. It is a destructive, unrecoverable write with a 200
-   * response and no error path, and the only thing that catches it is a
-   * BYSTANDER membership that is asserted to survive.
-   *
-   * The surviving membership is deliberately in a different workspace as well
-   * as a different project, so a scope that is narrowed to the workspace rather
-   * than the project is still caught. The exact remaining-row count is asserted
-   * too, because "the bystander survived" alone would still pass a delete that
-   * took out some third project's row.
-   */
   it("removes the membership from ONLY the named project", async () => {
     const targetProjId = await seedProject(d1, workspaceId, {
       name: "Scoped Remove Target",
@@ -1780,14 +1506,12 @@ describe("removeMember", () => {
     );
     expect(res.status).toBe(200);
 
-    // The named membership is gone...
     const removed = await d1
       .prepare("SELECT id FROM project_member WHERE projectId = ? AND userId = ?")
       .bind(targetProjId, TEST_USER_2.id)
       .first();
     expect(removed).toBeNull();
 
-    // ...and no other membership of theirs was touched, role intact.
     const bystander = await d1
       .prepare("SELECT role FROM project_member WHERE projectId = ? AND userId = ?")
       .bind(bystanderProjId, TEST_USER_2.id)
@@ -1802,7 +1526,6 @@ describe("removeMember", () => {
     expect(foreignBystander).not.toBeNull();
     expect(foreignBystander!.role).toBe("viewer");
 
-    // Exactly one row left, deployment-wide.
     const after = await d1
       .prepare("SELECT COUNT(*) AS n FROM project_member WHERE userId = ?")
       .bind(TEST_USER_2.id)
@@ -1834,14 +1557,12 @@ describe("removeMember", () => {
 
     const app = createApp();
 
-    // First removal succeeds
     const res1 = await app.request(
       `/projects/${projId}/members/${TEST_USER_2.id}`,
       jsonRequest("DELETE", `/projects/${projId}/members/${TEST_USER_2.id}`)
     );
     expect(res1.status).toBe(200);
 
-    // Second removal returns 404
     const res2 = await app.request(
       `/projects/${projId}/members/${TEST_USER_2.id}`,
       jsonRequest("DELETE", `/projects/${projId}/members/${TEST_USER_2.id}`)
@@ -1850,14 +1571,7 @@ describe("removeMember", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Cover image handlers — upload / apply-Unsplash / delete + XOR invariant
-// ---------------------------------------------------------------------------
-
 describe("project cover image handlers", () => {
-  // These tests need both D1 and R2, which the default `createTestD1` doesn't
-  // provide, so we provision a dedicated Miniflare instance via the shared
-  // `createTestD1WithR2` helper.
   let coverD1: D1Database;
   let coverStorage: R2Bucket;
   let coverDispose: () => Promise<void>;
@@ -1878,11 +1592,6 @@ describe("project cover image handlers", () => {
     await coverDispose();
   });
 
-  /**
-   * Auth middleware that wires real R2 + optional UNSPLASH_ACCESS_KEY into
-   * c.env. The `storage` / `unsplashAccessKey` opts can be set to `null` to
-   * exercise the 503 paths.
-   */
   function coverAuth(opts?: {
     user?: typeof TEST_USER | typeof TEST_USER_2;
     storage?: R2Bucket | null;
@@ -1911,7 +1620,6 @@ describe("project cover image handlers", () => {
     };
   }
 
-  /** Build a request carrying a JSON Unsplash payload. */
   function unsplashRequest(projectId: string, payload: UnsplashCoverPayload): Request {
     return new Request(`http://localhost/projects/${projectId}/cover/unsplash`, {
       method: "PUT",
@@ -1920,7 +1628,6 @@ describe("project cover image handlers", () => {
     });
   }
 
-  /** Build a multipart upload request for the R2 cover path. */
   function uploadRequest(projectId: string, file: File): Request {
     const form = new FormData();
     form.append("file", file);
@@ -1930,7 +1637,6 @@ describe("project cover image handlers", () => {
     });
   }
 
-  /** Read `cover_image_key` + `cover_unsplash` straight from SQLite. */
   async function readCoverState(projectId: string) {
     const row = await coverD1
       .prepare("SELECT cover_image_key AS k, cover_unsplash AS u FROM project WHERE id = ?")
@@ -1938,19 +1644,10 @@ describe("project cover image handlers", () => {
       .first<{ k: string | null; u: string | null }>();
     return {
       coverImageKey: row?.k ?? null,
-      // Stored (lenient) shape: this is a raw DB read — legacy rows may lack
-      // `rawUrl`, so casting to the strict apply-payload type would be a lie.
       coverUnsplash: row?.u ? (JSON.parse(row.u) as StoredUnsplashCoverPayload) : null,
     };
   }
 
-  // -------------------------------------------------------------------------
-  // fetch mocking for trackDownload
-  //
-  // `trackDownload` issues a real HTTP GET against the Unsplash API. We
-  // replace `globalThis.fetch` per-test via the shared `installFetchSpy`
-  // helper so no outbound network call fires and we can assert on the call.
-  // -------------------------------------------------------------------------
   let fetchSpy: ReturnType<typeof installFetchSpy>;
 
   beforeEach(() => {
@@ -1960,10 +1657,6 @@ describe("project cover image handlers", () => {
   afterEach(() => {
     fetchSpy.restore();
   });
-
-  // -------------------------------------------------------------------------
-  // applyProjectUnsplashCover
-  // -------------------------------------------------------------------------
 
   it("applies an Unsplash cover on a project with no existing cover and tracks download once", async () => {
     const projectId = await seedProject(coverD1, coverWorkspaceId, {
@@ -1993,7 +1686,6 @@ describe("project cover image handlers", () => {
     expect(state.coverImageKey).toBeNull();
     expect(state.coverUnsplash?.id).toBe("p-apply-fresh");
 
-    // trackDownload hits the payload's download_location with the Client-ID header.
     const matching = fetchSpy.calls.filter(
       ([url]) => typeof url === "string" && url.startsWith(payload.downloadLocation)
     );
@@ -2008,7 +1700,6 @@ describe("project cover image handlers", () => {
       name: "Swap R2 -> Unsplash",
     });
 
-    // First upload a real R2 cover so the swap path exercises cleanup.
     const uploadApp = new Hono<AppEnv>();
     uploadApp.put("/projects/:projectId/cover", coverAuth(), uploadProjectCover);
     const uploadRes = await uploadApp.request(uploadRequest(projectId, fakeCoverPngFile()));
@@ -2018,7 +1709,6 @@ describe("project cover image handlers", () => {
     const oldObj = await coverStorage.get(oldKey);
     expect(oldObj).not.toBeNull();
 
-    // Now apply an Unsplash cover.
     const app = new Hono<AppEnv>();
     app.put(
       "/projects/:projectId/cover/unsplash",
@@ -2030,12 +1720,10 @@ describe("project cover image handlers", () => {
     const res = await app.request(unsplashRequest(projectId, payload));
     expect(res.status).toBe(200);
 
-    // DB: coverImageKey cleared, Unsplash set (XOR).
     const state = await readCoverState(projectId);
     expect(state.coverImageKey).toBeNull();
     expect(state.coverUnsplash?.id).toBe("p-swap-r2-us");
 
-    // R2 object gone, upload row gone.
     const cleaned = await coverStorage.get(oldKey);
     expect(cleaned).toBeNull();
     const uploadRow = await coverD1
@@ -2066,10 +1754,6 @@ describe("project cover image handlers", () => {
     expect(state.coverImageKey).toBe(body.coverImageKey);
     expect(state.coverUnsplash).toBeNull();
   });
-
-  // -------------------------------------------------------------------------
-  // deleteProjectCover
-  // -------------------------------------------------------------------------
 
   it("deleting a cover when Unsplash was set nulls both columns (no R2 cleanup needed)", async () => {
     const projectId = await seedProject(coverD1, coverWorkspaceId, {
@@ -2124,10 +1808,6 @@ describe("project cover image handlers", () => {
     expect(obj).toBeNull();
   });
 
-  // -------------------------------------------------------------------------
-  // Config / availability
-  // -------------------------------------------------------------------------
-
   it("returns 503 when UNSPLASH_ACCESS_KEY is absent", async () => {
     const projectId = await seedProject(coverD1, coverWorkspaceId, {
       name: "No Unsplash Config",
@@ -2146,10 +1826,6 @@ describe("project cover image handlers", () => {
     const body = await res.json<{ error: string }>();
     expect(body.error).toContain("Unsplash");
   });
-
-  // -------------------------------------------------------------------------
-  // Read shape audit — project detail exposes coverUnsplash in both states
-  // -------------------------------------------------------------------------
 
   it("project detail response includes coverUnsplash (null when unset, object when applied)", async () => {
     const projectId = await seedProject(coverD1, coverWorkspaceId, {
@@ -2173,7 +1849,6 @@ describe("project cover image handlers", () => {
     expect(body1.project).toHaveProperty("coverUnsplash");
     expect(body1.project.coverUnsplash).toBeNull();
 
-    // Apply an Unsplash cover and re-read.
     const applyApp = new Hono<AppEnv>();
     applyApp.put(
       "/projects/:projectId/cover/unsplash",
@@ -2195,10 +1870,6 @@ describe("project cover image handlers", () => {
     }>();
     expect(body2.project.coverUnsplash?.id).toBe("p-detail-reads");
   });
-
-  // -------------------------------------------------------------------------
-  // Duplicate does NOT carry coverUnsplash
-  // -------------------------------------------------------------------------
 
   it("duplicating a project with a coverUnsplash set does not carry it over", async () => {
     const projectId = await seedProject(coverD1, coverWorkspaceId, {
@@ -2224,9 +1895,241 @@ describe("project cover image handlers", () => {
     }>();
     expect(body.project.coverUnsplash).toBeNull();
 
-    // Also verify the DB (JSON column) — the handler returns the in-memory
-    // object but a downstream select should also see null.
     const state = await readCoverState(body.project.id);
     expect(state.coverUnsplash).toBeNull();
+  });
+});
+
+function createRoutedApp(user: TestUserFixture = TEST_USER) {
+  const app = new Hono<AppEnv>();
+  app.use("*", fakeAuth(d1, user));
+  app.route("/", projectRoutes);
+  return app;
+}
+
+async function whileRefusing<T>(
+  operation: "INSERT ON label" | "DELETE ON webhook",
+  work: () => T | Promise<T>
+): Promise<T> {
+  await d1
+    .prepare(
+      `CREATE TRIGGER refuse_write BEFORE ${operation} BEGIN SELECT RAISE(ABORT, 'write refused'); END`
+    )
+    .run();
+  try {
+    return await work();
+  } finally {
+    await d1.prepare("DROP TRIGGER refuse_write").run();
+  }
+}
+
+describe("a workspace of 120 projects", () => {
+  const PROJECT_COUNT = 120;
+  const MEMBER_PROJECT_COUNT = 110;
+  let largeWorkspaceId: string;
+  let projectIds: string[];
+
+  interface ListedProject {
+    id: string;
+    position: string | null;
+    memberCount: number;
+    taskGroupCount: number;
+  }
+
+  async function list(user: TestUserFixture): Promise<ListedProject[]> {
+    const res = await createRoutedApp(user).request(`/workspaces/${largeWorkspaceId}/projects`);
+    expect(res.status).toBe(200);
+    return (await res.json<{ projects: ListedProject[] }>()).projects;
+  }
+
+  beforeEach(async () => {
+    largeWorkspaceId = await seedWorkspace(d1, TEST_USER.id);
+    await seedWorkspaceMember(d1, largeWorkspaceId, TEST_USER_2.id, "member");
+    projectIds = await Promise.all(
+      Array.from({ length: PROJECT_COUNT }, async (_, i) => {
+        const projectId = await seedProject(d1, largeWorkspaceId, { name: `Project ${i}` });
+        await seedProjectMember(d1, projectId, TEST_USER.id, "admin");
+        if (i < MEMBER_PROJECT_COUNT) await seedProjectMember(d1, projectId, TEST_USER_2.id);
+        return projectId;
+      })
+    );
+    await seedTaskGroup(d1, projectIds[0], { position: "a0" });
+    await seedTaskGroup(d1, projectIds[0], { position: "a1" });
+    await seedTaskGroup(d1, projectIds[PROJECT_COUNT - 1], { position: "a0" });
+  });
+
+  async function placeInReverse() {
+    const positions = generateNKeysBetween(null, null, PROJECT_COUNT).reverse();
+    await d1.batch(
+      projectIds.map((id, i) =>
+        d1.prepare("UPDATE project SET position = ? WHERE id = ?").bind(positions[i], id)
+      )
+    );
+  }
+
+  it("lists every project by position, with its counts, for an owner", async () => {
+    await placeInReverse();
+
+    const projects = await list(TEST_USER);
+
+    expect(projects.map((p) => p.id)).toEqual([...projectIds].reverse());
+    expect(projects.map((p) => p.memberCount)).toEqual(
+      projectIds.map((_, i) => (i < MEMBER_PROJECT_COUNT ? 2 : 1)).reverse()
+    );
+    expect(projects.map((p) => p.taskGroupCount)).toEqual(
+      projectIds.map((_, i) => (i === 0 ? 2 : i === PROJECT_COUNT - 1 ? 1 : 0)).reverse()
+    );
+  });
+
+  it("lists only a plain member's own projects", async () => {
+    await placeInReverse();
+
+    const projects = await list(TEST_USER_2);
+
+    expect(projects.map((p) => p.id)).toEqual(projectIds.slice(0, MEMBER_PROJECT_COUNT).reverse());
+    expect(projects.every((p) => p.memberCount === 2)).toBe(true);
+  });
+
+  it("gives every unplaced project a distinct position that the next listing keeps", async () => {
+    const first = await list(TEST_USER);
+    const second = await list(TEST_USER);
+
+    expect(first.every((p) => p.position !== null)).toBe(true);
+    expect(new Set(first.map((p) => p.position)).size).toBe(PROJECT_COUNT);
+    expect(second.map(({ id, position }) => ({ id, position }))).toEqual(
+      first.map(({ id, position }) => ({ id, position }))
+    );
+  });
+});
+
+describe("duplicating a project with 50 labels, 50 members and 30 columns", () => {
+  const LABEL_COUNT = 50;
+  const MEMBER_COUNT = 50;
+  const COLUMN_COUNT = 30;
+  let sourceId: string;
+  let largeWorkspaceId: string;
+
+  beforeAll(async () => {
+    largeWorkspaceId = await seedWorkspace(d1, TEST_USER.id);
+    sourceId = await seedProject(d1, largeWorkspaceId, { name: "Large" });
+    await seedProjectMember(d1, sourceId, TEST_USER.id, "admin");
+    for (let i = 1; i < MEMBER_COUNT; i++) {
+      const member = makeTestUser(`large-member-${i}`, `Large Member ${i}`);
+      await seedUser(d1, member);
+      await seedWorkspaceMember(d1, largeWorkspaceId, member.id, "member");
+      await seedProjectMember(d1, sourceId, member.id, i % 2 === 0 ? "viewer" : "member");
+    }
+    for (let i = 0; i < LABEL_COUNT; i++) {
+      await seedLabel(d1, sourceId, `Label ${i}`, `#0000${String(i).padStart(2, "0")}`);
+    }
+    const positions = generateNKeysBetween(null, null, COLUMN_COUNT);
+    for (const [i, position] of positions.entries()) {
+      await seedTaskGroup(d1, sourceId, {
+        name: `Column ${i}`,
+        position,
+        isCompletionGroup: i === COLUMN_COUNT - 1,
+      });
+    }
+    await d1
+      .prepare("UPDATE task_group SET color = '#22c55e' WHERE projectId = ? AND name = 'Column 3'")
+      .bind(sourceId)
+      .run();
+  });
+
+  async function rowsOf(projectId: string) {
+    const select = async (query: string) =>
+      (await d1.prepare(query).bind(projectId).all<Record<string, unknown>>()).results;
+    return {
+      labels: await select("SELECT name, color FROM label WHERE projectId = ? ORDER BY name"),
+      members: await select(
+        "SELECT userId, role FROM project_member WHERE projectId = ? ORDER BY userId"
+      ),
+      columns: await select(
+        "SELECT name, color, position, is_completion_group FROM task_group WHERE projectId = ? ORDER BY position"
+      ),
+    };
+  }
+
+  function duplicate() {
+    return createRoutedApp().request(
+      jsonRequest("POST", `/projects/${sourceId}/duplicate`, { includeMembers: true })
+    );
+  }
+
+  it("copies every label, member and column", async () => {
+    const res = await duplicate();
+
+    expect(res.status).toBe(201);
+    const body = await res.json<{ project: { id: string }; skippedMemberIds: string[] }>();
+    expect(body.skippedMemberIds).toEqual([]);
+
+    const copied = await rowsOf(body.project.id);
+    expect(copied).toEqual(await rowsOf(sourceId));
+    expect(copied.labels).toHaveLength(LABEL_COUNT);
+    expect(copied.members).toHaveLength(MEMBER_COUNT);
+    expect(copied.columns).toHaveLength(COLUMN_COUNT);
+  });
+
+  it("leaves nothing behind when the last rows are refused", async () => {
+    const countRows = () =>
+      d1
+        .prepare(
+          `SELECT (SELECT count(*) FROM project) AS projects,
+                  (SELECT count(*) FROM project_member) AS members,
+                  (SELECT count(*) FROM task_group) AS columns`
+        )
+        .first();
+    const before = await countRows();
+
+    const res = await whileRefusing("INSERT ON label", duplicate);
+
+    expect(res.status).toBe(500);
+    expect(await countRows()).toEqual(before);
+  });
+});
+
+describe("archiving a project whose webhooks cannot be removed", () => {
+  let fetchSpy: ReturnType<typeof installFetchSpy>;
+
+  beforeEach(() => {
+    fetchSpy = installFetchSpy();
+  });
+
+  afterEach(() => {
+    fetchSpy.restore();
+  });
+
+  it("keeps the project active, and archives it and sends project.archived on the next try", async () => {
+    const archiveWorkspaceId = await seedWorkspace(d1, TEST_USER.id);
+    const projectId = await seedProject(d1, archiveWorkspaceId);
+    const projectHook = await seedWebhook(d1, archiveWorkspaceId, { projectId });
+    await seedWebhook(d1, archiveWorkspaceId, { events: JSON.stringify(["project.archived"]) });
+    const archive = () =>
+      createRoutedApp().request(
+        jsonRequest("PATCH", `/projects/${projectId}`, { status: "archived" })
+      );
+    const readStatus = () =>
+      d1.prepare("SELECT status FROM project WHERE id = ?").bind(projectId).first("status");
+    const readProjectHook = () =>
+      d1.prepare("SELECT id FROM webhook WHERE id = ?").bind(projectHook.id).first("id");
+
+    const refused = await whileRefusing("DELETE ON webhook", archive);
+
+    expect(refused.status).toBe(500);
+    expect(await readStatus()).toBe("active");
+    expect(await readProjectHook()).toBe(projectHook.id);
+    expect(fetchSpy.calls).toHaveLength(0);
+
+    const retried = await archive();
+
+    expect(retried.status).toBe(200);
+    expect(await readStatus()).toBe("archived");
+    expect(await readProjectHook()).toBeNull();
+    await vi.waitFor(() => expect(fetchSpy.calls).toHaveLength(1));
+    const [, init] = fetchSpy.calls[0] as [unknown, { body: string }];
+    expect(JSON.parse(init.body)).toMatchObject({
+      event: "project.archived",
+      data: { id: projectId, status: "archived" },
+    });
   });
 });

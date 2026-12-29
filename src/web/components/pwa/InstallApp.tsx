@@ -11,14 +11,9 @@ import { useInstall } from "@/web/lib/pwa";
 
 type InstallAppMenuItemProps = {
   index: number;
-  /**
-   * Opens an `InstallHelpDialog` mounted outside the menu: the menu unmounts its items on select.
-   * Called when the browser has no install dialog to show (iOS, Firefox, a used-up prompt).
-   */
   onShowHelp: () => void;
 };
 
-/** "Install app" for a `DropdownMenu.Content`. Renders nothing once Cadence is installed. */
 export function InstallAppMenuItem({ index, onShowHelp }: InstallAppMenuItemProps) {
   const { available, installed, install } = useInstall();
   if (installed) return null;
@@ -45,7 +40,6 @@ type InstallHelpDialogProps = {
   onClose: () => void;
 };
 
-/** The manual install steps for this browser. */
 export function InstallHelpDialog({ open, onClose }: InstallHelpDialogProps) {
   const { help } = useInstall();
   const titleId = useId();

@@ -1,13 +1,5 @@
 import { useEffect, useState } from "react";
 
-/**
- * Register a global keyboard shortcut.
- *
- * @param key - The key to listen for (e.g. "k", "p")
- * @param handler - Callback when the shortcut is triggered
- * @param options.ctrlOrMeta - If true, requires Ctrl (Windows/Linux) or Cmd (Mac)
- * @param options.enabled - If false, the shortcut is disabled (default: true)
- */
 function isInputElement(target: EventTarget | null): boolean {
   if (!target) return false;
   const el = target as HTMLElement;
@@ -41,11 +33,6 @@ export function useHotkey(
   }, [key, handler, options?.ctrlOrMeta, options?.enabled]);
 }
 
-/**
- * A shared ref for chord state so UI components can show an indicator.
- * When a chord prefix key is pressed, this is set to that key (e.g. "g").
- * It's cleared after the chord completes or times out.
- */
 const chordListeners = new Set<(prefix: string | null) => void>();
 let currentChordPrefix: string | null = null;
 
@@ -56,9 +43,6 @@ function setChordPrefix(prefix: string | null) {
   }
 }
 
-/**
- * Subscribe to chord prefix state changes for UI indicators.
- */
 export function useChordIndicator(): string | null {
   const [prefix, setPrefix] = useState<string | null>(() => currentChordPrefix);
 
@@ -73,14 +57,6 @@ export function useChordIndicator(): string | null {
   return prefix;
 }
 
-/**
- * Register a two-key chord shortcut (e.g. "g" then "d" to go to dashboard).
- *
- * @param firstKey - The prefix key that starts the chord
- * @param secondKey - The second key that completes the chord
- * @param handler - Callback when the full chord is triggered
- * @param options.enabled - If false, the chord is disabled (default: true)
- */
 export function useHotkeyChord(
   firstKey: string,
   secondKey: string,
@@ -96,7 +72,6 @@ export function useHotkeyChord(
     function onKeyDown(e: KeyboardEvent) {
       if (!e.key) return;
       if (isInputElement(e.target)) return;
-      // Don't trigger on modifier keys
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       if (currentChordPrefix === firstKey && e.key.toLowerCase() === secondKey.toLowerCase()) {
@@ -105,7 +80,6 @@ export function useHotkeyChord(
         setChordPrefix(null);
         handler();
       } else if (!currentChordPrefix && e.key.toLowerCase() === firstKey.toLowerCase()) {
-        // Only set prefix if no chord is currently active
         setChordPrefix(firstKey);
         timeoutId = setTimeout(() => {
           setChordPrefix(null);

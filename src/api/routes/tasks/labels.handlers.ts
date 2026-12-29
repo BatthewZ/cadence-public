@@ -10,7 +10,7 @@ import { deferWork } from "../../lib/defer";
 import { errorResponse } from "../../lib/error-response";
 import { requireParam, requireParams } from "../../lib/params";
 import { validJson } from "../../lib/validated";
-import { fireWebhookEvent } from "../../lib/webhook-payloads";
+import { currentProjectTarget, dispatchWebhook } from "../../lib/webhook-payloads";
 import { logActivity } from "./log-activity";
 
 export async function assignLabel(c: Context<AppEnv>) {
@@ -19,7 +19,6 @@ export async function assignLabel(c: Context<AppEnv>) {
   const taskId = requireParam(c, "taskId");
   const body = validJson(c, assignLabelSchema);
 
-  // Batch all 4 lookups: task, label, existing assignment, label count
   const [taskResult, labelResult, assignmentResult, [{ value: labelCount }]] = await db.batch([
     db
       .select({ id: task.id, projectId: task.projectId })
@@ -53,12 +52,10 @@ export async function assignLabel(c: Context<AppEnv>) {
     return errorResponse(c, "Label does not belong to the same project as the task", 400);
   }
 
-  // Check if already assigned (idempotent)
   if (assignmentResult[0]) {
     return c.json({ ok: true });
   }
 
-  // Check task label count
   if (labelCount >= MAX_LABELS_PER_TASK) {
     return errorResponse(c, `Maximum of ${MAX_LABELS_PER_TASK} labels per task reached`, 400);
   }
@@ -87,24 +84,15 @@ export async function assignLabel(c: Context<AppEnv>) {
     })
   );
 
-  // Non-blocking webhook dispatch for task.label_added
-  const assignWorkspaceId = c.get("currentProject")?.workspaceId;
-  if (assignWorkspaceId) {
-    fireWebhookEvent(
-      db,
-      () => c.executionCtx,
-      { workspaceId: assignWorkspaceId, actorId: user.id, projectId: foundTask.projectId },
-      [
-        {
-          event: "task.label_added",
-          data: {
-            task: { id: foundTask.id, projectId: foundTask.projectId },
-            label: { id: foundLabel.id, name: foundLabel.name },
-          },
-        },
-      ]
-    );
-  }
+  dispatchWebhook(c, currentProjectTarget(c), [
+    {
+      event: "task.label_added",
+      data: {
+        task: { id: foundTask.id, projectId: foundTask.projectId },
+        label: { id: foundLabel.id, name: foundLabel.name },
+      },
+    },
+  ]);
 
   return c.json({ ok: true }, 201);
 }
@@ -114,7 +102,6 @@ export async function unassignLabel(c: Context<AppEnv>) {
   const user = c.get("user")!;
   const { taskId, labelId: labelIdParam } = requireParams(c, "taskId", "labelId");
 
-  // Batch assignment check and label name lookup
   const [assignmentResult, labelResult] = await db.batch([
     db
       .select({ id: taskLabel.id, labelId: taskLabel.labelId })
@@ -150,28 +137,16 @@ export async function unassignLabel(c: Context<AppEnv>) {
     })
   );
 
-  // Non-blocking webhook dispatch for task.label_removed
-  const unassignWorkspaceId = c.get("currentProject")?.workspaceId;
-  if (unassignWorkspaceId) {
-    fireWebhookEvent(
-      db,
-      () => c.executionCtx,
-      {
-        workspaceId: unassignWorkspaceId,
-        actorId: user.id,
-        projectId: c.get("currentProject")!.id,
+  const target = currentProjectTarget(c);
+  dispatchWebhook(c, target, [
+    {
+      event: "task.label_removed",
+      data: {
+        task: { id: taskId, projectId: target.projectId },
+        label: { id: labelIdParam, name: foundLabel?.name ?? "unknown" },
       },
-      [
-        {
-          event: "task.label_removed",
-          data: {
-            task: { id: taskId, projectId: c.get("currentProject")!.id },
-            label: { id: labelIdParam, name: foundLabel?.name ?? "unknown" },
-          },
-        },
-      ]
-    );
-  }
+    },
+  ]);
 
   return c.json({ ok: true });
 }

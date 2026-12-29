@@ -1,8 +1,3 @@
-/* ------------------------------------------------------------------ */
-/*  Table                                                             */
-/* ------------------------------------------------------------------ */
-
-/* Root wrapper */
 .table-wrapper {
   overflow-x: auto;
   border: 1px solid var(--C-BORDER-DEFAULT);
@@ -14,14 +9,10 @@
   border-collapse: collapse;
   background: var(--C-SURFACE-0);
 }
-
-/* Head */
 .table-head {
   background: var(--C-SURFACE-1);
   border-bottom: 2px solid var(--C-BORDER-DEFAULT);
 }
-
-/* Header Cell */
 .table-header-cell {
   text-align: left;
   font-weight: 600;
@@ -61,13 +52,8 @@
 .table-header-cell__sort-icon--active {
   color: var(--C-ACCENT);
 }
-
-/* Body */
 .table-body {
-  /* base styles */
 }
-
-/* Row */
 .table-row {
   border-bottom: 1px solid var(--C-BORDER-DEFAULT);
 }
@@ -87,32 +73,22 @@
 .table-row--selected.table-row--striped:nth-child(even) {
   background: color-mix(in oklch, var(--C-ACCENT) 8%, transparent);
 }
-
-/* Cell */
 .table-cell {
   color: var(--C-TEXT-PRIMARY);
   vertical-align: middle;
 }
-
-/* Density: dense */
 .table-cell--dense {
   padding: 0.25rem 0.75rem;
   font-size: var(--BodyText-2);
 }
-
-/* Density: comfortable */
 .table-cell--comfortable {
   padding: 0.625rem 1rem;
   font-size: var(--BodyText-1);
 }
-
-/* Density: spacious */
 .table-cell--spacious {
   padding: 1rem 1rem;
   font-size: var(--BodyText-1);
 }
-
-/* Sticky header */
 .table--sticky-header .table-head {
   position: sticky;
   top: 0;
@@ -122,8 +98,6 @@
 .table--sticky-header .table-header-cell {
   box-shadow: var(--SHADOW-SM);
 }
-
-/* Reduced motion */
 @media (prefers-reduced-motion: reduce) {
   .table-header-cell--sortable {
     transition: none;

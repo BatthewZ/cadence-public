@@ -15,9 +15,7 @@ export interface ProjectActivityItem {
   oldValue: string | null;
   newValue: string | null;
   createdAt: string;
-  /** Set when the action was performed by a Personal Access Token. */
   apiTokenId: string | null;
-  /** Display name of the token, joined server-side; null when no token or token deleted. */
   tokenName: string | null;
 }
 
@@ -31,11 +29,12 @@ const ACTIVITY_LIMIT = 15;
 export function useProjectActivity(projectId: string) {
   return useInfiniteQuery<ProjectActivityPage>({
     queryKey: queryKeys.projects.activity(projectId),
-    queryFn: ({ pageParam }) => {
+    queryFn: ({ pageParam, signal }) => {
       const params = new URLSearchParams({ limit: String(ACTIVITY_LIMIT) });
       if (pageParam) params.set("cursor", pageParam as string);
       return api.get<ProjectActivityPage>(
-        `/api/projects/${projectId}/activity?${params.toString()}`
+        `/api/projects/${projectId}/activity?${params.toString()}`,
+        { signal }
       );
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,

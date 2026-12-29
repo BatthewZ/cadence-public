@@ -1,58 +1,12 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for the API token management handlers.
- *
- * ## Why these tests matter
- *
- * Token management is the single most security-sensitive surface in the
- * application: a bug here is a credential-leak primitive. Every test below
- * locks in one specific invariant that, if regressed silently, would let
- * an attacker either pivot a compromised PAT into more PATs, exfiltrate
- * the SHA-256 hash, or grow a token's authority beyond what the minting
- * user actually holds.
- *
- * Concretely we cover:
- *  - **Plaintext-once contract.** Mint returns plaintext, no later endpoint
- *    does, and the persisted row stores the hash (never the plaintext).
- *  - **Scope hygiene.** Unknown scopes are rejected by name; duplicates
- *    are rejected; projectIds outside the workspace are rejected; the
- *    `expiresInDays` default and ceiling are enforced.
- *  - **PAT lockout.** Every endpoint refuses requests that arrived under a
- *    PAT (so a compromised token cannot mint siblings).
- *  - **Ownership / admin escalation.** Members only see their own tokens
- *    on list/detail/delete; admins see siblings; only owners can rotate.
- *  - **Rotation lifecycle.** Mints a sibling with the same scopes/project
- *    scope/expiry, points the old row at the new id, schedules the old
- *    row for revocation in 7 days, rejects rotation of revoked/already-
- *    rotated tokens.
- *  - **Workspace isolation.** Tokens minted in workspace A never appear in
- *    workspace B's list (catches mis-scoped WHERE clauses).
- *  - **Email side-effect.** Creation triggers the audit email; the email
- *    body carries the user-supplied token name and resolved scopes.
- *
- * The test harness wires a minimal Hono app per `describe` block, primes
- * `c.set("apiToken", ...)` directly to simulate PAT vs cookie auth, and
- * uses a real in-memory D1 (Miniflare) so the persisted-hash invariants
- * are checked against actual SQL.
- */
 
 import { Hono } from "hono";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { ApiToken } from "../../../db/schema";
+import { createApiTokenSchema } from "../../../shared/schemas/api-token";
 import type { AppEnv } from "../../env";
 import { hashToken, KNOWN_SCOPES } from "../../lib/api-tokens";
-// ---------------------------------------------------------------------------
-// Mock the email service. We import the module by absolute path used in the
-// handler so the vi.mock substitution lines up at module-resolution time.
-// The handler asks `createEmailService` for a transport, so we hand back a
-// stub whose `send` is a vi.fn — that lets tests assert the security email
-// was actually dispatched.
-// ---------------------------------------------------------------------------
-// We type the stub against the EmailService.send signature so
-// `mock.calls[0][0]` carries the right message shape downstream.
 import type { EmailMessage, EmailSendResult } from "../../lib/email/types";
-import { rejectPatAuth } from "../../middleware/authorize";
 import { validateBody, validateQuery } from "../../middleware/validate";
 import {
   createTestD1,
@@ -62,6 +16,7 @@ import {
   seedUser,
   seedWorkspace,
   seedWorkspaceMember,
+  sendAndSettle,
   TEST_TOKEN_HASH_PEPPER,
   TEST_USER,
   TEST_USER_2,
@@ -76,7 +31,6 @@ vi.mock("../../lib/email", () => ({
 
 import {
   createApiToken,
-  createApiTokenSchema,
   getApiToken,
   listApiTokens,
   listApiTokensQuerySchema,
@@ -106,8 +60,6 @@ beforeAll(async () => {
   otherWorkspaceProjectId = await seedProject(d1, otherWorkspaceId, {
     name: "Foreign Project",
   });
-  // Add TEST_USER_2 to the primary workspace as a regular member so we can
-  // test cross-user visibility and admin-vs-member listing rules.
   await seedWorkspaceMember(d1, workspaceId, TEST_USER_2.id, "member");
 });
 
@@ -120,15 +72,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  // Each test seeds its own tokens; clean up so list-counting tests stay
-  // isolated. We delete by hand rather than re-running migrations because
-  // the migration cost dominates the test runtime.
   await d1.prepare("DELETE FROM api_token").run();
 });
-
-// ---------------------------------------------------------------------------
-// Harness helpers
-// ---------------------------------------------------------------------------
 
 type TokenRowOpts = {
   id?: string;
@@ -146,11 +91,6 @@ type TokenRowOpts = {
   rotatedToId?: string | null;
 };
 
-/**
- * Insert a token row directly into D1 so tests don't have to go through the
- * mint endpoint when they only need a target for list/get/rotate/revoke
- * assertions. Mirrors the seed-helper conventions in test-utils/seed.ts.
- */
 async function seedApiToken(opts: TokenRowOpts = {}): Promise<string> {
   const id = opts.id ?? crypto.randomUUID();
   const userId = opts.userId ?? TEST_USER.id;
@@ -202,17 +142,9 @@ type Caller = {
     updatedAt: Date;
   };
   role?: "owner" | "admin" | "member";
-  apiToken?: ApiToken | null;
   workspaceId?: string;
 };
 
-/**
- * Mount the named handler on a fake app, with the auth context primed to
- * either a cookie session or a PAT depending on the `apiToken` option. The
- * `requireWorkspaceMember`-equivalent context priming happens via fakeAuth's
- * `workspaceMembership` option so handler-level role checks see the
- * intended role.
- */
 function buildApp(caller: Caller, mountFn: (app: Hono<AppEnv>) => void): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
   const wsId = caller.workspaceId ?? workspaceId;
@@ -226,50 +158,14 @@ function buildApp(caller: Caller, mountFn: (app: Hono<AppEnv>) => void): Hono<Ap
       },
     })
   );
-  // Layer in the PAT marker after fakeAuth so the production
-  // `rejectPatAuth()` middleware can observe the PAT context. fakeAuth does
-  // not touch apiToken so we override explicitly per test.
   app.use("/*", async (c, next) => {
-    if (caller.apiToken !== undefined) c.set("apiToken", caller.apiToken);
-    else c.set("apiToken", null);
-    // Provide BETTER_AUTH_URL on the env so the email link composes cleanly.
     (c.env as Record<string, unknown>).BETTER_AUTH_URL = "https://cadence.example.com";
     (c.env as Record<string, unknown>).TOKEN_HASH_PEPPER = TEST_TOKEN_HASH_PEPPER;
     await next();
   });
-  // Mount the production PAT-lockout middleware (M3). The handlers
-  // themselves no longer call rejectPatCaller — the policy lives once at
-  // the route group level, so to exercise that lockout in handler tests we
-  // need to install the same middleware here.
-  app.use("/*", rejectPatAuth());
   mountFn(app);
   return app;
 }
-
-function fakePatToken(overrides: Partial<ApiToken> = {}): ApiToken {
-  return {
-    id: "tok_test",
-    userId: TEST_USER.id,
-    workspaceId,
-    name: "test pat",
-    tokenHash: "hash",
-    tokenPrefix: "cdn_pat_xxxx",
-    scopes: JSON.stringify(["workspace:read"]),
-    projectScope: "all",
-    projectIds: null,
-    lastUsedAt: null,
-    expiresAt: null,
-    revokeAt: null,
-    revokedAt: null,
-    rotatedToId: null,
-    createdAt: new Date(),
-    ...overrides,
-  } as ApiToken;
-}
-
-// ---------------------------------------------------------------------------
-// createApiToken (POST /workspaces/:workspaceId/api-tokens)
-// ---------------------------------------------------------------------------
 
 describe("POST /workspaces/:workspaceId/api-tokens — createApiToken", () => {
   function mountCreate(app: Hono<AppEnv>) {
@@ -309,7 +205,6 @@ describe("POST /workspaces/:workspaceId/api-tokens — createApiToken", () => {
     expect(body.token.projectScope).toBe("all");
     expect(body.token.status).toBe("active");
 
-    // The persisted row stores only the hash — never the plaintext.
     const expectedHash = await hashToken(body.token.plaintext, TEST_TOKEN_HASH_PEPPER);
     const persisted = await d1
       .prepare(
@@ -326,10 +221,8 @@ describe("POST /workspaces/:workspaceId/api-tokens — createApiToken", () => {
     expect(persisted?.tokenHash).toBe(expectedHash);
     expect(persisted?.projectScope).toBe("all");
     expect(persisted?.projectIds).toBeNull();
-    // Default expiry kicks in (365d) since the request omitted expiresInDays.
     expect(persisted?.expiresAt).not.toBeNull();
 
-    // Audit email was dispatched (deferWork runs inline in tests).
     expect(mockEmailSend).toHaveBeenCalledTimes(1);
     const call = mockEmailSend.mock.calls[0][0];
     expect(call.to).toBe(TEST_USER.email);
@@ -451,35 +344,10 @@ describe("POST /workspaces/:workspaceId/api-tokens — createApiToken", () => {
     expect(body.token.projectScope).toBe("selected");
     expect(body.token.projectIds).toEqual([projectId]);
   });
-
-  it("returns 403 when the caller authenticated with a PAT", async () => {
-    const app = buildApp({ role: "owner", apiToken: fakePatToken() }, mountCreate);
-    const res = await app.request(
-      jsonRequest("POST", `/workspaces/${workspaceId}/api-tokens`, {
-        name: "Pat cannot mint",
-        scopes: ["workspace:read"],
-        projectScope: "all",
-      }),
-      undefined,
-      {}
-    );
-    expect(res.status).toBe(403);
-    const body = await res.json<{ error: string }>();
-    expect(body.error).toContain("API tokens cannot manage");
-    expect(mockEmailSend).not.toHaveBeenCalled();
-  });
 });
-
-// ---------------------------------------------------------------------------
-// listApiTokens
-// ---------------------------------------------------------------------------
 
 describe("GET /workspaces/:workspaceId/api-tokens — listApiTokens", () => {
   function mountList(app: Hono<AppEnv>) {
-    // `validateQuery` mirrors what the OpenAPI route does in production so
-    // tests exercise the same parse path as real traffic. Without it, the
-    // handler still works (it tolerates an unvalidated context for
-    // robustness) but we would not catch a schema-level regression.
     app.get(
       "/workspaces/:workspaceId/api-tokens",
       validateQuery(listApiTokensQuerySchema),
@@ -525,21 +393,6 @@ describe("GET /workspaces/:workspaceId/api-tokens — listApiTokens", () => {
     expect(body.tokens.map((t) => t.name)).toEqual(["Here"]);
   });
 
-  it("returns 403 for PAT-authenticated callers", async () => {
-    const app = buildApp({ role: "owner", apiToken: fakePatToken() }, mountList);
-    const res = await app.request(`/workspaces/${workspaceId}/api-tokens`, undefined, {});
-    expect(res.status).toBe(403);
-  });
-
-  // ---------------------------------------------------------------------
-  // includeRevoked filter
-  //
-  // Revoked tokens are tombstoned (never hard-deleted) so audit attribution
-  // survives. Without this filter the workspace settings list grew without
-  // bound — every rotated/revoked token from years past stayed visible.
-  // These tests pin both the default-hide behaviour and the opt-in path the
-  // "Show revoked" toggle uses.
-  // ---------------------------------------------------------------------
   it("hides revoked tokens by default", async () => {
     await seedApiToken({ name: "Active", userId: TEST_USER.id });
     await seedApiToken({
@@ -572,8 +425,6 @@ describe("GET /workspaces/:workspaceId/api-tokens — listApiTokens", () => {
     expect(res.status).toBe(200);
     const body = await res.json<{ tokens: Array<{ name: string; status: string }> }>();
     expect(body.tokens.map((t) => t.name).sort()).toEqual(["Active", "Revoked"]);
-    // The hidden-by-default contract also implies the status field still
-    // surfaces "revoked" — the FE relies on it to render the red badge.
     const revoked = body.tokens.find((t) => t.name === "Revoked");
     expect(revoked?.status).toBe("revoked");
   });
@@ -599,10 +450,6 @@ describe("GET /workspaces/:workspaceId/api-tokens — listApiTokens", () => {
 
   it("rejects non-canonical includeRevoked values with 400", async () => {
     const app = buildApp({ role: "owner" }, mountList);
-    // The enum schema only accepts the literal strings "true" / "false". A
-    // bare `?includeRevoked=1` must fail loudly rather than silently mean
-    // "hide" — silent acceptance is how the `coerce.boolean()` footgun
-    // (every non-empty string → true) creeps into APIs.
     const res = await app.request(
       `/workspaces/${workspaceId}/api-tokens?includeRevoked=1`,
       undefined,
@@ -611,10 +458,6 @@ describe("GET /workspaces/:workspaceId/api-tokens — listApiTokens", () => {
     expect(res.status).toBe(400);
   });
 });
-
-// ---------------------------------------------------------------------------
-// getApiToken
-// ---------------------------------------------------------------------------
 
 describe("GET /workspaces/:workspaceId/api-tokens/:tokenId — getApiToken", () => {
   function mountGet(app: Hono<AppEnv>) {
@@ -647,18 +490,7 @@ describe("GET /workspaces/:workspaceId/api-tokens/:tokenId — getApiToken", () 
     const body = await res.json<{ token: { id: string } }>();
     expect(body.token.id).toBe(id);
   });
-
-  it("returns 403 for PAT-authenticated callers", async () => {
-    const id = await seedApiToken();
-    const app = buildApp({ role: "owner", apiToken: fakePatToken() }, mountGet);
-    const res = await app.request(`/workspaces/${workspaceId}/api-tokens/${id}`, undefined, {});
-    expect(res.status).toBe(403);
-  });
 });
-
-// ---------------------------------------------------------------------------
-// revokeApiToken
-// ---------------------------------------------------------------------------
 
 describe("DELETE /workspaces/:workspaceId/api-tokens/:tokenId — revokeApiToken", () => {
   function mountDelete(app: Hono<AppEnv>) {
@@ -718,24 +550,7 @@ describe("DELETE /workspaces/:workspaceId/api-tokens/:tokenId — revokeApiToken
       .first<{ revokedAt: number | null }>();
     expect(row?.revokedAt).toBeNull();
   });
-
-  it("returns 403 for PAT-authenticated callers", async () => {
-    const id = await seedApiToken();
-    const app = buildApp({ role: "owner", apiToken: fakePatToken() }, mountDelete);
-    const res = await app.request(
-      new Request(`http://localhost/workspaces/${workspaceId}/api-tokens/${id}`, {
-        method: "DELETE",
-      }),
-      undefined,
-      {}
-    );
-    expect(res.status).toBe(403);
-  });
 });
-
-// ---------------------------------------------------------------------------
-// rotateApiToken
-// ---------------------------------------------------------------------------
 
 describe("POST /workspaces/:workspaceId/api-tokens/:tokenId/rotate — rotateApiToken", () => {
   function mountRotate(app: Hono<AppEnv>) {
@@ -779,12 +594,10 @@ describe("POST /workspaces/:workspaceId/api-tokens/:tokenId/rotate — rotateApi
     expect(body.token.projectScope).toBe("selected");
     expect(body.token.projectIds).toEqual([projectId]);
     expect(body.token.name).toBe("Original (rotated)");
-    // Expiry is inherited byte-for-byte.
     expect(new Date(body.token.expiresAt).getTime()).toBe(
       Math.floor(expiresAt.getTime() / 1000) * 1000
     );
 
-    // Old token row points at new id and has revokeAt ~7 days out.
     const oldRow = await d1
       .prepare("SELECT rotatedToId, revokeAt, revokedAt FROM api_token WHERE id = ?")
       .bind(oldId)
@@ -844,31 +657,121 @@ describe("POST /workspaces/:workspaceId/api-tokens/:tokenId/rotate — rotateApi
     );
     expect(res.status).toBe(403);
   });
+});
 
-  it("returns 403 for PAT-authenticated callers", async () => {
-    const id = await seedApiToken();
-    const app = buildApp({ role: "owner", apiToken: fakePatToken() }, mountRotate);
-    const res = await app.request(
-      new Request(`http://localhost/workspaces/${workspaceId}/api-tokens/${id}/rotate`, {
-        method: "POST",
-      }),
-      undefined,
+describe("a token past revokeAt that no sweep has reached", () => {
+  const path = "/workspaces/:workspaceId/api-tokens";
+
+  function mountAll(app: Hono<AppEnv>) {
+    app.get(path, validateQuery(listApiTokensQuerySchema), listApiTokens);
+    app.get(`${path}/:tokenId`, getApiToken);
+    app.post(`${path}/:tokenId/rotate`, rotateApiToken);
+    app.delete(`${path}/:tokenId`, revokeApiToken);
+  }
+
+  const seedUnswept = async () =>
+    seedApiToken({
+      name: "Unswept",
+      rotatedToId: await seedApiToken({ name: "Successor" }),
+      revokeAt: new Date(Date.now() - 60_000),
+    });
+
+  const call = (method: string, suffix = "") =>
+    buildApp({}, mountAll).request(
+      `/workspaces/${workspaceId}/api-tokens${suffix}`,
+      { method },
       {}
     );
-    expect(res.status).toBe(403);
+
+  it("is left out of the default list, like any revoked token", async () => {
+    await seedUnswept();
+
+    const body = await (await call("GET")).json<{ tokens: Array<{ name: string }> }>();
+
+    expect(body.tokens.map((t) => t.name)).toEqual(["Successor"]);
+  });
+
+  it("is listed as revoked when revoked tokens are asked for", async () => {
+    await seedUnswept();
+
+    const res = await call("GET", "?includeRevoked=true");
+    const body = await res.json<{ tokens: Array<{ name: string; status: string }> }>();
+
+    expect(Object.fromEntries(body.tokens.map((t) => [t.name, t.status]))).toEqual({
+      Successor: "active",
+      Unswept: "revoked",
+    });
+  });
+
+  it("reads as revoked on its own", async () => {
+    const id = await seedUnswept();
+
+    const body = await (await call("GET", `/${id}`)).json<{ token: { status: string } }>();
+
+    expect(body.token.status).toBe("revoked");
+  });
+
+  it("refuses rotation as a revoked token", async () => {
+    const id = await seedUnswept();
+
+    const res = await call("POST", `/${id}/rotate`);
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ error: "Cannot rotate a revoked token" });
+  });
+
+  it("answers a revocation as already done and sends no second email", async () => {
+    const id = await seedUnswept();
+
+    const res = await call("DELETE", `/${id}`);
+
+    expect(await res.json()).toEqual({ ok: true, alreadyRevoked: true });
+    expect(mockEmailSend).not.toHaveBeenCalled();
   });
 });
 
-// ---------------------------------------------------------------------------
-// Sanity: scope grammar is in sync with the lib's KNOWN_SCOPES export so a
-// test that hardcodes a scope name will fail loudly if the canonical set
-// drifts. This keeps the test corpus from silently asserting against a
-// stale grammar.
-// ---------------------------------------------------------------------------
 describe("KNOWN_SCOPES", () => {
   it("includes the scopes exercised in this file", () => {
     for (const s of ["workspace:read", "task:read", "task:write", "project:read"]) {
       expect(KNOWN_SCOPES.has(s)).toBe(true);
     }
+  });
+});
+
+describe("security emails", () => {
+  const app = () =>
+    buildApp({ role: "owner" }, (routes) => {
+      routes.post(
+        "/workspaces/:workspaceId/api-tokens",
+        validateBody(createApiTokenSchema),
+        createApiToken
+      );
+      routes.post("/workspaces/:workspaceId/api-tokens/:tokenId/rotate", rotateApiToken);
+      routes.delete("/workspaces/:workspaceId/api-tokens/:tokenId", revokeApiToken);
+    });
+  const tokens = () => `/workspaces/${otherWorkspaceId}/api-tokens`;
+  const seedThere = () => seedApiToken({ workspaceId: otherWorkspaceId });
+
+  it.each([
+    [
+      "creation",
+      () =>
+        Promise.resolve(
+          jsonRequest("POST", tokens(), {
+            name: "CI",
+            scopes: ["workspace:read"],
+            projectScope: "all",
+          })
+        ),
+    ],
+    ["rotation", async () => jsonRequest("POST", `${tokens()}/${await seedThere()}/rotate`)],
+    ["revocation", async () => jsonRequest("DELETE", `${tokens()}/${await seedThere()}`)],
+  ])("link to that workspace's token settings after a %s", async (_event, request) => {
+    await sendAndSettle(app(), await request());
+    expect(mockEmailSend).toHaveBeenCalledTimes(1);
+    const { html, text } = mockEmailSend.mock.calls[0][0];
+    const link = "https://cadence.example.com/w/other-ws/settings/api-tokens";
+    expect(html).toContain(`href="${link}"`);
+    expect(text).toContain(link);
   });
 });

@@ -1,17 +1,19 @@
-import { api, ApiError } from "@/web/lib/api/client";
+import { WRITE_ERROR_CODES } from "@/shared/constants/offline-sync";
+import { api, ApiError, notifyUnauthorized, OfflineError } from "@/web/lib/api/client";
+import { deviceChanges } from "@/web/lib/api/client-writes";
 
-import type { SendAnswer } from "./outbox";
-import type { WriteRequest } from "./perform-write";
-import { activeOutbox, isOnline } from "./runtime";
+import { accountInUse, reportOtherAccount } from "./account";
+import type { NewWrite, Outbox, SendAnswer } from "./outbox";
+import { performWrite, type WriteOutcome, type WriteRequest } from "./perform-write";
+import { findWriteRoute, inTurn, isOnline } from "./runtime";
+import { noteSentDirectly } from "./sent-directly";
 
 export type { WriteMethod, WriteRequest } from "./perform-write";
 
-/**
- * `sent`: the server accepted it now and `data` is its reply.
- * `queued`: stored on this device; it replays when the connection allows, and its reply is never
- * delivered to the caller — the cache is refreshed from the server once the queue drains.
- */
 export type WriteResult<T> = { status: "sent"; data: T } | { status: "queued" };
+
+const NEEDS_CONNECTION =
+  "Offline saving is off in this tab, so this change needs a connection. Try again when you're back online.";
 
 function writeOrder(): number {
   return performance.timeOrigin + performance.now();
@@ -30,48 +32,85 @@ function viaApi<T>({ method, path, body }: WriteRequest): Promise<T> {
   }
 }
 
-/**
- * Sends a write that may be made offline. The caller has already applied it to the cache
- * optimistically, and reverts only when this throws.
- *
- * Every write is stored in the queue first and sent in the order it was made, so it can't
- * overtake an earlier write still in flight (an edit reaching the server before its create).
- * - Online with nothing queued ahead: sent now with an idempotency key, and this resolves with
- *   the reply. No response (connection dropped) → `queued` under the same key, so a request
- *   that did land isn't applied twice.
- * - Offline, behind queued writes, or the queue blocked: stored and `queued`.
- * - The server answers with an error → throws `ApiError`, as `api.*` does.
- *
- * Without a signed-in offline runtime (guest pages, tests) this is a plain `api.*` call.
- */
+const asSent = <T>(data: T): WriteResult<T> => ({ status: "sent", data });
+
 export function sendWrite<T = unknown>(request: WriteRequest): Promise<WriteResult<T>> {
   const [result] = sendWrites<T>([request]);
   return result;
 }
 
-/**
- * `sendWrite` for the writes of one bulk action, which don't depend on each other: the queue
- * sends them together rather than one by one, still in order with every other write. Returns one
- * promise per request, settling as `sendWrite` would — combine with `Promise.all`/`allSettled`.
- */
 export function sendWrites<T = unknown>(requests: WriteRequest[]): Promise<WriteResult<T>>[] {
-  const outbox = activeOutbox();
-  if (!outbox) {
-    return requests.map((request) => viaApi<T>(request).then((data) => ({ status: "sent", data })));
-  }
-
+  const account = accountInUse();
+  if (account === null) return requests.map((request) => viaApi<T>(request).then(asSent));
   const order = writeOrder();
   const writes = requests.map((request) => ({ request, key: crypto.randomUUID() }));
-  if (!isOnline() || !outbox.canSendNow()) {
-    const stored = outbox.enqueueBatch(writes, order).then((): WriteResult<T> => {
-      outbox.kick();
-      return { status: "queued" };
-    });
-    return writes.map(() => stored);
-  }
+  const results = inTurn(() => deliver<T>(account, writes, order));
+  deviceChanges.track(results.then((all) => Promise.allSettled(all)));
+  return requests.map((_, i) => results.then((all) => all[i]));
+}
 
-  const answers = outbox.send(writes, order);
-  return writes.map((_, i) => answers.then((all) => all[i]).then((answer) => toResult<T>(answer)));
+type Results<T> = Promise<WriteResult<T>>[];
+
+async function deliver<T>(account: string, writes: NewWrite[], order: number): Promise<Results<T>> {
+  const route = await findWriteRoute(account);
+  if (route === "account-changed") throw accountChanged();
+  if (route === "needs-connection") throw new ApiError(0, NEEDS_CONNECTION);
+  if (route === "direct") return sendDirectly<T>(account, writes);
+  try {
+    return await giveToQueue<T>(route, writes, order);
+  } catch (error) {
+    console.warn("[offline] a change couldn't be stored; finding another way to save it", error);
+    return deliver<T>(account, writes, order);
+  }
+}
+
+// Not `api.*`: that may wait for edits being made, and this is one.
+async function sendDirectly<T>(account: string, writes: NewWrite[]): Promise<Results<T>> {
+  noteSentDirectly(account);
+  const results = writes.map(async ({ request, key }) => {
+    const outcome = await performWrite({ ...request, key }, { account, fetch });
+    if (accountInUse() !== account) throw accountChanged();
+    return directResult<T>(outcome);
+  });
+  await Promise.allSettled(results);
+  return results;
+}
+
+function directResult<T>(outcome: WriteOutcome): WriteResult<T> {
+  switch (outcome.kind) {
+    case "network":
+      throw new OfflineError();
+    case "in-progress":
+      throw new ApiError(409, "This change is still being saved. Reload the page to see it.");
+    case "other-account":
+      reportOtherAccount();
+      throw accountChanged();
+    case "unauthorized":
+      notifyUnauthorized();
+      return toResult(outcome);
+    default:
+      return toResult(outcome);
+  }
+}
+
+const accountChanged = () =>
+  new ApiError(
+    409,
+    "This tab has switched to a different account, so this change wasn't saved.",
+    WRITE_ERROR_CODES.accountMismatch
+  );
+
+async function giveToQueue<T>(
+  outbox: Outbox,
+  writes: NewWrite[],
+  order: number
+): Promise<Results<T>> {
+  if (isOnline() && outbox.canSendNow()) {
+    const answers = await outbox.send(writes, order);
+    return answers.map((answer) => answer.then((given) => toResult<T>(given)));
+  }
+  await outbox.enqueueBatch(writes, order);
+  return writes.map(() => Promise.resolve({ status: "queued" }));
 }
 
 function toResult<T>(answer: SendAnswer): WriteResult<T> {
@@ -91,7 +130,6 @@ function toResult<T>(answer: SendAnswer): WriteResult<T> {
   }
 }
 
-/** The reply of a write that was `sent`, or undefined when it was queued. */
 export function sentData<T>(result: WriteResult<T>): T | undefined {
   return result.status === "sent" ? result.data : undefined;
 }

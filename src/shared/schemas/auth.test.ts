@@ -37,14 +37,6 @@ describe("loginSchema", () => {
 });
 
 describe("registerSchema", () => {
-  /**
-   * Registration collects no ToS acceptance. Sign-up produces no session under
-   * `requireEmailVerification`, so the acceptance POST would 401; asking here
-   * meant the tick was discarded and the user accepted a second time at
-   * `/accept-terms`. This asserts the form validates without it — the schema is
-   * what the page validates against, so a stray `tosAccepted: z.literal(true)`
-   * would make every registration unsubmittable.
-   */
   it("accepts valid name, email, password and matching confirmPassword", () => {
     const result = registerSchema.safeParse({
       name: "Test User",

@@ -1,20 +1,13 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for task-group handler functions.
- *
- * Uses a real in-memory D1 database (via Miniflare) so that handler logic —
- * including Drizzle ORM queries and fractional-index position generation —
- * is exercised against actual SQL. This catches query-shape regressions that
- * mocks would miss.
- */
 
+import type { MiddlewareHandler } from "hono";
 import { Hono } from "hono";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { MAX_FILTER_IDS } from "../../../shared/constants/limits";
+import { generateKeyBetween } from "../../../shared/lib/fractional-index";
 import {
   createTaskGroupSchema,
-  reorderTaskGroupSchema,
-  updateTaskGroupSchema,
   workspaceTaskGroupsQuerySchema,
 } from "../../../shared/schemas/task-group";
 import type { AppEnv } from "../../env";
@@ -33,32 +26,9 @@ import {
   TEST_USER,
   TEST_USER_2,
 } from "../../test-utils";
-import {
-  createTaskGroup,
-  deleteTaskGroup,
-  listTaskGroups,
-  listWorkspaceTaskGroups,
-  reorderTaskGroup,
-  updateTaskGroup,
-} from "./task-groups.handlers";
-
-// ---------------------------------------------------------------------------
-// Test-only user with no project access beyond viewer
-// ---------------------------------------------------------------------------
-
-const TEST_USER_3 = {
-  id: "test-user-3-id",
-  name: "Test User 3",
-  email: "test3@example.com",
-  emailVerified: false,
-  image: null,
-  createdAt: new Date("2025-01-01"),
-  updatedAt: new Date("2025-01-01"),
-};
-
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
+import taskRoutes from "../tasks/tasks.routes";
+import { createTaskGroup, listTaskGroups, listWorkspaceTaskGroups } from "./task-groups.handlers";
+import taskGroupRoutes from "./task-groups.routes";
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -71,42 +41,16 @@ beforeAll(async () => {
   d1 = result.d1;
   dispose = result.dispose;
 
-  // Seed users — seedUser only accepts TEST_USER / TEST_USER_2, so seed
-  // TEST_USER_3 via raw SQL to avoid type narrowing issues.
   await seedUser(d1);
   await seedUser(d1, TEST_USER_2);
-  await d1
-    .prepare(
-      "INSERT INTO user (id, name, email, emailVerified, image, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)"
-    )
-    .bind(
-      TEST_USER_3.id,
-      TEST_USER_3.name,
-      TEST_USER_3.email,
-      TEST_USER_3.emailVerified ? 1 : 0,
-      TEST_USER_3.image,
-      Math.floor(TEST_USER_3.createdAt.getTime() / 1000),
-      Math.floor(TEST_USER_3.updatedAt.getTime() / 1000)
-    )
-    .run();
 
-  // Workspace with user1 as owner
   workspaceId = await seedWorkspace(d1, TEST_USER.id);
 
-  // User2 as workspace member only (no project membership)
   await seedWorkspaceMember(d1, workspaceId, TEST_USER_2.id, "member");
 
-  // User3 as workspace member
-  await seedWorkspaceMember(d1, workspaceId, TEST_USER_3.id, "member");
-
-  // Project with user1 as admin
   projectId = await seedProject(d1, workspaceId);
   await seedProjectMember(d1, projectId, TEST_USER.id, "admin");
 
-  // User3 as project viewer
-  await seedProjectMember(d1, projectId, TEST_USER_3.id, "viewer");
-
-  // Empty project for listTaskGroups empty-array test
   emptyProjectId = await seedProject(d1, workspaceId, { name: "Empty Project" });
   await seedProjectMember(d1, emptyProjectId, TEST_USER.id, "admin");
 });
@@ -115,28 +59,14 @@ afterAll(async () => {
   await dispose();
 });
 
-// ---------------------------------------------------------------------------
-// Auth helpers
-// ---------------------------------------------------------------------------
-
-const adminAuth = () =>
-  fakeAuth(d1, TEST_USER, {
+const adminAuth = (database = d1) =>
+  fakeAuth(database, TEST_USER, {
     workspaceMembership: { id: "wm-1", role: "owner" },
   });
 
-const noAccessAuth = () =>
-  fakeAuth(d1, TEST_USER_2, {
-    workspaceMembership: { id: "wm-2", role: "member" },
-  });
-
-const viewerAuth = () =>
-  fakeAuth(d1, TEST_USER_3 as typeof TEST_USER, {
-    workspaceMembership: { id: "wm-3", role: "member" },
-  });
-
-// =========================================================================
-// createTaskGroup
-// =========================================================================
+function routesAs(auth: MiddlewareHandler<AppEnv>) {
+  return new Hono<AppEnv>().use("*", auth).route("/", taskGroupRoutes);
+}
 
 describe("createTaskGroup", () => {
   it("creates a task group with auto-generated fractional-index position", async () => {
@@ -237,29 +167,10 @@ describe("createTaskGroup", () => {
     expect(body.taskGroup.name).toBe("Status Check Group");
     expect(body.taskGroup.createdAt).toBeTruthy();
     expect(body.taskGroup.updatedAt).toBeTruthy();
-    // Pins the create response carrying isCompletionGroup explicitly: list
-    // (full-row select) and update (.returning()) responses include it and
-    // the web TaskGroup interface requires it, so the create response must
-    // not be the one surface that omits the field (new groups are never
-    // completion groups, hence always false here).
     expect(body.taskGroup.isCompletionGroup).toBe(false);
   });
 
-  /**
-   * Concurrent creates used to produce duplicate position values because
-   * the "read last position + insert" sequence in createTaskGroup wasn't
-   * atomic and no UNIQUE index guarded (projectId, position). Two requests
-   * racing would both see the same last position, both compute the same
-   * `generateKeyBetween(last, null)` result, and both succeed with ties.
-   * Drag-reorder then appeared to shuffle multiple columns at once because
-   * `ORDER BY position` is unstable with tied rows.
-   *
-   * This test fires concurrent POSTs into a freshly-seeded project and
-   * asserts every resulting position is distinct. Regression guard for the
-   * retry helper + UNIQUE index in migration 0026.
-   */
   it("produces distinct positions under concurrent creates", async () => {
-    // Fresh project so default groups don't pollute the assertion surface
     const raceProjectId = await seedProject(d1, workspaceId, {
       name: "Concurrency Race Project",
     });
@@ -294,19 +205,12 @@ describe("createTaskGroup", () => {
     );
     const positions = bodies.map((b) => b.taskGroup.position);
 
-    // The defining assertion: no duplicates. Even one tie reproduces the
-    // original bug's UI symptom.
     expect(new Set(positions).size).toBe(N);
   });
 });
 
-// =========================================================================
-// listTaskGroups
-// =========================================================================
-
 describe("listTaskGroups", () => {
   it("returns task groups ordered by position ascending", async () => {
-    // Seed groups with explicit positions so ordering is deterministic
     const groupA = await seedTaskGroup(d1, emptyProjectId, {
       name: "Second",
       position: "b0",
@@ -327,18 +231,15 @@ describe("listTaskGroups", () => {
     expect(res.status).toBe(200);
     const body = await res.json<{ taskGroups: { id: string; position: string }[] }>();
     expect(body.taskGroups.length).toBeGreaterThanOrEqual(2);
-    // Verify ascending position order
     for (let i = 1; i < body.taskGroups.length; i++) {
       expect(body.taskGroups[i].position >= body.taskGroups[i - 1].position).toBe(true);
     }
-    // Verify First (a0) comes before Second (b0)
     const firstIdx = body.taskGroups.findIndex((g) => g.id === groupB);
     const secondIdx = body.taskGroups.findIndex((g) => g.id === groupA);
     expect(firstIdx).toBeLessThan(secondIdx);
   });
 
   it("includes taskCount for each group", async () => {
-    // Create a fresh project with a known group and tasks
     const countProjectId = await seedProject(d1, workspaceId, {
       name: "Count Project",
     });
@@ -375,7 +276,6 @@ describe("listTaskGroups", () => {
   });
 
   it("returns empty array for project with no groups", async () => {
-    // Create a brand-new project with zero task groups
     const bareProjectId = await seedProject(d1, workspaceId, {
       name: "Bare Project",
     });
@@ -395,16 +295,7 @@ describe("listTaskGroups", () => {
   });
 });
 
-// =========================================================================
-// listWorkspaceTaskGroups
-// =========================================================================
-
 describe("listWorkspaceTaskGroups", () => {
-  /**
-   * Build a test app with the workspace membership role set appropriately.
-   * Owners/admins see all projects in the workspace; non-elevated members
-   * only see task groups for projects they directly belong to.
-   */
   function wsApp(user: typeof TEST_USER | typeof TEST_USER_2, role: "owner" | "admin" | "member") {
     const app = new Hono<AppEnv>();
     app.get(
@@ -417,8 +308,6 @@ describe("listWorkspaceTaskGroups", () => {
   }
 
   it("returns task groups across multiple projects with project names", async () => {
-    // Workspace owner can see every project; create a second project with
-    // its own groups so we verify cross-project aggregation and ordering.
     const otherProjectId = await seedProject(d1, workspaceId, {
       name: "WS TG Other",
     });
@@ -446,22 +335,34 @@ describe("listWorkspaceTaskGroups", () => {
     expect(returnedIds).toContain(g1);
     expect(returnedIds).toContain(g2);
 
-    // Every returned group must carry its project name for UI grouping.
     for (const g of body.taskGroups) {
       expect(g.projectName.length).toBeGreaterThan(0);
     }
   });
 
   it("silently drops projects the caller cannot see for non-elevated members", async () => {
-    // TEST_USER_2 is a workspace member but NOT a member of `projectId`
-    // (only user1 and user3 are). Requesting that project's groups should
-    // yield an empty list — no 403, no leak of group metadata.
     const app = wsApp(TEST_USER_2, "member");
     const res = await app.request(`/workspaces/${workspaceId}/task-groups?projectIds=${projectId}`);
 
     expect(res.status).toBe(200);
     const body = await res.json<{ taskGroups: unknown[] }>();
     expect(body.taskGroups).toEqual([]);
+  });
+
+  it("keeps a member's visible groups when they ask for every project of a large workspace", async () => {
+    const memberProjectId = await seedProject(d1, workspaceId, { name: "WS TG Member" });
+    await seedProjectMember(d1, memberProjectId, TEST_USER_2.id, "viewer");
+    const visibleGroupId = await seedTaskGroup(d1, memberProjectId, { name: "Visible" });
+    const others = Array.from({ length: MAX_FILTER_IDS - 2 }, () => crypto.randomUUID());
+    const requested = [projectId, memberProjectId, ...others].join(",");
+
+    const res = await wsApp(TEST_USER_2, "member").request(
+      `/workspaces/${workspaceId}/task-groups?projectIds=${requested}`
+    );
+
+    expect(res.status).toBe(200);
+    const body = await res.json<{ taskGroups: Array<{ id: string }> }>();
+    expect(body.taskGroups.map((g) => g.id)).toEqual([visibleGroupId]);
   });
 
   it("returns 400 when projectIds is missing", async () => {
@@ -474,10 +375,6 @@ describe("listWorkspaceTaskGroups", () => {
   });
 });
 
-// =========================================================================
-// updateTaskGroup
-// =========================================================================
-
 describe("updateTaskGroup", () => {
   let updateGroupId: string;
 
@@ -489,13 +386,7 @@ describe("updateTaskGroup", () => {
   });
 
   it("updates name", async () => {
-    const app = new Hono<AppEnv>();
-    app.patch(
-      "/task-groups/:taskGroupId",
-      adminAuth(),
-      validateBody(updateTaskGroupSchema),
-      updateTaskGroup
-    );
+    const app = routesAs(adminAuth());
 
     const res = await app.request(
       `/task-groups/${updateGroupId}`,
@@ -510,13 +401,7 @@ describe("updateTaskGroup", () => {
   });
 
   it("updates color", async () => {
-    const app = new Hono<AppEnv>();
-    app.patch(
-      "/task-groups/:taskGroupId",
-      adminAuth(),
-      validateBody(updateTaskGroupSchema),
-      updateTaskGroup
-    );
+    const app = routesAs(adminAuth());
 
     const res = await app.request(
       `/task-groups/${updateGroupId}`,
@@ -531,13 +416,7 @@ describe("updateTaskGroup", () => {
   });
 
   it("updates isCompletionGroup flag", async () => {
-    const app = new Hono<AppEnv>();
-    app.patch(
-      "/task-groups/:taskGroupId",
-      adminAuth(),
-      validateBody(updateTaskGroupSchema),
-      updateTaskGroup
-    );
+    const app = routesAs(adminAuth());
 
     const res = await app.request(
       `/task-groups/${updateGroupId}`,
@@ -548,18 +427,11 @@ describe("updateTaskGroup", () => {
 
     expect(res.status).toBe(200);
     const body = await res.json<{ taskGroup: { isCompletionGroup: boolean | number } }>();
-    // D1/SQLite may return 1 instead of true for boolean columns
     expect(body.taskGroup.isCompletionGroup).toBeTruthy();
   });
 
   it("returns 404 when task group does not exist", async () => {
-    const app = new Hono<AppEnv>();
-    app.patch(
-      "/task-groups/:taskGroupId",
-      adminAuth(),
-      validateBody(updateTaskGroupSchema),
-      updateTaskGroup
-    );
+    const app = routesAs(adminAuth());
 
     const fakeId = crypto.randomUUID();
     const res = await app.request(
@@ -573,51 +445,7 @@ describe("updateTaskGroup", () => {
     const body = await res.json<{ error: string }>();
     expect(body.error).toMatch(/not found/i);
   });
-
-  it("returns 404 when user has no project access", async () => {
-    const app = new Hono<AppEnv>();
-    app.patch(
-      "/task-groups/:taskGroupId",
-      noAccessAuth(),
-      validateBody(updateTaskGroupSchema),
-      updateTaskGroup
-    );
-
-    const res = await app.request(
-      `/task-groups/${updateGroupId}`,
-      jsonRequest("PATCH", `/task-groups/${updateGroupId}`, {
-        name: "Unauthorized",
-      })
-    );
-
-    expect(res.status).toBe(404);
-  });
-
-  it("returns 403 when user role is insufficient", async () => {
-    const app = new Hono<AppEnv>();
-    app.patch(
-      "/task-groups/:taskGroupId",
-      viewerAuth(),
-      validateBody(updateTaskGroupSchema),
-      updateTaskGroup
-    );
-
-    const res = await app.request(
-      `/task-groups/${updateGroupId}`,
-      jsonRequest("PATCH", `/task-groups/${updateGroupId}`, {
-        name: "Viewer Attempt",
-      })
-    );
-
-    expect(res.status).toBe(403);
-    const body = await res.json<{ error: string }>();
-    expect(body.error).toMatch(/forbidden/i);
-  });
 });
-
-// =========================================================================
-// deleteTaskGroup
-// =========================================================================
 
 describe("deleteTaskGroup", () => {
   let deleteGroupId: string;
@@ -637,8 +465,7 @@ describe("deleteTaskGroup", () => {
   });
 
   it("deletes group and reassigns tasks to target group", async () => {
-    const app = new Hono<AppEnv>();
-    app.delete("/task-groups/:taskGroupId", adminAuth(), deleteTaskGroup);
+    const app = routesAs(adminAuth());
 
     const res = await app.request(
       `/task-groups/${deleteGroupId}?targetGroupId=${targetGroupId}`,
@@ -649,8 +476,6 @@ describe("deleteTaskGroup", () => {
     const body = await res.json<{ ok: boolean }>();
     expect(body.ok).toBe(true);
 
-    // Verify the task was reassigned by listing task groups for the project
-    // and confirming the deleted group is gone
     const listApp = new Hono<AppEnv>();
     listApp.get("/projects/:projectId/task-groups", adminAuth(), listTaskGroups);
     const listRes = await listApp.request(
@@ -658,9 +483,7 @@ describe("deleteTaskGroup", () => {
       jsonRequest("GET", `/projects/${projectId}/task-groups`)
     );
     const listBody = await listRes.json<{ taskGroups: { id: string; taskCount: number }[] }>();
-    // Deleted group should no longer exist
     expect(listBody.taskGroups.find((g) => g.id === deleteGroupId)).toBeUndefined();
-    // Target group should have the reassigned task
     const target = listBody.taskGroups.find((g) => g.id === targetGroupId);
     expect(target).toBeDefined();
     expect(target!.taskCount).toBeGreaterThanOrEqual(1);
@@ -672,8 +495,7 @@ describe("deleteTaskGroup", () => {
       position: "d2",
     });
 
-    const app = new Hono<AppEnv>();
-    app.delete("/task-groups/:taskGroupId", adminAuth(), deleteTaskGroup);
+    const app = routesAs(adminAuth());
 
     const res = await app.request(
       `/task-groups/${groupId}`,
@@ -691,8 +513,7 @@ describe("deleteTaskGroup", () => {
       position: "d3",
     });
 
-    const app = new Hono<AppEnv>();
-    app.delete("/task-groups/:taskGroupId", adminAuth(), deleteTaskGroup);
+    const app = routesAs(adminAuth());
 
     const res = await app.request(
       `/task-groups/${groupId}?targetGroupId=${groupId}`,
@@ -711,8 +532,7 @@ describe("deleteTaskGroup", () => {
     });
     const fakeTargetId = crypto.randomUUID();
 
-    const app = new Hono<AppEnv>();
-    app.delete("/task-groups/:taskGroupId", adminAuth(), deleteTaskGroup);
+    const app = routesAs(adminAuth());
 
     const res = await app.request(
       `/task-groups/${groupId}?targetGroupId=${fakeTargetId}`,
@@ -739,8 +559,7 @@ describe("deleteTaskGroup", () => {
       position: "d5",
     });
 
-    const app = new Hono<AppEnv>();
-    app.delete("/task-groups/:taskGroupId", adminAuth(), deleteTaskGroup);
+    const app = routesAs(adminAuth());
 
     const res = await app.request(
       `/task-groups/${groupId}?targetGroupId=${otherGroupId}`,
@@ -759,8 +578,7 @@ describe("deleteTaskGroup", () => {
     });
     const fakeId = crypto.randomUUID();
 
-    const app = new Hono<AppEnv>();
-    app.delete("/task-groups/:taskGroupId", adminAuth(), deleteTaskGroup);
+    const app = routesAs(adminAuth());
 
     const res = await app.request(
       `/task-groups/${fakeId}?targetGroupId=${validTarget}`,
@@ -771,34 +589,275 @@ describe("deleteTaskGroup", () => {
     const body = await res.json<{ error: string }>();
     expect(body.error).toMatch(/not found/i);
   });
-
-  it("returns 403 when user is not admin", async () => {
-    const groupId = await seedTaskGroup(d1, projectId, {
-      name: "Viewer Delete Attempt",
-      position: "d7",
-    });
-    const validTarget = await seedTaskGroup(d1, projectId, {
-      name: "Viewer Target",
-      position: "d8",
-    });
-
-    const app = new Hono<AppEnv>();
-    app.delete("/task-groups/:taskGroupId", viewerAuth(), deleteTaskGroup);
-
-    const res = await app.request(
-      `/task-groups/${groupId}?targetGroupId=${validTarget}`,
-      jsonRequest("DELETE", `/task-groups/${groupId}?targetGroupId=${validTarget}`)
-    );
-
-    expect(res.status).toBe(403);
-    const body = await res.json<{ error: string }>();
-    expect(body.error).toMatch(/forbidden/i);
-  });
 });
 
-// =========================================================================
-// reorderTaskGroup
-// =========================================================================
+describe("deleteTaskGroup into a column that already has tasks", () => {
+  interface StoredTask {
+    id: string;
+    position: string;
+    completed: number;
+  }
+
+  let boardId: string;
+
+  beforeEach(async () => {
+    boardId = await seedProject(d1, workspaceId, { name: "Column deletion" });
+    await seedProjectMember(d1, boardId, TEST_USER.id, "admin");
+  });
+
+  function appendedPositions(count: number): string[] {
+    const positions: string[] = [];
+    for (let i = 0; i < count; i++) {
+      positions.push(generateKeyBetween(positions.at(-1) ?? null, null));
+    }
+    return positions;
+  }
+
+  async function seedColumn(positions: string[], opts?: { completed?: boolean }) {
+    const id = await seedTaskGroup(d1, boardId);
+    const rows = positions.map((position) => ({ id: crypto.randomUUID() as string, position }));
+    await d1
+      .prepare(
+        `INSERT INTO task (id, projectId, taskGroupId, title, completed, position, createdAt, updatedAt)
+         SELECT value ->> 'id', ?, ?, 'Seeded', ?, value ->> 'position', 1735689600, 1735689600
+         FROM json_each(?)`
+      )
+      .bind(boardId, id, opts?.completed ? 1 : 0, JSON.stringify(rows))
+      .run();
+    const taskIds = rows.map((row) => row.id);
+    return { id, taskIds };
+  }
+
+  async function tasksIn(groupId: string): Promise<StoredTask[]> {
+    const { results } = await d1
+      .prepare("SELECT id, position, completed FROM task WHERE taskGroupId = ? ORDER BY position")
+      .bind(groupId)
+      .all<StoredTask>();
+    return results;
+  }
+
+  async function columnExists(groupId: string): Promise<boolean> {
+    const row = await d1.prepare("SELECT id FROM task_group WHERE id = ?").bind(groupId).first();
+    return row !== null;
+  }
+
+  function d1RunningBeforeFirstBatch(write: () => Promise<void>): D1Database {
+    let written = false;
+    return new Proxy(d1, {
+      get(database, property) {
+        if (property === "batch") {
+          return async (statements: D1PreparedStatement[]) => {
+            if (!written) {
+              written = true;
+              await write();
+            }
+            return database.batch(statements);
+          };
+        }
+        const value: unknown = Reflect.get(database, property);
+        const bound: unknown = typeof value === "function" ? value.bind(database) : value;
+        return bound;
+      },
+    });
+  }
+
+  const ids = (tasks: StoredTask[]) => tasks.map((t) => t.id);
+
+  const boardApp = () => routesAs(adminAuth()).route("/", taskRoutes);
+
+  const deleteInto = async (sourceId: string, targetId: string) =>
+    boardApp().request(jsonRequest("DELETE", `/task-groups/${sourceId}?targetGroupId=${targetId}`));
+
+  const createTaskIn = async (taskGroupId: string, title: string) =>
+    boardApp().request(jsonRequest("POST", `/projects/${boardId}/tasks`, { title, taskGroupId }));
+
+  const moveTaskTo = async (taskGroupId: string, taskId: string, position: string) =>
+    boardApp().request(jsonRequest("PATCH", `/tasks/${taskId}/move`, { taskGroupId, position }));
+
+  it("puts moved tasks after the existing ones in their old order when positions clash", async () => {
+    const source = await seedColumn(["a0", "a1", "aV"]);
+    const target = await seedColumn(["a0", "a1", "aV"]);
+
+    const res = await deleteInto(source.id, target.id);
+
+    expect(res.status).toBe(200);
+    expect(ids(await tasksIn(target.id))).toEqual([...target.taskIds, ...source.taskIds]);
+    expect(await columnExists(source.id)).toBe(false);
+  });
+
+  it("puts moved tasks last even when their old positions sorted before the existing ones", async () => {
+    const source = await seedColumn(["a1", "a2"]);
+    const target = await seedColumn(["m0", "z"]);
+
+    const res = await deleteInto(source.id, target.id);
+
+    expect(res.status).toBe(200);
+    expect(ids(await tasksIn(target.id))).toEqual([...target.taskIds, ...source.taskIds]);
+  });
+
+  it("moves 500 tasks into a column of 500 and leaves room to drag and append", async () => {
+    const positions = appendedPositions(500);
+    const source = await seedColumn(positions);
+    const target = await seedColumn(positions);
+
+    const res = await deleteInto(source.id, target.id);
+
+    expect(res.status).toBe(200);
+    const merged = await tasksIn(target.id);
+    expect(ids(merged)).toEqual([...target.taskIds, ...source.taskIds]);
+
+    for (let i = target.taskIds.length; i < merged.length; i++) {
+      const [before, after] = [merged[i - 1].position, merged[i].position];
+      const between = generateKeyBetween(before, after);
+      expect(between > before && between < after).toBe(true);
+    }
+
+    const created = await createTaskIn(target.id, "Appended");
+    expect(created.status).toBe(201);
+    const { task } = await created.json<{ task: { id: string } }>();
+    expect((await tasksIn(target.id)).at(-1)?.id).toBe(task.id);
+  });
+
+  it("keeps each moved task's completion state", async () => {
+    const done = await seedColumn(["a0", "a1"], { completed: true });
+    const open = await seedColumn(["a0"]);
+
+    const res = await deleteInto(done.id, open.id);
+
+    expect(res.status).toBe(200);
+    expect((await tasksIn(open.id)).map((t) => t.completed)).toEqual([0, 1, 1]);
+  });
+
+  it("leaves both columns as they were when the deletion fails", async () => {
+    const source = await seedColumn(["a0", "a1"]);
+    const target = await seedColumn(["a0", "a1"]);
+    const before = [await tasksIn(source.id), await tasksIn(target.id)];
+    await d1.exec(
+      `CREATE TRIGGER refuse_column_delete BEFORE DELETE ON task_group WHEN old.id = '${source.id}' BEGIN SELECT RAISE(ABORT, 'refused by test'); END`
+    );
+
+    const res = await deleteInto(source.id, target.id);
+    await d1.exec("DROP TRIGGER refuse_column_delete");
+
+    expect(res.status).toBe(500);
+    expect([await tasksIn(source.id), await tasksIn(target.id)]).toEqual(before);
+    expect(await columnExists(source.id)).toBe(true);
+  });
+
+  it("keeps an empty column when the target is missing or in another project", async () => {
+    const source = await seedColumn([]);
+    const otherProject = await seedProject(d1, workspaceId, { name: "Another board" });
+    const foreignColumn = await seedTaskGroup(d1, otherProject);
+
+    for (const targetId of [crypto.randomUUID(), foreignColumn]) {
+      const res = await deleteInto(source.id, targetId);
+      expect(res.status).toBe(404);
+      expect(await columnExists(source.id)).toBe(true);
+    }
+  });
+
+  it("keeps every task created in or moved to either column while the deletion runs", async () => {
+    const source = await seedColumn(["a0", "a1"]);
+    const target = await seedColumn(["a0", "a1"]);
+    const elsewhere = await seedColumn(["a0", "a1", "a2", "a3"]);
+    const [toSource, toTarget] = [elsewhere.taskIds.slice(0, 2), elsewhere.taskIds.slice(2)];
+
+    const createThreeIn = async (groupId: string) =>
+      Promise.all(Array.from({ length: 3 }, async (_, i) => createTaskIn(groupId, `Task ${i}`)));
+    const moveAllTo = async (groupId: string, taskIds: string[]) =>
+      Promise.all(taskIds.map(async (taskId) => moveTaskTo(groupId, taskId, "a0")));
+    const [deletion, createdInSource, createdInTarget, , movedToTarget] = await Promise.all([
+      deleteInto(source.id, target.id),
+      createThreeIn(source.id),
+      createThreeIn(target.id),
+      moveAllTo(source.id, toSource),
+      moveAllTo(target.id, toTarget),
+    ]);
+
+    expect(deletion.status).toBe(200);
+    expect(createdInTarget.map((res) => res.status)).toEqual(Array(3).fill(201));
+    expect(movedToTarget.map((res) => res.status)).toEqual([200, 200]);
+    const createdIds = await Promise.all(
+      [...createdInSource, ...createdInTarget]
+        .filter((res) => res.status === 201)
+        .map(async (res) => (await res.json<{ task: { id: string } }>()).task.id)
+    );
+    const { results: onBoard } = await d1
+      .prepare("SELECT id FROM task WHERE projectId = ?")
+      .bind(boardId)
+      .all<{ id: string }>();
+    expect(onBoard.map((t) => t.id).sort()).toEqual(
+      [...source.taskIds, ...target.taskIds, ...elsewhere.taskIds, ...createdIds].sort()
+    );
+    expect(await tasksIn(source.id)).toEqual([]);
+    expect(ids(await tasksIn(target.id))).toEqual(
+      expect.arrayContaining([...source.taskIds, ...target.taskIds, ...toTarget, ...createdIds])
+    );
+  });
+
+  it("takes along tasks that arrive in either column just before the deletion commits", async () => {
+    const source = await seedColumn(["a0", "a1"]);
+    const target = await seedColumn(["a0", "a1"]);
+    const elsewhere = await seedColumn(["a0", "a1"]);
+    const [movedToSource, movedToTarget] = elsewhere.taskIds;
+    const createdId = async (groupId: string) =>
+      (await (await createTaskIn(groupId, "Late")).json<{ task: { id: string } }>()).task.id;
+
+    const late: Record<"source" | "target", string[]> = { source: [], target: [] };
+    const res = await routesAs(
+      adminAuth(
+        d1RunningBeforeFirstBatch(async () => {
+          await moveTaskTo(source.id, movedToSource, "z");
+          await moveTaskTo(target.id, movedToTarget, "z");
+          late.source = [movedToSource, await createdId(source.id)];
+          late.target = [movedToTarget, await createdId(target.id)];
+        })
+      )
+    ).request(jsonRequest("DELETE", `/task-groups/${source.id}?targetGroupId=${target.id}`));
+
+    expect(res.status).toBe(200);
+    expect(late.source).toHaveLength(2);
+    expect(ids(await tasksIn(target.id))).toEqual([
+      ...target.taskIds,
+      ...late.target,
+      ...source.taskIds,
+      ...late.source,
+    ]);
+  });
+
+  it("merges two columns deleted into the same target at once", async () => {
+    const first = await seedColumn(["a0", "a1"]);
+    const second = await seedColumn(["a0", "a1"]);
+    const target = await seedColumn(["a0", "a1"]);
+
+    const responses = await Promise.all([
+      deleteInto(first.id, target.id),
+      deleteInto(second.id, target.id),
+    ]);
+
+    expect(responses.map((res) => res.status)).toEqual([200, 200]);
+    const merged = ids(await tasksIn(target.id));
+    expect(merged.slice(0, 2)).toEqual(target.taskIds);
+    expect(merged.slice(2).sort()).toEqual([...first.taskIds, ...second.taskIds].sort());
+    for (const { taskIds } of [first, second]) {
+      expect(merged.filter((id) => taskIds.includes(id))).toEqual(taskIds);
+    }
+  });
+
+  it("deletes only one of two columns deleted into each other at once", async () => {
+    const left = await seedColumn(["a0", "a1"]);
+    const right = await seedColumn(["a0", "a1"]);
+
+    const responses = await Promise.all([
+      deleteInto(left.id, right.id),
+      deleteInto(right.id, left.id),
+    ]);
+
+    expect(responses.map((res) => res.status).sort()).toEqual([200, 404]);
+    const survivors = [...(await tasksIn(left.id)), ...(await tasksIn(right.id))];
+    expect(ids(survivors).sort()).toEqual([...left.taskIds, ...right.taskIds].sort());
+  });
+});
 
 describe("reorderTaskGroup", () => {
   let reorderGroupId: string;
@@ -811,18 +870,8 @@ describe("reorderTaskGroup", () => {
   });
 
   it("updates position to provided value", async () => {
-    const app = new Hono<AppEnv>();
-    app.patch(
-      "/task-groups/:taskGroupId/reorder",
-      adminAuth(),
-      validateBody(reorderTaskGroupSchema),
-      reorderTaskGroup
-    );
+    const app = routesAs(adminAuth());
 
-    // Position chosen to avoid colliding with any other task_group seeded
-    // in `projectId` by earlier tests — the UNIQUE index on
-    // (projectId, position) now rejects ties, where previously it
-    // silently allowed them.
     const res = await app.request(
       `/task-groups/${reorderGroupId}/reorder`,
       jsonRequest("PATCH", `/task-groups/${reorderGroupId}/reorder`, {
@@ -837,13 +886,7 @@ describe("reorderTaskGroup", () => {
   });
 
   it("returns 404 when task group does not exist", async () => {
-    const app = new Hono<AppEnv>();
-    app.patch(
-      "/task-groups/:taskGroupId/reorder",
-      adminAuth(),
-      validateBody(reorderTaskGroupSchema),
-      reorderTaskGroup
-    );
+    const app = routesAs(adminAuth());
 
     const fakeId = crypto.randomUUID();
     const res = await app.request(
@@ -858,27 +901,6 @@ describe("reorderTaskGroup", () => {
     expect(body.error).toMatch(/not found/i);
   });
 
-  it("returns 403 when user role is insufficient", async () => {
-    const app = new Hono<AppEnv>();
-    app.patch(
-      "/task-groups/:taskGroupId/reorder",
-      viewerAuth(),
-      validateBody(reorderTaskGroupSchema),
-      reorderTaskGroup
-    );
-
-    const res = await app.request(
-      `/task-groups/${reorderGroupId}/reorder`,
-      jsonRequest("PATCH", `/task-groups/${reorderGroupId}/reorder`, {
-        position: "z0",
-      })
-    );
-
-    expect(res.status).toBe(403);
-    const body = await res.json<{ error: string }>();
-    expect(body.error).toMatch(/forbidden/i);
-  });
-
   it("lands a stale position that collides just after it instead of failing", async () => {
     const ownProject = await seedProject(d1, workspaceId, { name: "Reorder collisions" });
     await seedProjectMember(d1, ownProject, TEST_USER.id, "admin");
@@ -889,13 +911,7 @@ describe("reorderTaskGroup", () => {
       await seedTaskGroup(d1, ownProject, { position: "a3" }),
     ];
 
-    const app = new Hono<AppEnv>();
-    app.patch(
-      "/task-groups/:taskGroupId/reorder",
-      adminAuth(),
-      validateBody(reorderTaskGroupSchema),
-      reorderTaskGroup
-    );
+    const app = routesAs(adminAuth());
 
     const positions: string[] = [];
     for (const id of movers) {

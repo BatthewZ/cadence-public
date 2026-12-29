@@ -1,12 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for task activity cleanup.
- *
- * Uses a real in-memory D1 database (via Miniflare) so the batched delete
- * logic, time-based retention, and per-task cap policies are exercised against
- * actual SQL. The task_activity table is the fastest-growing table in active
- * projects — regressions here silently break background maintenance.
- */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
@@ -22,10 +14,6 @@ import {
   TEST_USER,
 } from "../test-utils";
 import { cleanupTaskActivity } from "./task-activity-cleanup";
-
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -54,10 +42,6 @@ afterAll(async () => {
   await dispose();
 });
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function daysAgo(days: number): Date {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 }
@@ -68,10 +52,6 @@ async function countActivities(): Promise<number> {
     .first<{ cnt: number }>();
   return result?.cnt ?? 0;
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 describe("cleanupTaskActivity", () => {
   beforeEach(async () => {
@@ -101,15 +81,12 @@ describe("cleanupTaskActivity", () => {
   });
 
   it("enforces per-task cap of 500 records", { timeout: 30_000 }, async () => {
-    // Seed 510 recent records for one task
-    // Use a fixed base timestamp so second-resolution flooring doesn't create
-    // duplicate createdAt values when Date.now() drifts across a second boundary.
     const base = Date.now();
     const promises: Promise<string>[] = [];
     for (let i = 0; i < 510; i++) {
       promises.push(
         seedTaskActivity(d1, taskId, TEST_USER.id, {
-          createdAt: new Date(base - i * 1000), // spread across seconds
+          createdAt: new Date(base - i * 1000),
         })
       );
     }
@@ -122,7 +99,6 @@ describe("cleanupTaskActivity", () => {
   });
 
   it("only trims overflowing tasks, leaves others alone", { timeout: 30_000 }, async () => {
-    // Task 1: 510 records (over cap)
     const base = Date.now();
     const promises: Promise<string>[] = [];
     for (let i = 0; i < 510; i++) {
@@ -132,7 +108,6 @@ describe("cleanupTaskActivity", () => {
         })
       );
     }
-    // Task 2: 10 records (under cap)
     for (let i = 0; i < 10; i++) {
       promises.push(
         seedTaskActivity(d1, taskId2, TEST_USER.id, {
@@ -145,7 +120,20 @@ describe("cleanupTaskActivity", () => {
     const deleted = await cleanupTaskActivity(db);
 
     expect(deleted).toBe(10);
-    expect(await countActivities()).toBe(510); // 500 + 10
+    expect(await countActivities()).toBe(510);
+  });
+
+  it("holds the cap when every record shares one timestamp", async () => {
+    const createdAt = Math.floor(daysAgo(1).getTime() / 1000);
+    const insert = d1.prepare(
+      "INSERT INTO task_activity (id, taskId, action, createdAt) VALUES (?, ?, 'updated', ?)"
+    );
+    await d1.batch(
+      Array.from({ length: 650 }, (_, i) => insert.bind(`tied-${i}`, taskId, createdAt))
+    );
+
+    expect(await cleanupTaskActivity(db)).toBe(150);
+    expect(await countActivities()).toBe(500);
   });
 
   it("handles empty table", async () => {
@@ -172,7 +160,6 @@ describe("cleanupTaskActivity", () => {
   });
 
   it("time-based cleanup reduces count below cap threshold", { timeout: 30_000 }, async () => {
-    // 600 total: 200 are >90 days old, 400 are recent
     const base = Date.now();
     const promises: Promise<string>[] = [];
     for (let i = 0; i < 200; i++) {
@@ -193,7 +180,6 @@ describe("cleanupTaskActivity", () => {
 
     const deleted = await cleanupTaskActivity(db);
 
-    // Time-based removes 200 old ones; remaining 400 is under 500 cap
     expect(deleted).toBe(200);
     expect(await countActivities()).toBe(400);
   });

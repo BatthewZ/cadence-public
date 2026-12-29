@@ -12,12 +12,9 @@ Foundation for the starter kit UI primitives. Every visual value in the system f
 - [Shadows](./shadows.md) -- elevation/shadow tokens (sm, md, lg)
 - [Transitions](./transitions.md) -- interaction transition duration tokens
 - [Motion Tokens](./motion.md) -- animation durations, easing curves, distances, and scale factors
-- [Overlay Tokens](./overlays.md) -- scrims, gradients, and backdrop blur tokens
-- [Media Tokens](./media.md) -- aspect ratios, hover effects, and carousel tokens
 - [Theming](./theming.md) -- how theming works, creating themes, and built-in theme reference
 - [Utilities](./utilities.md) -- the `cn()` utility function for class merging
 - [Animations](./animations.md) -- built-in animation keyframes
-- [Design Rules](./rules.md) -- coding standards, accessibility, component patterns, and organization
 
 # Design Rules
 
@@ -53,11 +50,4 @@ Use [Lucide React](https://lucide.dev/icons/) for all icons.
 
 ### Component organization
 
-| Directory                       | Contents                                                                                                |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `src/web/components/ui/`        | UI primitives (Button, Card, Badge, etc.) and display components (MediaCard, Hero, Carousel, etc.)      |
-| `src/web/components/layout/`    | Layout primitives (Stack, Row, Container, Spacer, Divider)                                              |
-| `src/web/components/form/`      | Form components (Input, Field, Select, Checkbox, etc.)                                                  |
-| `src/web/components/animation/` | Animation primitives (ScrollReveal, Stagger, AnimatePresence, etc.)                                     |
-| `src/web/components/auth/`      | Auth page wrappers (AuthForm — shared form scaffold for Login, Register, ForgotPassword, ResetPassword) |
-| `src/web/components/guards/`    | Route guards (AuthGuard, GuestGuard)                                                                    |
+Primitives go in `ui/`, `layout/`, `form/` or `animation/` under `src/web/components/`, and know nothing about Cadence. Anything that does goes with its feature. See [Folder Structure](../architecture/folder-structure.md).

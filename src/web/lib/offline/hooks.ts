@@ -1,14 +1,13 @@
 import { onlineManager } from "@tanstack/react-query";
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 import type { Outbox, Refusal, SyncStatus } from "./outbox";
 import type { QueuedWrite } from "./perform-write";
-import { activeOutbox, subscribeRuntime } from "./runtime";
+import { activeOutbox, isStorageOff, subscribeRuntime } from "./runtime";
 
 const subscribeOnline = (listener: () => void) => onlineManager.subscribe(listener);
 const getOnline = () => onlineManager.isOnline();
 
-/** Whether the browser reports a connection. Online-only controls disable themselves on false. */
 export function useOnline(): boolean {
   return useSyncExternalStore(subscribeOnline, getOnline, getOnline);
 }
@@ -19,12 +18,12 @@ const OFF: SyncStatus = {
   sending: 0,
   state: "idle",
   blockedReason: null,
+  heldUntil: null,
   nextRetryAt: null,
   lastError: null,
 };
 
-/** Keeps `attach` subscribed to whichever outbox is active, re-attaching each time the runtime changes. */
-function followActiveOutbox(
+export function followActiveOutbox(
   attach: (outbox: Outbox) => () => void,
   onRuntimeChange?: () => void
 ): () => void {
@@ -50,12 +49,14 @@ function subscribeStatus(listener: () => void): () => void {
 
 const getStatus = () => activeOutbox()?.getStatus() ?? OFF;
 
-/** The write queue's state for the sync badge; a quiet idle state when offline mode is off. */
 export function useSyncStatus(): SyncStatus {
   return useSyncExternalStore(subscribeStatus, getStatus, getStatus);
 }
 
-/** The queued writes, oldest first, re-read whenever the queue changes. */
+export function useStorageIsOff(): boolean {
+  return useSyncExternalStore(subscribeRuntime, isStorageOff, isStorageOff);
+}
+
 export function useQueuedWrites(): QueuedWrite[] {
   const status = useSyncStatus();
   const [writes, setWrites] = useState<QueuedWrite[]>([]);
@@ -63,9 +64,14 @@ export function useQueuedWrites(): QueuedWrite[] {
   useEffect(() => {
     if (!outbox) return;
     let cancelled = false;
-    void outbox.list().then((rows) => {
-      if (!cancelled) setWrites(rows);
-    });
+    outbox.list().then(
+      (rows) => {
+        if (!cancelled) setWrites(rows);
+      },
+      (error: unknown) => {
+        if (!cancelled) console.error("[offline] couldn't list the queued changes", error);
+      }
+    );
     return () => {
       cancelled = true;
     };
@@ -73,13 +79,24 @@ export function useQueuedWrites(): QueuedWrite[] {
   return outbox ? writes : [];
 }
 
-export function useSyncActions(): { retry: () => void; discard: (id: number) => void } {
-  const retry = useCallback(() => void activeOutbox()?.retry(), []);
-  const discard = useCallback((id: number) => void activeOutbox()?.discard(id), []);
-  return { retry, discard };
+export interface SyncActions {
+  retry: () => void;
+  discard: (id: number) => void;
+  sendHeld: () => void;
+  discardHeld: () => void;
 }
 
-/** Calls `onRefusal` for each queued write the server refuses while this component is mounted. */
+const SYNC_ACTIONS: SyncActions = {
+  retry: () => void activeOutbox()?.retry(),
+  discard: (id) => void activeOutbox()?.discard(id),
+  sendHeld: () => activeOutbox()?.sendHeld(),
+  discardHeld: () => void activeOutbox()?.discardHeld(),
+};
+
+export function useSyncActions(): SyncActions {
+  return SYNC_ACTIONS;
+}
+
 export function useSyncRefusals(onRefusal: (refusal: Refusal) => void): void {
   useEffect(() => followActiveOutbox((outbox) => outbox.subscribeRefusals(onRefusal)), [onRefusal]);
 }

@@ -66,7 +66,8 @@ export interface ProjectDashboardData {
 export function useProjectDashboard(projectId: string) {
   return useQuery({
     queryKey: queryKeys.projects.dashboard(projectId),
-    queryFn: () => api.get<ProjectDashboardData>(`/api/projects/${projectId}/dashboard`),
+    queryFn: ({ signal }) =>
+      api.get<ProjectDashboardData>(`/api/projects/${projectId}/dashboard`, { signal }),
     staleTime: 30_000,
   });
 }

@@ -66,7 +66,7 @@ export const Toast = forwardRef<HTMLDivElement, ToastProps>(function Toast(
             action.onClick();
             onDismiss();
           }}
-          className="shrink-0 self-center rounded px-r4 py-r6 text-label-2 font-semibold underline underline-offset-2 opacity-90 transition-opacity hover:opacity-100"
+          className="shrink-0 self-center rounded px-r4 py-r6 font-semibold underline underline-offset-2 opacity-90 transition-opacity hover:opacity-100"
         >
           {action.label}
         </button>

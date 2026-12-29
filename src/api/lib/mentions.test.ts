@@ -1,12 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for parseMentions.
- *
- * Uses a real in-memory D1 database (via Miniflare) so the mention resolution
- * logic — including the project member JOIN and case-insensitive name matching —
- * is exercised against actual SQL. Mention parsing drives notification delivery,
- * so regressions here cause silent notification failures or spurious pings.
- */
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -22,10 +14,6 @@ import {
   TEST_USER_2,
 } from "../test-utils";
 import { parseMentions } from "./mentions";
-
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -58,8 +46,6 @@ beforeAll(async () => {
   d1 = result.d1;
   dispose = result.dispose;
 
-  // Seed users — seedUser only accepts TEST_USER / TEST_USER_2, so seed
-  // custom users via raw SQL to avoid type narrowing issues.
   await seedUser(d1, TEST_USER);
   await seedUser(d1, TEST_USER_2);
   for (const u of [USER_BEN, USER_ALICE]) {
@@ -79,23 +65,18 @@ beforeAll(async () => {
       .run();
   }
 
-  // Create workspace and projects
   workspaceId = await seedWorkspace(d1, TEST_USER.id);
   projectId = await seedProject(d1, workspaceId, { name: "Mentions Project" });
   emptyProjectId = await seedProject(d1, workspaceId, { name: "Empty Project" });
 
-  // Add workspace members
   await seedWorkspaceMember(d1, workspaceId, TEST_USER_2.id, "member");
   await seedWorkspaceMember(d1, workspaceId, USER_BEN.id, "member");
   await seedWorkspaceMember(d1, workspaceId, USER_ALICE.id, "member");
 
-  // Add project members to the main project
   await seedProjectMember(d1, projectId, TEST_USER.id, "admin");
   await seedProjectMember(d1, projectId, TEST_USER_2.id, "member");
   await seedProjectMember(d1, projectId, USER_BEN.id, "member");
   await seedProjectMember(d1, projectId, USER_ALICE.id, "member");
-
-  // emptyProjectId deliberately has no members
 });
 
 afterAll(async () => {
@@ -135,28 +116,24 @@ describe("parseMentions", () => {
 
   it("resolves unquoted mentions against name parts (single word)", async () => {
     const db = createDb(d1);
-    // "Alice" matches the first name part of "Alice Johnson"
     const result = await parseMentions(db, "Hey @Alice can you look at this?", projectId);
     expect(result).toEqual([USER_ALICE.id]);
   });
 
   it("resolves multi-word unquoted mentions when remaining text starts with member name", async () => {
     const db = createDb(d1);
-    // "Ben M" is USER_BEN's full name — the remaining text after @ starts with "Ben M"
     const result = await parseMentions(db, "Hey @Ben M please review", projectId);
     expect(result).toContain(USER_BEN.id);
   });
 
   it("deduplicates resolved user IDs", async () => {
     const db = createDb(d1);
-    // Mention the same user twice: once quoted, once unquoted
     const result = await parseMentions(db, '@"Alice Johnson" and also @Alice', projectId);
     expect(result).toEqual([USER_ALICE.id]);
   });
 
   it("does not resolve mentions for non-members", async () => {
     const db = createDb(d1);
-    // "NonExistent Person" is not a project member
     const result = await parseMentions(db, '@"NonExistent Person" please help', projectId);
     expect(result).toEqual([]);
   });

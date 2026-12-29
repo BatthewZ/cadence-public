@@ -1,8 +1,3 @@
-/* ------------------------------------------------------------------ */
-/*  ProgressBar                                                        */
-/* ------------------------------------------------------------------ */
-
-/* Track (outer container) */
 .progress-bar {
   position: relative;
   width: 100%;
@@ -10,8 +5,6 @@
   background-color: var(--C-SURFACE-1);
   border-radius: var(--RADIUS-FULL);
 }
-
-/* Size variants */
 .progress-bar--sm {
   height: var(--R-SIZE-6);
 }
@@ -23,8 +16,6 @@
 .progress-bar--lg {
   height: var(--R-SIZE-4);
 }
-
-/* Fill (inner bar) */
 .progress-bar__fill {
   height: 100%;
   border-radius: var(--RADIUS-FULL);
@@ -34,8 +25,6 @@
 .progress-bar__fill--no-animate {
   transition: none;
 }
-
-/* Color variants */
 .progress-bar__fill--accent {
   background-color: var(--C-ACCENT);
 }
@@ -51,8 +40,6 @@
 .progress-bar__fill--error {
   background-color: var(--C-STATUS-ERROR);
 }
-
-/* Style variants */
 .progress-bar__fill--gradient {
   background: linear-gradient(90deg, var(--C-ACCENT), var(--C-ACCENT-HOVER));
 }
@@ -67,8 +54,6 @@
   );
   background-size: 200% 100%;
 }
-
-/* Label / Value sub-components */
 .progress-bar__label {
   display: block;
   font-size: var(--BodyText-2);
@@ -87,10 +72,6 @@
   font-variant-numeric: tabular-nums;
   margin-bottom: var(--R-SIZE-6);
 }
-
-/* ------------------------------------------------------------------ */
-/*  Reduced motion                                                     */
-/* ------------------------------------------------------------------ */
 
 @media (prefers-reduced-motion: reduce) {
   .progress-bar__fill {

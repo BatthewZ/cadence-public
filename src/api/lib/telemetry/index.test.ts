@@ -6,10 +6,6 @@ import { createTelemetrySink } from "./index";
 import { NoopSink } from "./noop";
 
 describe("createTelemetrySink", () => {
-  // ---------------------------------------------------------------------------
-  // Explicit TELEMETRY_SINK overrides
-  // ---------------------------------------------------------------------------
-
   it("returns NoopSink when TELEMETRY_SINK is 'noop'", () => {
     const sink = createTelemetrySink({ TELEMETRY_SINK: "noop" });
     expect(sink).toBeInstanceOf(NoopSink);
@@ -20,10 +16,6 @@ describe("createTelemetrySink", () => {
     expect(sink).toBeInstanceOf(ConsoleSink);
   });
 
-  // ---------------------------------------------------------------------------
-  // Auto-detection via ANALYTICS binding
-  // ---------------------------------------------------------------------------
-
   it("returns AnalyticsEngineSink when ANALYTICS binding is provided", () => {
     const mockDataset = {
       writeDataPoint: vi.fn(),
@@ -33,18 +25,10 @@ describe("createTelemetrySink", () => {
     expect(sink).toBeInstanceOf(AnalyticsEngineSink);
   });
 
-  // ---------------------------------------------------------------------------
-  // Fallback
-  // ---------------------------------------------------------------------------
-
   it("returns ConsoleSink as fallback when no bindings are provided", () => {
     const sink = createTelemetrySink({});
     expect(sink).toBeInstanceOf(ConsoleSink);
   });
-
-  // ---------------------------------------------------------------------------
-  // Precedence: TELEMETRY_SINK override wins over ANALYTICS binding
-  // ---------------------------------------------------------------------------
 
   it("TELEMETRY_SINK override takes precedence over ANALYTICS binding", () => {
     const mockDataset = {

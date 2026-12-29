@@ -1,7 +1,3 @@
-/* ------------------------------------------------------------------ */
-/*  Notification bell                                                  */
-/* ------------------------------------------------------------------ */
-
 .notification-bell {
   position: relative;
   display: flex;
@@ -38,12 +34,6 @@
   padding: 0 0.25rem;
   pointer-events: none;
 }
-
-/* ------------------------------------------------------------------ */
-/*  Notification panel                                                 */
-/* ------------------------------------------------------------------ */
-
-/* Override popover's default padding when used for notifications */
 .popover-content:has(.notification-panel) {
   padding: 0;
   border-radius: var(--RADIUS-LG);
@@ -121,10 +111,6 @@
   font-size: 0.8125rem;
   color: var(--C-TEXT-MUTED);
 }
-
-/* ------------------------------------------------------------------ */
-/*  Notification item                                                  */
-/* ------------------------------------------------------------------ */
 
 .notification-item {
   display: flex;
@@ -249,10 +235,6 @@
   opacity: 0.5;
   cursor: default;
 }
-
-/* ------------------------------------------------------------------ */
-/*  Notification panel footer                                          */
-/* ------------------------------------------------------------------ */
 
 .notification-panel-footer {
   flex-shrink: 0;

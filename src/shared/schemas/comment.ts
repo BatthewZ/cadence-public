@@ -1,14 +1,15 @@
 import { z } from "zod";
 
+import { MAX_TEXT_LENGTH } from "../constants/limits";
 import { clientIdSchema } from "./client-id";
 
 export const createCommentSchema = z.object({
   id: clientIdSchema,
-  body: z.string().min(1, "Comment body is required").max(5000),
+  body: z.string().min(1, "Comment body is required").max(MAX_TEXT_LENGTH),
 });
 
 export const updateCommentSchema = z.object({
-  body: z.string().min(1, "Comment body is required").max(5000),
+  body: z.string().min(1, "Comment body is required").max(MAX_TEXT_LENGTH),
 });
 
 export const listCommentsQuerySchema = z.object({

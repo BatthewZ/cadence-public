@@ -11,78 +11,34 @@ Built as a compound component — all sub-components must be used within `<AppSh
 
 ## Hooks
 
-| Hook | Returns | Description |
-| --- | --- | --- |
-| `useAppShell()` | `AppShellContextValue` | Returns the AppShell context. Throws if used outside an `<AppShell>` provider. |
+| Hook                    | Returns                        | Description                                                                                                                                                                                                      |
+| ----------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useAppShell()`         | `AppShellContextValue`         | Returns the AppShell context. Throws if used outside an `<AppShell>` provider.                                                                                                                                   |
 | `useOptionalAppShell()` | `AppShellContextValue \| null` | Returns the AppShell context if available, or `null` when rendered outside an `<AppShell>` provider. Useful for components (e.g. `UserMenu`) that adapt behavior based on whether they're inside a shell layout. |
 
 ---
 
 ## Sub-Components
 
-| Component              | Element    | Description                                           |
-| ---------------------- | ---------- | ----------------------------------------------------- |
-| `AppShell`             | `<div>`    | Root — provides context and CSS Grid container        |
-| `AppShell.Navbar`      | `<header>` | Sticky top bar spanning full width                    |
-| `AppShell.Brand`       | `<div>`    | Logo/title slot inside the navbar                     |
-| `AppShell.NavbarActions` | `<div>`  | Right-aligned actions slot in the navbar              |
-| `AppShell.Toggle`      | `<button>` | Opens/closes sidebar (mobile) or collapses it (desktop) |
-| `AppShell.Sidebar`     | `<aside>`  | Navigation sidebar with mobile drawer support         |
-| `AppShell.SidebarSection` | `<div>` | Group within sidebar, optional title                  |
-| `AppShell.SidebarLink` | `<Link>`   | Navigation link with icon, active state, and tooltip when collapsed |
-| `AppShell.Main`        | `<div>`    | Main content area                                     |
-
----
-
-## Root Props
-
-| Prop                 | Type                        | Default | Description                             |
-| -------------------- | --------------------------- | ------- | --------------------------------------- |
-| `defaultOpen`        | `boolean`                   | `false` | Initial open state (uncontrolled)       |
-| `open`               | `boolean`                   | --      | Controlled open state                   |
-| `onOpenChange`       | `(open: boolean) => void`   | --      | Callback when open state changes        |
-| `defaultCollapsed`   | `boolean`                   | `false` | Initial collapsed state (uncontrolled)  |
-| `collapsed`          | `boolean`                   | --      | Controlled collapsed state              |
-| `onCollapsedChange`  | `(collapsed: boolean) => void` | --   | Callback when collapsed state changes   |
-| `className`          | `string`                    | --      | Additional CSS classes                  |
-| `children`           | `ReactNode`                 | --      | Sub-components                          |
-
-Also accepts all `div` props.
-
-### Open vs Collapsed
-
-- **Open/closed** controls the mobile drawer visibility (toggled by `AppShell.Toggle` on mobile).
-- **Collapsed/expanded** controls the desktop sidebar width: expanded = 260px, collapsed = 64px (icon-only). `AppShell.Toggle` on desktop toggles this.
-
----
-
-## SidebarSection Props
-
-| Prop    | Type     | Default | Description                                   |
-| ------- | -------- | ------- | --------------------------------------------- |
-| `title` | `string` | --      | Optional uppercase section header (hidden when collapsed) |
-
-Also accepts all `div` props.
-
----
-
-## SidebarLink Props
-
-| Prop       | Type         | Default | Description                                    |
-| ---------- | ------------ | ------- | ---------------------------------------------- |
-| `to`       | `string`     | --      | Route path                                     |
-| `icon`     | `LucideIcon` | --      | Lucide icon component (optional)               |
-| `end`      | `boolean`    | --      | When `true`, only matches exactly at `to` (no prefix matching) |
-| `label`    | `string`     | --      | Explicit accessible label. Falls back to `children` when it is a plain string. Ensures the link always has an accessible name even when the sidebar is collapsed and the visible label is hidden. |
-| `children` | `ReactNode`  | --      | Link label (hidden when collapsed; shown as tooltip) |
-
-Also accepts all `a` props (except `href`).
-
-Active state is determined automatically by matching the current pathname against `to`.
+| Component                 | Element    | Description                                                         |
+| ------------------------- | ---------- | ------------------------------------------------------------------- |
+| `AppShell`                | `<div>`    | Root — provides context and CSS Grid container                      |
+| `AppShell.Navbar`         | `<header>` | Sticky top bar spanning full width                                  |
+| `AppShell.Brand`          | `<div>`    | Logo/title slot inside the navbar                                   |
+| `AppShell.NavbarActions`  | `<div>`    | Right-aligned actions slot in the navbar                            |
+| `AppShell.Toggle`         | `<button>` | Opens/closes sidebar (mobile) or collapses it (desktop)             |
+| `AppShell.Sidebar`        | `<aside>`  | Navigation sidebar with mobile drawer support                       |
+| `AppShell.SidebarSection` | `<div>`    | Group within sidebar, optional title                                |
+| `AppShell.SidebarLink`    | `<Link>`   | Navigation link with icon, active state, and tooltip when collapsed |
+| `AppShell.Main`           | `<div>`    | Main content area                                                   |
 
 ---
 
 ## Behavior
+
+`AppShell.Toggle` opens the drawer on mobile, and on desktop narrows the sidebar to icons (260px to 64px).
+
+`AppShell.SidebarLink` marks itself active from the current path. Give it a `label` when its child isn't plain text: that is its accessible name when the sidebar is narrow.
 
 ### Mobile (< 640px)
 
@@ -118,22 +74,22 @@ Sidebar width transition and mobile drawer animations are disabled when `prefers
 
 The component uses plain CSS classes (no Tailwind) in `app-shell.css`:
 
-| Class                             | Purpose                                |
-| --------------------------------- | -------------------------------------- |
-| `.app-shell`                      | CSS Grid root (`auto 1fr` rows/cols)   |
-| `.app-shell-navbar`               | Sticky full-width header               |
-| `.app-shell-brand`                | Brand/logo container                   |
-| `.app-shell-navbar-actions`       | Right-aligned navbar actions           |
-| `.app-shell-toggle`               | Hamburger / collapse button            |
-| `.app-shell-sidebar`              | Desktop inline sidebar                 |
-| `.app-shell-sidebar[data-collapsed]` | Collapsed sidebar (64px)            |
-| `.app-shell-sidebar-section`      | Grouped section within sidebar         |
-| `.app-shell-sidebar-section-title`| Uppercase section heading              |
-| `.app-shell-sidebar-link`         | Navigation link row                    |
-| `.app-shell-sidebar-link[data-active]` | Active link highlight             |
-| `.app-shell-sidebar-mobile`       | Mobile drawer (portal-rendered)        |
-| `.app-shell-scrim`                | Mobile backdrop overlay                |
-| `.app-shell-main`                 | Main content area                      |
+| Class                                  | Purpose                              |
+| -------------------------------------- | ------------------------------------ |
+| `.app-shell`                           | CSS Grid root (`auto 1fr` rows/cols) |
+| `.app-shell-navbar`                    | Sticky full-width header             |
+| `.app-shell-brand`                     | Brand/logo container                 |
+| `.app-shell-navbar-actions`            | Right-aligned navbar actions         |
+| `.app-shell-toggle`                    | Hamburger / collapse button          |
+| `.app-shell-sidebar`                   | Desktop inline sidebar               |
+| `.app-shell-sidebar[data-collapsed]`   | Collapsed sidebar (64px)             |
+| `.app-shell-sidebar-section`           | Grouped section within sidebar       |
+| `.app-shell-sidebar-section-title`     | Uppercase section heading            |
+| `.app-shell-sidebar-link`              | Navigation link row                  |
+| `.app-shell-sidebar-link[data-active]` | Active link highlight                |
+| `.app-shell-sidebar-mobile`            | Mobile drawer (portal-rendered)      |
+| `.app-shell-scrim`                     | Mobile backdrop overlay              |
+| `.app-shell-main`                      | Main content area                    |
 
 Design system tokens used: `--C-SURFACE-*`, `--C-BORDER-*`, `--C-TEXT-*`, `--C-ACCENT`, `--MOTION-*`, `--OVERLAY-SCRIM-COLOR`, `--SHADOW-LG`.
 
@@ -154,7 +110,9 @@ import { Home, Settings } from "lucide-react";
       <Text variant="h6">My App</Text>
     </AppShell.Brand>
     <AppShell.NavbarActions>
-      <Button variant="ghost" size="sm">Sign Out</Button>
+      <Button variant="ghost" size="sm">
+        Sign Out
+      </Button>
     </AppShell.NavbarActions>
   </AppShell.Navbar>
 
@@ -174,7 +132,7 @@ import { Home, Settings } from "lucide-react";
       <p>Page content here.</p>
     </Container>
   </AppShell.Main>
-</AppShell>
+</AppShell>;
 ```
 
 ### With AuthenticatedLayout
@@ -182,7 +140,7 @@ import { Home, Settings } from "lucide-react";
 For authenticated pages, prefer the [`AuthenticatedLayout`](layout.md#authenticatedlayout) wrapper which pre-configures the AppShell with sign-out, navigation links, and user info:
 
 ```tsx
-import { AuthenticatedLayout } from "@/web/components/layout";
+import { AuthenticatedLayout } from "@/web/components/shell/AuthenticatedLayout";
 
 function Dashboard() {
   return (

@@ -5,9 +5,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
-// Mocks — must be declared before imports that depend on them
-// ---------------------------------------------------------------------------
+import type { DashboardTaskRaw, UpcomingResponse } from "@/web/pages/Dashboard/components/types";
 
 vi.mock("@/web/lib/api/client", async () => {
   const actual =
@@ -29,7 +27,6 @@ vi.mock("@/web/contexts/WorkspaceContext", () => ({
     workspace: { id: "ws-1", name: "Test Workspace", slug: "test" },
     projects: [{ id: "proj-1", name: "Test Project" }],
     members: [],
-    teams: [],
     refetch: vi.fn(),
   }),
 }));
@@ -51,7 +48,6 @@ vi.mock("@/web/lib/auth/auth-client", () => ({
 import { api } from "@/web/lib/api/client";
 const mockGet = api.get as ReturnType<typeof vi.fn>;
 
-// Polyfill browser APIs missing in jsdom
 class ResizeObserverStub {
   observe() {}
   unobserve() {}
@@ -67,7 +63,6 @@ class IntersectionObserverStub {
 globalThis.IntersectionObserver =
   IntersectionObserverStub as unknown as typeof IntersectionObserver;
 
-// Polyfill window.matchMedia for jsdom (used by use-reduced-motion hook)
 Object.defineProperty(window, "matchMedia", {
   writable: true,
   value: vi.fn().mockImplementation((query: string) => ({
@@ -82,27 +77,7 @@ Object.defineProperty(window, "matchMedia", {
   })),
 });
 
-// Dynamically import Dashboard so mocks are ready
 const { default: Dashboard } = await import("./Dashboard");
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-interface DashboardTaskRaw {
-  id: string;
-  title: string;
-  completed: boolean;
-  priority: "urgent" | "high" | "medium" | "low" | "none";
-  dueDate: string | null;
-  projectId: string;
-  projectName: string;
-}
-
-interface UpcomingResponse {
-  buckets: Record<string, DashboardTaskRaw[]>;
-  nextCursor: string | null;
-}
 
 function createWrapper() {
   const queryClient = new QueryClient({
@@ -129,27 +104,54 @@ function makeTask(id: string, title: string, dueDate: string | null = null): Das
   };
 }
 
-/**
- * Tests for the TimeGroupedTaskList sub-component within Dashboard.
- * This tests the upcoming tasks pagination UX including bucket rendering,
- * bucket merging across pages, and load-more behavior. Regressions here
- * break the dashboard's primary upcoming tasks view.
- */
 describe("Dashboard — TimeGroupedTaskList", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2025-01-15T10:00:00.000Z") });
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
+  });
+
+  it("shows each list by what its rows say after an edit on this device", async () => {
+    const today = "2025-01-15T00:00:00.000Z";
+    const kept = makeTask("t1", "Kept", today);
+    const handedOver = { ...makeTask("t2", "Handed over", today), assigneeId: "user-2" };
+    const ticked = { ...makeTask("t3", "Ticked", today), completed: true };
+    const nowOverdue = makeTask("t4", "Moved back", "2025-01-02");
+    const nowLater = { ...makeTask("t5", "Moved on", "2025-03-20"), assigneeName: null };
+    mockGet.mockImplementation((url: string): unknown => {
+      if (url.includes("/dashboard/upcoming")) {
+        const buckets = { today: [kept, ticked, nowOverdue], overdue: [nowLater] };
+        return Promise.resolve({ buckets, nextCursor: null });
+      }
+      if (url.includes("/dashboard/my-tasks")) {
+        return Promise.resolve({ tasks: [handedOver, ticked, kept], nextCursor: null });
+      }
+      if (url.includes("/activity")) return Promise.resolve({ activities: [], nextCursor: null });
+      return Promise.resolve({ overdueTasks: [nowOverdue, nowLater] });
+    });
+
+    render(<Dashboard />, { wrapper: createWrapper() });
+
+    expect(await screen.findByRole("button", { name: /^Later\s*1$/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Overdue\s*1$/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Today\s*1$/ })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /^Medium.*Kept/ })).toBeInTheDocument();
+    expect(screen.queryByText("Handed over")).not.toBeInTheDocument();
+    expect(screen.queryByText("Ticked")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^medium.*Moved on/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^medium.*Moved back/ })).toBeInTheDocument();
   });
 
   it("renders tasks grouped into correct time buckets", async () => {
     const upcomingResponse: UpcomingResponse = {
       buckets: {
-        overdue: [makeTask("t1", "Overdue task", "2020-01-01")],
-        today: [makeTask("t2", "Today task", "2025-01-15")],
-        this_week: [makeTask("t3", "This week task", "2025-01-17")],
+        overdue: [makeTask("t1", "Overdue task", "2020-01-01T00:00:00.000Z")],
+        today: [makeTask("t2", "Today task", "2025-01-15T00:00:00.000Z")],
+        this_week: [makeTask("t3", "This week task", "2025-01-17T00:00:00.000Z")],
       },
       nextCursor: null,
     };
@@ -179,7 +181,7 @@ describe("Dashboard — TimeGroupedTaskList", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Overdue")).toBeInTheDocument();
-      expect(screen.getByText("Today")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Today\s*\d/ })).toBeInTheDocument();
       expect(screen.getByText("This Week")).toBeInTheDocument();
     });
   });
@@ -187,7 +189,7 @@ describe("Dashboard — TimeGroupedTaskList", () => {
   it('shows "Load more tasks" button when hasNextPage is true', async () => {
     const upcomingResponse: UpcomingResponse = {
       buckets: {
-        today: [makeTask("t1", "Task 1", "2025-01-15")],
+        today: [makeTask("t1", "Task 1", "2025-01-15T00:00:00.000Z")],
       },
       nextCursor: "2025-01-15|t1",
     };
@@ -223,7 +225,7 @@ describe("Dashboard — TimeGroupedTaskList", () => {
   it('hides "Load more tasks" when no more pages', async () => {
     const upcomingResponse: UpcomingResponse = {
       buckets: {
-        today: [makeTask("t1", "Only task", "2025-01-15")],
+        today: [makeTask("t1", "Only task", "2025-01-15T00:00:00.000Z")],
       },
       nextCursor: null,
     };
@@ -252,7 +254,7 @@ describe("Dashboard — TimeGroupedTaskList", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("Today")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: /^Today\s*\d/ })).toBeInTheDocument();
     });
 
     expect(screen.queryByText("Load more tasks")).toBeNull();
@@ -296,13 +298,13 @@ describe("Dashboard — TimeGroupedTaskList", () => {
     let callCount = 0;
     const page1: UpcomingResponse = {
       buckets: {
-        today: [makeTask("t1", "Page 1 task", "2025-01-15")],
+        today: [makeTask("t1", "Page 1 task", "2025-01-15T00:00:00.000Z")],
       },
       nextCursor: "2025-01-15|t1",
     };
     const page2: UpcomingResponse = {
       buckets: {
-        this_week: [makeTask("t2", "Page 2 task", "2025-01-17")],
+        this_week: [makeTask("t2", "Page 2 task", "2025-01-17T00:00:00.000Z")],
       },
       nextCursor: null,
     };
@@ -339,7 +341,6 @@ describe("Dashboard — TimeGroupedTaskList", () => {
     await user.click(screen.getByText("Load more tasks"));
 
     await waitFor(() => {
-      // Page 2 data should now be merged in
       expect(screen.getByText("This Week")).toBeInTheDocument();
     });
   });

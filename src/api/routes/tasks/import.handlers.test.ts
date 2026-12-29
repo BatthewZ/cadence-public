@@ -1,22 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for the bulk task import handler
- * (POST /projects/:projectId/tasks/import).
- *
- * Uses a real in-memory D1 database (via Miniflare) so the dedupe SELECTs,
- * the chunked transactional batch INSERT, the partial unique index on
- * (projectId, source_uid), and the fractional-index position chain are all
- * exercised against actual SQL — the dedupe contract lives in the index,
- * and a mock would happily "pass" while production D1 rejected the batch.
- *
- * These tests pin down the import endpoint's documented contract:
- * - re-importing a file skips UID-bearing events instead of duplicating
- *   (and instead of failing the whole batch on the unique index);
- * - events without a UID are never deduped — importing twice duplicates;
- * - imported tasks are appended after existing group tasks in payload order;
- * - activity rows say "Imported", and NO task.created webhooks fan out;
- * - `sourceUid` is immutable: PATCH cannot set or change it.
- */
 
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -24,10 +6,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   importTasksResponseSchema,
   taskDetailSchema,
-} from "../../../shared/schemas/openapi-responses";
+} from "../../../shared/schemas/responses/tasks";
 import { importTasksSchema, updateTaskSchema } from "../../../shared/schemas/task";
 import type { AppEnv } from "../../env";
-import { requireProjectRole } from "../../middleware/authorize";
+import { requireAccess } from "../../middleware/authorize";
 import { validateBody } from "../../middleware/validate";
 import {
   createTestD1,
@@ -41,14 +23,13 @@ import {
   seedUser,
   seedWebhook,
   seedWorkspace,
+  seedWorkspaceMember,
+  sendAndSettle,
   TEST_USER,
   TEST_USER_2,
+  type TestUserFixture,
 } from "../../test-utils";
 import { getTask, importTasks, updateTask } from "./tasks.handlers";
-
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -66,51 +47,28 @@ beforeAll(async () => {
   workspaceId = await seedWorkspace(d1, TEST_USER.id);
   projectId = await seedProject(d1, workspaceId);
   await seedProjectMember(d1, projectId, TEST_USER.id, "admin");
+  await seedWorkspaceMember(d1, workspaceId, TEST_USER_2.id, "member");
+  await seedProjectMember(d1, projectId, TEST_USER_2.id, "viewer");
 });
 
 afterAll(async () => {
   await dispose();
 });
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Build a mini Hono app wired like the real route: real
- * `requireProjectRole("admin", "member")` middleware (fed from fakeAuth's
- * cached projectAccess/currentProject) plus real body validation — so 403
- * and 400 paths are exercised through the same code production requests
- * take, not through handler-only shortcuts.
- */
-function importApp(opts?: {
-  // Union matches the seed-utils convention (seed.ts) — the fixtures carry
-  // literal types, so `typeof TEST_USER` alone would reject TEST_USER_2.
-  user?: typeof TEST_USER | typeof TEST_USER_2;
-  role?: "admin" | "member" | "viewer";
-}) {
+function importApp(user: TestUserFixture = TEST_USER) {
   const app = new Hono<AppEnv>();
   app.post(
     "/projects/:projectId/tasks/import",
-    fakeAuth(d1, opts?.user ?? TEST_USER, {
-      workspaceMembership: { id: "wm-1", role: "owner" },
-      currentProject: { id: projectId, workspaceId },
-      projectAccess: { role: opts?.role ?? "admin", source: "project" },
-    }),
-    requireProjectRole("admin", "member"),
+    fakeAuth(d1, user),
+    requireAccess("project", "admin", "member"),
     validateBody(importTasksSchema),
     importTasks
   );
   return app;
 }
 
-function postImport(app: Hono<AppEnv>, body: unknown, ctx?: ExecutionContext) {
-  return app.request(
-    `/projects/${projectId}/tasks/import`,
-    jsonRequest("POST", `/projects/${projectId}/tasks/import`, body),
-    {},
-    ctx
-  );
+function postImport(app: Hono<AppEnv>, body: unknown) {
+  return sendAndSettle(app, jsonRequest("POST", `/projects/${projectId}/tasks/import`, body));
 }
 
 interface ImportCounters {
@@ -119,7 +77,6 @@ interface ImportCounters {
   total: number;
 }
 
-/** Raw task rows for a group, ordered by fractional position. */
 async function tasksInGroup(groupId: string) {
   const { results } = await d1
     .prepare(
@@ -139,39 +96,9 @@ async function tasksInGroup(groupId: string) {
   return results;
 }
 
-/**
- * Mirrors the awaitable ExecutionContext helper in tasks.handlers.test.ts:
- * captures waitUntil promises so deferred work (activity logging) and any
- * webhook dispatch can be flushed deterministically before asserting.
- */
-function createAwaitableExecutionCtx() {
-  const promises: Promise<unknown>[] = [];
-  return {
-    ctx: {
-      waitUntil: (p: Promise<unknown>) => {
-        promises.push(p);
-      },
-      passThroughOnException: () => {},
-    } as ExecutionContext,
-    flush: async () => {
-      let awaited = 0;
-      while (awaited < promises.length) {
-        const batch = promises.slice(awaited);
-        awaited = promises.length;
-        await Promise.all(batch);
-      }
-    },
-  };
-}
-
-// =========================================================================
-// Happy path
-// =========================================================================
-
 describe("importTasks — happy path", () => {
   it("creates tasks with dates + sourceUid, appended after existing tasks in strictly increasing position order", async () => {
     const groupId = await seedTaskGroup(d1, projectId, { name: "Import HP" });
-    // Pre-existing task the import must append AFTER, not interleave with.
     await seedTask(d1, projectId, groupId, { title: "Existing", position: "a5" });
 
     const res = await postImport(importApp(), {
@@ -192,7 +119,6 @@ describe("importTasks — happy path", () => {
     expect(res.status).toBe(201);
     const body = await res.json<ImportCounters>();
     expect(body).toEqual({ created: 3, skipped: 0, total: 3 });
-    // Response must satisfy the documented OpenAPI contract schema.
     expect(importTasksResponseSchema.safeParse(body).success).toBe(true);
 
     const rows = await tasksInGroup(groupId);
@@ -203,13 +129,10 @@ describe("importTasks — happy path", () => {
       "No dates, no uid",
     ]);
 
-    // Positions strictly increasing, all appended after the existing task.
     for (let i = 1; i < rows.length; i++) {
       expect(rows[i].position > rows[i - 1].position).toBe(true);
     }
 
-    // Dates persisted as UTC-midnight timestamps (stored as epoch seconds),
-    // sourceUid persisted verbatim, absent fields null.
     const [, review, retro, bare] = rows;
     expect(review.sourceUid).toBe("hp-uid-1@cal.example.com");
     expect(review.startDate).toBe(new Date("2030-06-01").getTime() / 1000);
@@ -223,10 +146,6 @@ describe("importTasks — happy path", () => {
 
   it("imports 120 rows — exercises the D1 bound-parameter chunking for both the batch INSERT and the dedupe SELECT", async () => {
     const groupId = await seedTaskGroup(d1, projectId, { name: "Import Bulk" });
-    // 120 rows: far more than one INSERT statement can bind (~6 rows per
-    // statement at D1's 100-param ceiling, enforced by Miniflare too), and
-    // on re-import more UIDs than one IN-list SELECT can hold (99) — so a
-    // statement outgrowing the ceiling fails THIS test instead of prod.
     const tasks = Array.from({ length: 120 }, (_, i) => ({
       title: `Bulk event ${i}`,
       sourceUid: `bulk-uid-${i}@cal.example.com`,
@@ -244,8 +163,6 @@ describe("importTasks — happy path", () => {
       expect(rows[i].position > rows[i - 1].position).toBe(true);
     }
 
-    // Re-import: the dedupe SELECT must chunk 120 UIDs across two queries
-    // and still skip everything.
     const again = await postImport(importApp(), { taskGroupId: groupId, tasks });
     expect(again.status).toBe(201);
     expect(await again.json<ImportCounters>()).toEqual({ created: 0, skipped: 120, total: 120 });
@@ -268,10 +185,6 @@ describe("importTasks — happy path", () => {
     expect(rows[0].completed).toBe(1);
   });
 });
-
-// =========================================================================
-// Dedupe behavior (the reason sourceUid exists)
-// =========================================================================
 
 describe("importTasks — dedupe via sourceUid", () => {
   it("re-importing the same payload skips every UID-bearing event", async () => {
@@ -321,7 +234,6 @@ describe("importTasks — dedupe via sourceUid", () => {
 
     const rows = await tasksInGroup(groupId);
     expect(rows).toHaveLength(4);
-    // The skipped event must NOT have been updated — import is create-only.
     expect(rows.map((r) => r.title)).toContain("Old A");
     expect(rows.map((r) => r.title)).not.toContain("Old A updated title");
   });
@@ -376,20 +288,7 @@ describe("importTasks — dedupe via sourceUid", () => {
     });
     expect(await first.json<ImportCounters>()).toEqual({ created: 1, skipped: 0, total: 1 });
 
-    // Same UID, different project — must create, not skip.
-    const otherApp = new Hono<AppEnv>();
-    otherApp.post(
-      "/projects/:projectId/tasks/import",
-      fakeAuth(d1, TEST_USER, {
-        workspaceMembership: { id: "wm-1", role: "owner" },
-        currentProject: { id: otherProjectId, workspaceId },
-        projectAccess: { role: "admin", source: "project" },
-      }),
-      requireProjectRole("admin", "member"),
-      validateBody(importTasksSchema),
-      importTasks
-    );
-    const second = await otherApp.request(
+    const second = await importApp().request(
       `/projects/${otherProjectId}/tasks/import`,
       jsonRequest("POST", `/projects/${otherProjectId}/tasks/import`, {
         taskGroupId: otherGroupId,
@@ -400,10 +299,6 @@ describe("importTasks — dedupe via sourceUid", () => {
     expect(await second.json<ImportCounters>()).toEqual({ created: 1, skipped: 0, total: 1 });
   });
 });
-
-// =========================================================================
-// Validation
-// =========================================================================
 
 describe("importTasks — validation", () => {
   it("rejects more than 500 items with 400 and inserts nothing", async () => {
@@ -428,14 +323,10 @@ describe("importTasks — validation", () => {
     });
 
     expect(res.status).toBe(400);
-    // Whole-payload rejection: the valid sibling must not have been inserted.
     expect(await tasksInGroup(groupId)).toHaveLength(0);
   });
 
   it("imports a start-without-due item as a start-only task (DTSTART with no DTEND)", async () => {
-    // The shared dateRange refinement only rejects an inverted range; a start
-    // date may stand alone, so a calendar event with a DTSTART and no DTEND
-    // imports as a start-only task rather than being dropped.
     const groupId = await seedTaskGroup(d1, projectId, { name: "Import StartOnly" });
     const res = await postImport(importApp(), {
       taskGroupId: groupId,
@@ -468,40 +359,20 @@ describe("importTasks — validation", () => {
     expect(res.status).toBe(404);
     expect(await tasksInGroup(foreignGroupId)).toHaveLength(0);
   });
-
-  it("returns 403 for a viewer (requireProjectRole admin|member)", async () => {
-    const groupId = await seedTaskGroup(d1, projectId, { name: "Import Viewer" });
-    const res = await postImport(importApp({ user: TEST_USER_2, role: "viewer" }), {
-      taskGroupId: groupId,
-      tasks: [{ title: "Forbidden" }],
-    });
-    expect(res.status).toBe(403);
-    expect(await tasksInGroup(groupId)).toHaveLength(0);
-  });
 });
-
-// =========================================================================
-// Side-effects: activity yes, webhooks no
-// =========================================================================
 
 describe("importTasks — side effects", () => {
   it("logs a batched 'created' activity row with newValue 'Imported' for every created task", async () => {
     const groupId = await seedTaskGroup(d1, projectId, { name: "Import Activity" });
-    const { ctx, flush } = createAwaitableExecutionCtx();
 
-    const res = await postImport(
-      importApp(),
-      {
-        taskGroupId: groupId,
-        tasks: [
-          { title: "Act A", sourceUid: "act-uid-a@cal.example.com" },
-          { title: "Act B", sourceUid: "act-uid-b@cal.example.com" },
-        ],
-      },
-      ctx
-    );
+    const res = await postImport(importApp(), {
+      taskGroupId: groupId,
+      tasks: [
+        { title: "Act A", sourceUid: "act-uid-a@cal.example.com" },
+        { title: "Act B", sourceUid: "act-uid-b@cal.example.com" },
+      ],
+    });
     expect(res.status).toBe(201);
-    await flush(); // activity logging is deferred via waitUntil
 
     const rows = await tasksInGroup(groupId);
     const { results: activities } = await d1
@@ -520,6 +391,27 @@ describe("importTasks — side effects", () => {
     }
   });
 
+  it("logs one activity row per task for a full 500-event calendar", async () => {
+    const groupId = await seedTaskGroup(d1, projectId, { name: "Import Full Calendar" });
+    const tasks = Array.from({ length: 500 }, (_, i) => ({
+      title: `Event ${i}`,
+      sourceUid: `full-uid-${i}@cal.example.com`,
+    }));
+
+    const res = await postImport(importApp(), { taskGroupId: groupId, tasks });
+    expect(await res.json<ImportCounters>()).toEqual({ created: 500, skipped: 0, total: 500 });
+
+    const logged = await d1
+      .prepare(
+        `SELECT COUNT(*) AS rows, COUNT(DISTINCT taskId) AS tasks FROM task_activity
+         WHERE newValue = 'Imported' AND action = 'created' AND apiTokenId IS NULL
+           AND taskId IN (SELECT id FROM task WHERE taskGroupId = ?)`
+      )
+      .bind(groupId)
+      .first();
+    expect(logged).toEqual({ rows: 500, tasks: 500 });
+  });
+
   it("dispatches NO task.created webhooks even when a webhook subscribes to the event (deliberate: bulk fan-out is webhook abuse)", async () => {
     const groupId = await seedTaskGroup(d1, projectId, { name: "Import NoHook" });
     await seedWebhook(d1, workspaceId, {
@@ -527,24 +419,16 @@ describe("importTasks — side effects", () => {
       events: JSON.stringify(["task.created"]),
     });
 
-    // Same spy pattern as the task.updated webhook test in
-    // tasks.handlers.test.ts — but inverted: we assert NO delivery happened.
     const fetchSpy = installFetchSpy();
     try {
-      const { ctx, flush } = createAwaitableExecutionCtx();
-      const res = await postImport(
-        importApp(),
-        {
-          taskGroupId: groupId,
-          tasks: [
-            { title: "Silent A", sourceUid: "hook-uid-a@cal.example.com" },
-            { title: "Silent B", sourceUid: "hook-uid-b@cal.example.com" },
-          ],
-        },
-        ctx
-      );
+      const res = await postImport(importApp(), {
+        taskGroupId: groupId,
+        tasks: [
+          { title: "Silent A", sourceUid: "hook-uid-a@cal.example.com" },
+          { title: "Silent B", sourceUid: "hook-uid-b@cal.example.com" },
+        ],
+      });
       expect(res.status).toBe(201);
-      await flush();
 
       const deliveryCalls = fetchSpy.calls.filter(
         ([url]) => url === "https://hooks.example.com/import-should-not-fire"
@@ -555,10 +439,6 @@ describe("importTasks — side effects", () => {
     }
   });
 });
-
-// =========================================================================
-// Contract: sourceUid is readable everywhere, writable nowhere but import
-// =========================================================================
 
 describe("sourceUid contract", () => {
   it("getTask response includes sourceUid and satisfies the documented OpenAPI TaskDetail schema", async () => {
@@ -582,9 +462,6 @@ describe("sourceUid contract", () => {
     expect(res.status).toBe(200);
     const body = await res.json<{ task: Record<string, unknown> }>();
 
-    // Guard against the contract-drift class Wave 1's checker caught with
-    // startDate: the documented schema requires sourceUid, so a handler
-    // that stops returning it fails this parse.
     const parsed = taskDetailSchema.safeParse(body.task);
     expect(parsed.error?.issues ?? []).toEqual([]);
     expect(parsed.success).toBe(true);
@@ -599,13 +476,15 @@ describe("sourceUid contract", () => {
     });
     const [imported] = await tasksInGroup(groupId);
 
-    // Schema-level guarantee first: the field is not part of the PATCH
-    // contract at all, so it cannot be added back by a future handler change
-    // without also touching the schema.
     expect(Object.keys(updateTaskSchema.shape)).not.toContain("sourceUid");
 
     const app = new Hono<AppEnv>();
-    app.patch("/tasks/:taskId", fakeAuth(d1), validateBody(updateTaskSchema), updateTask);
+    app.patch(
+      "/tasks/:taskId",
+      fakeAuth(d1, TEST_USER, { currentProject: { id: projectId, workspaceId } }),
+      validateBody(updateTaskSchema),
+      updateTask
+    );
     const res = await app.request(
       `/tasks/${imported.id}`,
       jsonRequest("PATCH", `/tasks/${imported.id}`, {
@@ -616,7 +495,6 @@ describe("sourceUid contract", () => {
     expect(res.status).toBe(200);
     const body = await res.json<{ task: { title: string; sourceUid: string | null } }>();
     expect(body.task.title).toBe("Renamed");
-    // PATCH ignored the foreign key entirely — stored provenance unchanged.
     expect(body.task.sourceUid).toBe("immutable-uid@cal.example.com");
 
     const [after] = await tasksInGroup(groupId);

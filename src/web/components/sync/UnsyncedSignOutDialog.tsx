@@ -1,13 +1,20 @@
 import { ConfirmDialog } from "@/web/components/ui/ConfirmDialog";
 
-import type { SignOutFlow } from "./use-sign-out";
+import type { SignOutFlow, UnsyncedChanges } from "./use-sign-out";
 
-/** Asks before a sign-out that would delete changes this device hasn't sent yet. */
+function describeLoss(unsynced: UnsyncedChanges): string {
+  if (unsynced === "unknown") {
+    return "There may be changes that haven't synced: the ones saved on this device can't be read right now. Signing out deletes them from this device.";
+  }
+  return unsynced === 1
+    ? "1 change hasn't synced yet. Signing out deletes it from this device."
+    : `${unsynced} changes haven't synced yet. Signing out deletes them from this device.`;
+}
+
 export function UnsyncedSignOutDialog({ flow }: { flow: SignOutFlow }) {
-  const n = flow.unsynced;
   return (
     <ConfirmDialog
-      open={n > 0}
+      open={flow.confirming !== null}
       onClose={flow.cancel}
       onConfirm={flow.confirm}
       title="Sign out with unsynced changes?"
@@ -15,8 +22,7 @@ export function UnsyncedSignOutDialog({ flow }: { flow: SignOutFlow }) {
       confirmingLabel="Signing out…"
       confirming={flow.signingOut}
     >
-      {n === 1 ? "1 change hasn't" : `${n} changes haven't`} synced yet. Signing out deletes{" "}
-      {n === 1 ? "it" : "them"} from this device.
+      {flow.confirming !== null && describeLoss(flow.confirming)}
     </ConfirmDialog>
   );
 }

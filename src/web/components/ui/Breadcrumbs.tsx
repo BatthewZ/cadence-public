@@ -12,7 +12,6 @@ import { Link } from "react-router-dom";
 
 import { cn } from "@/web/util/style/style";
 
-// Context
 type BreadcrumbsContextValue = { separator: ReactNode };
 const BreadcrumbsContext = createContext<BreadcrumbsContextValue | null>(null);
 function useBreadcrumbsContext() {
@@ -21,7 +20,6 @@ function useBreadcrumbsContext() {
   return ctx;
 }
 
-// Root
 type BreadcrumbsProps = {
   separator?: ReactNode;
   maxItems?: number;
@@ -68,7 +66,6 @@ const BreadcrumbsRoot = forwardRef<HTMLElement, BreadcrumbsProps>(function Bread
     displayedItems = childArray;
   }
 
-  // Interleave separators between items
   const withSeparators: ReactNode[] = [];
   displayedItems.forEach((child, i) => {
     if (i > 0) {
@@ -88,7 +85,6 @@ const BreadcrumbsRoot = forwardRef<HTMLElement, BreadcrumbsProps>(function Bread
   );
 });
 
-// Item
 type BreadcrumbsItemProps = {
   href?: string;
   current?: boolean;
@@ -117,7 +113,6 @@ const BreadcrumbsItem = forwardRef<HTMLLIElement, BreadcrumbsItemProps>(function
   );
 });
 
-// Separator
 type BreadcrumbsSeparatorProps = ComponentPropsWithRef<"li">;
 
 const BreadcrumbsSeparator = forwardRef<HTMLLIElement, BreadcrumbsSeparatorProps>(

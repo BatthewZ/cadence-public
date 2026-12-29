@@ -89,7 +89,6 @@ describe("AuthGuard", () => {
       </AuthGuard>
     );
     expect(screen.queryByText("Protected")).not.toBeInTheDocument();
-    // Should render Spinner inside Center
     expect(container.querySelector("[role='status']")).toBeTruthy();
   });
 });

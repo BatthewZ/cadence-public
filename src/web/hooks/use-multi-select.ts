@@ -1,25 +1,8 @@
 import { type MouseEvent, useCallback, useEffect, useState } from "react";
 
-/* ------------------------------------------------------------------ */
-/*  useMultiSelect                                                     */
-/*                                                                     */
-/*  Shared multi-select state management for task views (ProjectBoard  */
-/*  and ProjectTimeline). Encapsulates the selected-ID set, toggle     */
-/*  behaviour, Escape-key clearing, and returns a stable API so each   */
-/*  view doesn't reimplement identical logic.                          */
-/* ------------------------------------------------------------------ */
-
 interface UseMultiSelectReturn {
-  /** Currently selected task IDs. */
   selectedIds: Set<string>;
-  /**
-   * Toggle a task in/out of the selection.
-   * The optional `MouseEvent` parameter lets callers pass the click event
-   * so `preventDefault()` is called automatically (board cards need this
-   * to stop the click from opening the task detail panel).
-   */
   handleToggleSelect: (taskId: string, e?: MouseEvent) => void;
-  /** Clear all selected IDs. */
   handleClearSelection: () => void;
 }
 
@@ -45,7 +28,6 @@ export function useMultiSelect(): UseMultiSelectReturn {
     setSelectedIds(new Set());
   }, []);
 
-  // Escape key clears selection
   useEffect(() => {
     if (selectedIds.size === 0) return;
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {

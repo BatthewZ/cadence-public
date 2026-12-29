@@ -28,23 +28,10 @@ const DEFAULT_REQUIREMENTS: PasswordRequirement[] = [
 ];
 
 type PasswordRequirementsProps = {
-  /** The current password value to evaluate against requirements. */
   password: string;
-  /**
-   * Custom requirements to check. Defaults to standard requirements
-   * (8+ chars, uppercase, lowercase, number).
-   */
   requirements?: PasswordRequirement[];
 } & Omit<ComponentPropsWithRef<"ul">, "children">;
 
-/**
- * Real-time password requirements checklist.
- *
- * Provides immediate visual feedback as the user types, preventing the
- * frustration of discovering password rules only after a failed submission.
- * Each requirement displays a check or X icon with green/muted coloring
- * to clearly communicate met vs unmet criteria.
- */
 export const PasswordRequirements = forwardRef<HTMLUListElement, PasswordRequirementsProps>(
   function PasswordRequirements(
     { password, requirements = DEFAULT_REQUIREMENTS, className, ...props },

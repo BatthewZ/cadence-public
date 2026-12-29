@@ -1,18 +1,15 @@
 import { useQuery } from "@tanstack/react-query";
 import { Mail } from "lucide-react";
 
-import type { Invitation } from "@/shared/types/invitations";
 import { Row, Stack } from "@/web/components/layout";
 import { useOnlineOnly } from "@/web/components/sync/use-online-only";
 import { Badge, Button, Text } from "@/web/components/ui";
 import { useInvitationActions } from "@/web/hooks/use-invitation-actions";
-import { api } from "@/web/lib/api/client";
-import { queryKeys } from "@/web/lib/query-keys";
+import { pendingInvitationsQuery } from "@/web/lib/queries";
 
 export function PendingInvitations() {
   const { data } = useQuery({
-    queryKey: queryKeys.invitations.pending,
-    queryFn: () => api.get<{ invitations: Invitation[] }>("/api/invitations/pending"),
+    ...pendingInvitationsQuery(),
     staleTime: 2 * 60_000,
   });
 

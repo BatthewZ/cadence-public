@@ -1,7 +1,3 @@
-/* ------------------------------------------------------------------ */
-/*  Task Checkbox — animated circular checkbox for task completion     */
-/* ------------------------------------------------------------------ */
-
 .task-checkbox {
   position: relative;
   display: inline-flex;
@@ -14,8 +10,6 @@
   cursor: not-allowed;
   opacity: 0.5;
 }
-
-/* Visually hidden native input */
 .task-checkbox__input {
   position: absolute;
   width: 1px;
@@ -27,17 +21,11 @@
   white-space: nowrap;
   border-width: 0;
 }
-
-/* Focus ring on the SVG when native input is focused */
 .task-checkbox__input:focus-visible + .task-checkbox__svg {
   outline: 2px solid var(--C-BORDER-FOCUS);
   outline-offset: 2px;
   border-radius: 50%;
 }
-
-/* ------------------------------------------------------------------ */
-/*  Circle                                                             */
-/* ------------------------------------------------------------------ */
 
 .task-checkbox__circle {
   fill: transparent;
@@ -56,10 +44,6 @@
   animation: task-checkbox-pulse var(--MOTION-DURATION-ENTER) var(--MOTION-EASE-BOUNCE);
 }
 
-/* ------------------------------------------------------------------ */
-/*  Checkmark path                                                     */
-/* ------------------------------------------------------------------ */
-
 .task-checkbox__check {
   fill: none;
   stroke: #ffffff;
@@ -75,10 +59,6 @@
   stroke-dashoffset: 0;
 }
 
-/* ------------------------------------------------------------------ */
-/*  Scale pulse keyframe                                               */
-/* ------------------------------------------------------------------ */
-
 @keyframes task-checkbox-pulse {
   0% {
     transform: scale(1);
@@ -90,10 +70,6 @@
     transform: scale(1);
   }
 }
-
-/* ------------------------------------------------------------------ */
-/*  Reduced motion                                                     */
-/* ------------------------------------------------------------------ */
 
 @media (prefers-reduced-motion: reduce) {
   .task-checkbox__circle,

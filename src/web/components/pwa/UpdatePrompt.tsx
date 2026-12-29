@@ -8,16 +8,11 @@ import { Card } from "@/web/components/ui/Card";
 import { Text } from "@/web/components/ui/Text";
 import { useUpdatePrompt } from "@/web/lib/pwa";
 
-/**
- * Non-blocking "new version" card, bottom-left so it never covers the toasts (bottom-right).
- * Mount once, app-wide; it renders nothing until a new service worker is waiting.
- */
 export function UpdatePrompt() {
   const { ready, apply, dismiss } = useUpdatePrompt();
   const [reloading, setReloading] = useState(false);
 
   return (
-    // The live region stays mounted: screen readers skip regions inserted with their content.
     <div
       role="status"
       aria-live="polite"

@@ -1,22 +1,10 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for notification cleanup.
- *
- * Uses a real in-memory D1 database (via Miniflare) so the batched delete
- * logic, read/unread retention policies, and error isolation are exercised
- * against actual SQL. Without cleanup, the notification table grows
- * unboundedly — regressions here silently break background maintenance.
- */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createDb, type Database } from "../../db";
 import { createTestD1, seedNotification, seedUser, seedWorkspace, TEST_USER } from "../test-utils";
 import { cleanupNotifications } from "./notification-cleanup";
-
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -40,10 +28,6 @@ afterAll(async () => {
   await dispose();
 });
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function daysAgo(days: number): Date {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 }
@@ -54,10 +38,6 @@ async function countNotifications(): Promise<number> {
     .first<{ cnt: number }>();
   return result?.cnt ?? 0;
 }
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
 
 describe("cleanupNotifications", () => {
   beforeEach(async () => {
@@ -117,7 +97,6 @@ describe("cleanupNotifications", () => {
   });
 
   it("preserves unread notifications between 30 and 90 days", async () => {
-    // Unread at 60 days should survive even though read ones at 60 days would not
     await seedNotification(d1, TEST_USER.id, {
       read: false,
       createdAt: daysAgo(60),

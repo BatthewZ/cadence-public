@@ -14,34 +14,12 @@
 
 ### File structure
 
-```
-src/web/style/
-  tokens/
-    index.css          -- Imports all token files
-    colors.css         -- Brand, surface, text, border, status colors
-    radius.css         -- Border radius tokens
-    shadows.css        -- Elevation/shadow tokens
-    transitions.css    -- Interaction transition durations
-    motion.css         -- Animation durations, easing, distances, parallax
-    overlay.css        -- Scrims, gradients, blurs
-    media.css          -- Aspect ratios, hover effects, carousel
-  responsive/
-    spacing.css        -- Responsive spacing tokens (r1-r6)
-    text.css           -- Responsive typography tokens (h1-h6, body-1-3)
-  themes/
-    events.css         -- Warm, editorial, celebratory theme
-    grimdark.css       -- Gothic, oppressive, heavy theme
-    tech.css           -- Terminal, precise, futuristic theme
-```
+Under `src/web/style/`:
 
-The `tokens/index.css` barrel file imports all token files:
+- `tokens/` -- one file per kind of token: colours, radius, shadows, transitions, motion, overlays, media
+- `responsive/` -- spacing and type sizes, which change at 640px
+- `themes/` -- one file per theme, overriding tokens
+- `animations/` -- keyframes
+- `components/` -- styles a component can't express with utility classes
 
-```css
-@import "./colors.css";
-@import "./radius.css";
-@import "./shadows.css";
-@import "./transitions.css";
-@import "./motion.css";
-@import "./overlay.css";
-@import "./media.css";
-```
+A new file has to be imported in its folder's `index.css`.

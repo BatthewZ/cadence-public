@@ -5,10 +5,6 @@ import { Row, Stack } from "@/web/components/layout";
 import { Avatar, Button, Card, Skeleton, Text } from "@/web/components/ui";
 import { formatRelativeTime, formatTokenAttribution } from "@/web/util/activity";
 
-/**
- * Base activity fields that every feed item must provide.
- * Both WorkspaceActivityItem and ProjectActivityItem satisfy this shape.
- */
 interface BaseActivityItem {
   id: string;
   taskId: string;
@@ -16,31 +12,17 @@ interface BaseActivityItem {
   actorName: string | null;
   actorImage: string | null;
   createdAt: string;
-  /**
-   * Set when the action was performed via a Personal Access Token —
-   * surfaces the "(via <TokenName>)" attribution suffix.
-   */
   apiTokenId?: string | null;
-  /** Joined token display name; null when no token or hard-deleted. */
   tokenName?: string | null;
 }
 
-/**
- * A single rendered row in the activity timeline.
- * The calling page maps its raw data (including any grouping logic)
- * into this flat shape so the shared component stays presentation-only.
- */
 interface ActivityFeedRow<T extends BaseActivityItem> {
-  /** Unique key for the row (typically `activity.id`). */
   key: string;
-  /** The underlying activity item (used for avatar, actor name, etc.). */
   activity: T;
-  /** Pre-formatted message string describing the action. */
   message: string;
 }
 
 interface ActivityFeedProps<T extends BaseActivityItem> {
-  /** Pre-processed rows ready for rendering. */
   rows: ActivityFeedRow<T>[];
   isLoading: boolean;
   isError: boolean;
@@ -48,28 +30,9 @@ interface ActivityFeedProps<T extends BaseActivityItem> {
   fetchNextPage: () => void;
   isFetchingNextPage: boolean;
   onTaskClick: (taskId: string) => void;
-  /**
-   * Optional renderer for extra contextual info per row (e.g. project name
-   * in the workspace dashboard). Returns a ReactNode rendered between the
-   * task link and the timestamp.
-   */
   renderExtra?: (activity: T) => ReactNode;
 }
 
-/**
- * Shared activity feed component used by both the workspace and project
- * dashboards. It handles the common loading/error/empty states, timeline
- * rendering with avatars, and infinite-scroll "Load more" logic.
- *
- * The calling page is responsible for:
- * - Invoking the appropriate data-fetching hook
- * - Performing any grouping (e.g. label activity collapsing)
- * - Mapping raw data into `ActivityFeedRow[]` with pre-formatted messages
- *
- * This eliminates the ~150 lines of duplicated component code that
- * previously existed in Dashboard/components/ActivityFeed.tsx and
- * ProjectDashboard/components/ActivityFeed.tsx.
- */
 function ActivityFeed<T extends BaseActivityItem>({
   rows,
   isLoading,
@@ -132,7 +95,6 @@ function ActivityFeed<T extends BaseActivityItem>({
           </Text>
         ) : (
           <div className="relative">
-            {/* Timeline connector line */}
             {rows.length > 1 && (
               <div className="absolute left-3 top-6 bottom-6 w-px bg-border-default" />
             )}
@@ -163,7 +125,7 @@ function ActivityFeed<T extends BaseActivityItem>({
                       <div className="flex items-center gap-r6 mt-0.5">
                         <button
                           type="button"
-                          className="text-[var(--font-size-body-3)] text-accent hover:underline cursor-pointer truncate max-w-48"
+                          className="text-body-3 text-accent hover:underline cursor-pointer truncate max-w-48"
                           onClick={() => onTaskClick(activity.taskId)}
                         >
                           {activity.taskTitle}
@@ -183,7 +145,6 @@ function ActivityFeed<T extends BaseActivityItem>({
               })}
             </div>
 
-            {/* Load more from server */}
             {hasNextPage && (
               <div className="flex justify-center mt-3">
                 <Button

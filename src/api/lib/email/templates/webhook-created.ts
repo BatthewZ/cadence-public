@@ -1,41 +1,5 @@
 import { escapeHtml } from "./utils";
 
-/**
- * Security-notification email sent when a webhook subscription is created
- * on a workspace.
- *
- * ## Why this template exists
- *
- * A webhook subscription is an outbound data-exfiltration pipe by design:
- * every matching event is signed and pushed to a URL the caller chose. A
- * compromised session or compromised PAT can register a webhook pointing
- * at attacker-controlled infrastructure and then silently observe the
- * workspace's activity for the lifetime of the credential. The audit
- * ledger captures the registration after the fact, but for the workspace
- * owner / token owner the FIRST signal they need is an out-of-band email
- * — exactly the way GitHub, Stripe, and Linear notify on new webhook
- * registrations.
- *
- * The template surfaces:
- *  - **URL** — so a recipient can spot an unfamiliar destination
- *    immediately. We display it as text (not as a clickable link) to
- *    avoid making the email itself an exfiltration vector if a phishing
- *    URL slips into a token name.
- *  - **Events** — the data classes this webhook will see; an unexpected
- *    breadth (e.g. all task events for a confidential project) is a
- *    second signal.
- *  - **Project scope** — `null` for workspace-wide, or the project name
- *    when scoped. Workspace-wide is the higher-risk grant; the email
- *    should make that distinction visible.
- *  - **Created via** — `cookie session` or `API token "<name>"` so the
- *    recipient can correlate against their integrations. This is the
- *    single most important field for triage: a webhook created by an
- *    API token they don't recognise is the unambiguous "revoke now"
- *    signal.
- *
- * HTML-escapes every interpolated value because webhook names, project
- * names, and token names are user-controlled.
- */
 export function webhookCreatedEmail(options: {
   recipientName: string;
   workspaceName: string;

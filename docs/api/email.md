@@ -62,19 +62,19 @@ const emailService = createEmailService(env);
 // otherwise returns ConsoleEmailService.
 ```
 
-The factory resolves the sender once with `resolveEmailFrom(env)` and hands it to the transport as its `defaultFrom`, so a message that omits `from` is still well-formed. It also emits a `console.warn` if `RESEND_API_KEY` is set but `EMAIL_FROM` is not configured, since Resend will likely reject emails sent from the default `noreply@example.com`.
+The factory resolves the sender once with `resolveEmailFrom(env)` and hands it to the transport as its `defaultFrom`, so a message that omits `from` is still well-formed. It also logs a warning if `RESEND_API_KEY` is set but `EMAIL_FROM` is not configured, since Resend will likely reject emails sent from the default `noreply@example.com`.
 
 ## Sender Address
 
 Every outbound email resolves its `From:` through `resolveEmailFrom(env)` in `from.ts`, which returns `EMAIL_FROM` when it holds a non-blank value and `DEFAULT_EMAIL_FROM` (`noreply@example.com`) otherwise. Without qualification, all five senders go through this one function:
 
-| Email | Sent from | Trigger |
-|---|---|---|
-| Password reset | `lib/auth.ts` | Better Auth `sendResetPassword` callback |
-| Email verification | `lib/auth.ts` | Better Auth `sendVerificationEmail` callback |
-| Workspace invitation | `routes/invitations/invitations.handlers.ts` | `POST /api/workspaces/:workspaceId/invitations` |
-| API-token created / rotated / revoked notice | `routes/workspaces/api-tokens.handlers.ts` | create, rotate, and revoke on `/api/workspaces/:workspaceId/api-tokens` |
-| Webhook-created notice | `lib/webhooks/notify.ts` | `POST /api/workspaces/:workspaceId/webhooks` |
+| Email                                        | Sent from                                    | Trigger                                                                 |
+| -------------------------------------------- | -------------------------------------------- | ----------------------------------------------------------------------- |
+| Password reset                               | `lib/auth.ts`                                | Better Auth `sendResetPassword` callback                                |
+| Email verification                           | `lib/auth.ts`                                | Better Auth `sendVerificationEmail` callback                            |
+| Workspace invitation                         | `routes/invitations/invitations.handlers.ts` | `POST /api/workspaces/:workspaceId/invitations`                         |
+| API-token created / rotated / revoked notice | `routes/workspaces/api-tokens.handlers.ts`   | create, rotate, and revoke on `/api/workspaces/:workspaceId/api-tokens` |
+| Webhook-created notice                       | `lib/webhooks/notify.ts`                     | `POST /api/workspaces/:workspaceId/webhooks`                            |
 
 Every sender except the two Better Auth callbacks runs through `deferWork` after the response has been returned, and swallows its own failures into a log line — the row is already committed, so a dead mail provider must not turn a successful write into an error the caller is told to retry.
 
@@ -102,24 +102,24 @@ Constructed as `new ConsoleEmailService(defaultFrom)` and echoes that address wh
 
 Template functions accept options and return `{ subject, html, text }`. All user-supplied values are escaped via `escapeHtml()`.
 
-| Template | Function | Purpose |
-|---|---|---|
-| `password-reset.ts` | `passwordResetEmail({ url, expiresInMinutes? })` | Password reset email with a CTA button and fallback link. Default expiry: 60 minutes. |
-| `email-verification.ts` | `emailVerificationEmail({ url })` | Email verification email with a CTA button and fallback link. |
-| `workspace-invitation.ts` | `workspaceInvitationEmail({ workspaceName, inviterName, role, url })` | Workspace invitation email with a CTA button and fallback `/invite/:token` link. Sent to **every** invitee, account or not — previously someone without an account received nothing at all, so onboarding a new person through the product was impossible. |
-| `api-token-created.ts` | `apiTokenCreatedEmail({ recipientName, tokenName, workspaceName, scopes, createdAt, settingsUrl })` | Notice to the token owner that a Personal Access Token was issued, listing the granted scopes. |
-| `api-token-rotated.ts` | `apiTokenRotatedEmail({ recipientName, tokenName, workspaceName, rotatedAt, oldTokenPrefix, revokeAt, settingsUrl })` | Notice that a token was rotated, naming the old token's prefix and the date the grace period ends. |
-| `api-token-revoked.ts` | `apiTokenRevokedEmail({ recipientName, tokenName, workspaceName, revokedAt, revokedByAdmin, settingsUrl })` | Notice that a token was revoked; `revokedByAdmin` distinguishes "you did this" from "an admin did this to you". |
-| `webhook-created.ts` | `webhookCreatedEmail({ recipientName, workspaceName, webhookName, webhookUrl, events, projectName, createdVia, createdAt, settingsUrl })` | Notice that a webhook subscription was registered. Shows the destination URL as plain text (never a link), the subscribed events, the project scope (`null` = workspace-wide), and whether it was created by a cookie session or a named API token — the field that lets the owner correlate against their own integrations. |
+| Template                  | Function                                                                                                                                  | Purpose                                                                                                                                                                                                                                                                                                                      |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `password-reset.ts`       | `passwordResetEmail({ url, expiresInMinutes? })`                                                                                          | Password reset email with a CTA button and fallback link. Default expiry: 60 minutes.                                                                                                                                                                                                                                        |
+| `email-verification.ts`   | `emailVerificationEmail({ url })`                                                                                                         | Email verification email with a CTA button and fallback link.                                                                                                                                                                                                                                                                |
+| `workspace-invitation.ts` | `workspaceInvitationEmail({ workspaceName, inviterName, role, url })`                                                                     | Workspace invitation email with a CTA button and fallback `/invite/:token` link. Sent to **every** invitee, account or not — previously someone without an account received nothing at all, so onboarding a new person through the product was impossible.                                                                   |
+| `api-token-created.ts`    | `apiTokenCreatedEmail({ recipientName, tokenName, workspaceName, scopes, createdAt, settingsUrl })`                                       | Notice to the token owner that a Personal Access Token was issued, listing the granted scopes.                                                                                                                                                                                                                               |
+| `api-token-rotated.ts`    | `apiTokenRotatedEmail({ recipientName, tokenName, workspaceName, rotatedAt, oldTokenPrefix, revokeAt, settingsUrl })`                     | Notice that a token was rotated, naming the old token's prefix and the date the grace period ends.                                                                                                                                                                                                                           |
+| `api-token-revoked.ts`    | `apiTokenRevokedEmail({ recipientName, tokenName, workspaceName, revokedAt, revokedByAdmin, settingsUrl })`                               | Notice that a token was revoked; `revokedByAdmin` distinguishes "you did this" from "an admin did this to you".                                                                                                                                                                                                              |
+| `webhook-created.ts`      | `webhookCreatedEmail({ recipientName, workspaceName, webhookName, webhookUrl, events, projectName, createdVia, createdAt, settingsUrl })` | Notice that a webhook subscription was registered. Shows the destination URL as plain text (never a link), the subscribed events, the project scope (`null` = workspace-wide), and whether it was created by a cookie session or a named API token — the field that lets the owner correlate against their own integrations. |
 
 The three API-token notices and the webhook notice exist because both objects are long-lived grants that outlive the request that created them; an out-of-band message is the owner's first chance to notice one they did not expect. See [API Tokens](./api-tokens.md) and [Webhooks](./webhooks.md).
 
 ## Environment Variables
 
-| Variable | Required | Description |
-|---|---|---|
-| `RESEND_API_KEY` | No | Resend API key. When absent, the console fallback is used. |
-| `EMAIL_FROM` | No | Sender address for **all** outbound email — auth (password reset, verification) and workspace invitations alike. Falls back to `noreply@example.com` when unset, empty, or whitespace-only. |
+| Variable         | Required | Description                                                                                                                                                                                 |
+| ---------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RESEND_API_KEY` | No       | Resend API key. When absent, the console fallback is used.                                                                                                                                  |
+| `EMAIL_FROM`     | No       | Sender address for **all** outbound email — auth (password reset, verification) and workspace invitations alike. Falls back to `noreply@example.com` when unset, empty, or whitespace-only. |
 
 See [Auth Environment Variables](../auth/environment.md) for the full list.
 

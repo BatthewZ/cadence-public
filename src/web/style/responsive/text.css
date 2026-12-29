@@ -1,7 +1,4 @@
-/* @import url("https://fonts.googleapis.com/css2?family=Poppins:ital,wght@0,100;0,200;0,300;0,400;0,500;0,600;0,700;0,800;0,900;1,100;1,200;1,300;1,400;1,500;1,600;1,700;1,800;1,900&display=swap"); */
-
 :root {
-  /* Headings */
   --H1: 2.25rem;
   --H1-line-height: 2.75rem;
 
@@ -19,8 +16,6 @@
 
   --H6: 1rem;
   --H6-line-height: 1.5rem;
-
-  /* Body */
   --BodyText-1: 0.875rem;
   --BodyText-1-line-height: 1.875rem;
 
@@ -33,11 +28,8 @@
   --Semibold-Weight: 500;
   --Bold-Weight: 600;
 }
-
-/* 640px */
 @media (width >= 40rem) {
   :root {
-    /* Headings */
     --H1: 4rem;
     --H1-line-height: 4.5rem;
 
@@ -55,8 +47,6 @@
 
     --H6: 1.25rem;
     --H6-line-height: 2rem;
-
-    /* Body */
     --BodyText-1: 1rem;
     --BodyText-1-line-height: 2rem;
 
@@ -70,17 +60,6 @@
     --Bold-Weight: 700;
   }
 }
-
-/*
-* ------------
-*   Tailwind
-* ------------
-*/
-
-/* 
- use 'inline' to allow overriding
- You can do inline overrides with this syntax: [--R-SIZE-1:20px]
- */
 @theme inline {
   --text-h1: var(--H1);
   --text-h1--line-height: var(--H1-line-height);

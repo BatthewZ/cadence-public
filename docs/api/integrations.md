@@ -4,10 +4,10 @@
 
 This guide explains how to build integrations against Cadence. There are two pillars:
 
-| Direction | Primitive | Use for |
-| --- | --- | --- |
-| **Inbound** — your code calls Cadence | [API Tokens (PATs)](./api-tokens.md) | Triggering Cadence actions from external systems (creating tasks, listing projects, uploading attachments). |
-| **Outbound** — Cadence calls your code | [Webhooks](./webhooks.md) | Reacting to events in Cadence (a task was created, a project member was added). |
+| Direction                              | Primitive                            | Use for                                                                                                     |
+| -------------------------------------- | ------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| **Inbound** — your code calls Cadence  | [API Tokens (PATs)](./api-tokens.md) | Triggering Cadence actions from external systems (creating tasks, listing projects, uploading attachments). |
+| **Outbound** — Cadence calls your code | [Webhooks](./webhooks.md)            | Reacting to events in Cadence (a task was created, a project member was added).                             |
 
 Most real integrations use **both** primitives: a webhook tells your code something happened, and a PAT lets your code respond by mutating Cadence state.
 
@@ -17,15 +17,15 @@ See also: [api-tokens.md](./api-tokens.md), [webhooks.md](./webhooks.md), [api.m
 
 ## Choosing the Right Primitive
 
-| Need | Use |
-| --- | --- |
-| "When task X is created, post to Slack" | Webhook |
-| "When a Slack slash command runs, create a Cadence task" | PAT |
-| "When a project is archived, write a row to our data warehouse" | Webhook |
-| "GitHub Action creates a task on every PR open" | PAT |
-| "Bi-directional sync between Cadence and Linear" | Both |
-| "Daily digest emailed to all members" | PAT (scheduled cron on your side) |
-| "AI agent that summarizes today's task activity" | Webhook (input) + PAT (writeback) |
+| Need                                                            | Use                               |
+| --------------------------------------------------------------- | --------------------------------- |
+| "When task X is created, post to Slack"                         | Webhook                           |
+| "When a Slack slash command runs, create a Cadence task"        | PAT                               |
+| "When a project is archived, write a row to our data warehouse" | Webhook                           |
+| "GitHub Action creates a task on every PR open"                 | PAT                               |
+| "Bi-directional sync between Cadence and Linear"                | Both                              |
+| "Daily digest emailed to all members"                           | PAT (scheduled cron on your side) |
+| "AI agent that summarizes today's task activity"                | Webhook (input) + PAT (writeback) |
 
 Rule of thumb: if the trigger is **inside Cadence**, you want a webhook. If the trigger is **outside Cadence**, you want a PAT.
 
@@ -92,12 +92,12 @@ Use the task `id` to build the in-app URL (`https://your-cadence-host.com/projec
 
 Failure modes worth handling:
 
-| Status | Cause | Action |
-| --- | --- | --- |
-| `401` | Token revoked, expired, or malformed | Surface to ops; rotate or re-mint |
-| `403` `Insufficient scope: requires task:write` | Token lacks `task:write` | Edit the token, or revoke and re-mint with the right scopes |
-| `403` `Forbidden` | Token uses "Selected projects" and this project isn't in the list, the token belongs to a different workspace, or the owning user lacks the role | Check the token's project list and workspace, then the user's role. The message is deliberately identical for all three — see [Troubleshooting](#troubleshooting) |
-| `429` | Bot is bursty | Back off and retry with jitter; consider a queue |
+| Status                                          | Cause                                                                                                                                            | Action                                                                                                                                                            |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401`                                           | Token revoked, expired, or malformed                                                                                                             | Surface to ops; mint a new token                                                                                                                                  |
+| `403` `Insufficient scope: requires task:write` | Token lacks `task:write`                                                                                                                         | Mint a token with the right scopes and revoke this one. A token's scopes can't be changed                                                                         |
+| `403` `Forbidden`                               | Token uses "Selected projects" and this project isn't in the list, the token belongs to a different workspace, or the owning user lacks the role | Check the token's project list and workspace, then the user's role. The message is deliberately identical for all three — see [Troubleshooting](#troubleshooting) |
+| `429`                                           | Bot is bursty                                                                                                                                    | Back off and retry with jitter; consider a queue                                                                                                                  |
 
 ### 5. Reply to Slack with the new task link
 
@@ -157,12 +157,12 @@ The full OpenAPI 3.1 reference is available at `/api/docs` (Scalar UI). Click **
 
 ## Authentication Choice
 
-| Context | Use |
-| --- | --- |
-| Server-to-server, unattended scripts, CI/CD, bots | **PAT** in `Authorization: Bearer ...` header |
-| Inside a browser session for a logged-in human | **Cookie** (the existing Better Auth session) |
-| Mobile or desktop client acting on behalf of a logged-in user | **Cookie** (via the standard sign-in flow) |
-| AI agent running on a server | **PAT** |
+| Context                                                       | Use                                           |
+| ------------------------------------------------------------- | --------------------------------------------- |
+| Server-to-server, unattended scripts, CI/CD, bots             | **PAT** in `Authorization: Bearer ...` header |
+| Inside a browser session for a logged-in human                | **Cookie** (the existing Better Auth session) |
+| Mobile or desktop client acting on behalf of a logged-in user | **Cookie** (via the standard sign-in flow)    |
+| AI agent running on a server                                  | **PAT**                                       |
 
 Cookie auth is not a viable choice for unattended automation — sessions are short-lived, SameSite-protected, and not designed to be stored as a long-term secret. PAT auth is not a viable choice in a browser — you'd have to store the secret in `localStorage`, where it's readable by any script. Use the primitive that fits the context.
 
@@ -213,15 +213,15 @@ See also [api-tokens.md § Rate Limits](./api-tokens.md#rate-limits).
 
 ## Troubleshooting
 
-| Status | Body | Meaning | Fix |
-| --- | --- | --- | --- |
-| `401` | `Invalid API token` | Token is malformed, unknown, or doesn't decode | Verify you copied the full `cdn_pat_...` string with no truncation or whitespace |
-| `401` | `Invalid API token` (after working previously) | Token expired or was revoked | Check the UI; rotate or mint a new one |
-| `403` | `Insufficient scope: requires task:write` | Token lacks the scope for this endpoint. The message always names the exact scope | Edit the token (or revoke and re-mint with the right scopes) |
-| `403` | `Forbidden` | One of: the token belongs to a different workspace; the token uses "Selected projects" and this project isn't in the list; the owning user lacks the role for this action. On `POST /api-tokens` and `.../rotate` specifically, it also means the caller is not a workspace owner/admin | Work through them in that order — see below |
-| `403` | `API tokens cannot ...` | The endpoint refuses machine credentials entirely | Perform the action from a browser session. Applies to accepting/listing invitations, copying an invite link, PAT management, and calendar-feed management |
-| `404` | `File not found` | `GET /api/uploads/...` where the file is missing **or** the token is not permitted to read it | Check the token holds `attachment:read` and that the owning project is in its project list |
-| `429` | `Too many requests` | Quota exhausted | Back off using the `Retry-After` header; consider splitting traffic across multiple tokens, or batch operations |
+| Status | Body                                           | Meaning                                                                                                                                                                                                                                                                                 | Fix                                                                                                                                                       |
+| ------ | ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `401`  | `Invalid API token`                            | Token is malformed, unknown, or doesn't decode                                                                                                                                                                                                                                          | Verify you copied the full `cdn_pat_...` string with no truncation or whitespace                                                                          |
+| `401`  | `Invalid API token` (after working previously) | Token expired or was revoked                                                                                                                                                                                                                                                            | Check the UI; mint a new one. An expired or revoked token can't be rotated                                                                                |
+| `403`  | `Insufficient scope: requires task:write`      | Token lacks the scope for this endpoint. The message always names the exact scope                                                                                                                                                                                                       | Mint a token with the right scopes and revoke this one                                                                                                    |
+| `403`  | `Forbidden`                                    | One of: the token belongs to a different workspace; the token uses "Selected projects" and this project isn't in the list; the owning user lacks the role for this action. On `POST /api-tokens` and `.../rotate` specifically, it also means the caller is not a workspace owner/admin | Work through them in that order — see below                                                                                                               |
+| `403`  | `API tokens cannot ...`                        | The endpoint refuses machine credentials entirely                                                                                                                                                                                                                                       | Perform the action from a browser session. Applies to accepting/listing invitations, copying an invite link, PAT management, and calendar-feed management |
+| `404`  | `File not found`                               | `GET /api/uploads/...` where the file is missing **or** the token is not permitted to read it                                                                                                                                                                                           | Check the token holds `attachment:read` and that the owning project is in its project list                                                                |
+| `429`  | `Too many requests`                            | Quota exhausted                                                                                                                                                                                                                                                                         | Back off using the `Retry-After` header; consider splitting traffic across multiple tokens, or batch operations                                           |
 
 **Why every binding failure looks the same.** Scope failures name the missing scope, because you already hold the token and knowing which scope to add is exactly what you need. Workspace-binding, project-selection and role failures all return a bare `Forbidden` with no distinguishing detail — a different message per cause would let anyone holding a token learn which projects and workspaces exist beyond its reach. Diagnose it from the token's own configuration in **Settings → API Tokens**, not from the response body.
 

@@ -3,41 +3,8 @@ import { describe, expect, it } from "vitest";
 import { LABEL_COLORS } from "@/shared/schemas/label";
 import { importDocumentSchema } from "@/shared/schemas/workspace-import";
 
-import {
-  convertTrelloBoard,
-  looksLikeTrelloBoard,
-  trelloBoardSchema,
-  trelloColorToLabelColor,
-  trelloToImportDocument,
-} from "./trello";
+import { trelloBoardSchema, trelloColorToLabelColor, trelloToImportDocument } from "./trello";
 
-/**
- * Tests for the Trello → Cadence converter.
- *
- * Why these tests matter (they are contract tests, not unit trivia):
- *
- * - The converter's output feeds the SAME import executor as a Cadence
- *   export file. If `importDocumentSchema.parse()` ever fails on converted
- *   output, every Trello import 400s — so the round-trip-through-the-schema
- *   test is THE test; everything else explains failures it would catch.
- *
- * - The input fixtures deliberately model the real Trello single-board
- *   export shape, including the noise keys (`prefs`, `badges`, `limits`,
- *   `descData`, plugin data, …) Trello actually emits. The lenient-schema
- *   guarantee — "hundreds of irrelevant keys never break a real file" —
- *   is only proven if the fixtures carry that noise.
- *
- * - The field caps (title ≤ 200, desc ≤ 5000, label ≤ 30) are the app's own
- *   validation limits embedded in the import contract; the truncation tests
- *   pin that import can never smuggle in values the UI couldn't create.
- *
- * - Trello exports contain NO email addresses, so the `users` directory
- *   must be empty and all authorship degrades to body prefixes — pinned
- *   here so a future "improvement" doesn't start guessing identities by
- *   display name and mis-assigning tasks.
- */
-
-/** Deterministic fallback clock for ids that don't carry ObjectId time. */
 const NOW = new Date("2026-06-12T00:00:00.000Z");
 const NOW_ISO = NOW.toISOString();
 
@@ -45,7 +12,6 @@ function convert(raw: unknown) {
   return trelloToImportDocument(trelloBoardSchema.parse(raw), { now: NOW });
 }
 
-/** Smallest convertible board, with override escape hatch for edge cases. */
 function minimalBoard(overrides: Record<string, unknown> = {}): Record<string, unknown> {
   return {
     id: "5f1a2b3c4d5e6f7a8b9c0d1e",
@@ -57,13 +23,6 @@ function minimalBoard(overrides: Record<string, unknown> = {}): Record<string, u
   };
 }
 
-/**
- * A realistic full Trello single-board export. Array order of `lists`
- * intentionally disagrees with `pos` (Doing before To Do) to prove ordering
- * follows `pos`. Includes archived list + archived card + card on the
- * archived list + orphan card, multi- and single-checklist cards, comment
- * and non-comment actions, and label edge cases.
- */
 function fullBoard(): Record<string, unknown> {
   return {
     id: "5f1a2b3c4d5e6f7a8b9c0d1e",
@@ -362,22 +321,6 @@ describe("trelloBoardSchema", () => {
   });
 });
 
-describe("looksLikeTrelloBoard", () => {
-  it("matches a Trello board export", () => {
-    expect(looksLikeTrelloBoard(fullBoard())).toBe(true);
-  });
-
-  it("rejects a Cadence export (format discriminator present)", () => {
-    expect(looksLikeTrelloBoard({ format: "cadence.workspace", lists: [], cards: [] })).toBe(false);
-  });
-
-  it("rejects non-board values", () => {
-    expect(looksLikeTrelloBoard(null)).toBe(false);
-    expect(looksLikeTrelloBoard([])).toBe(false);
-    expect(looksLikeTrelloBoard({ name: "nope" })).toBe(false);
-  });
-});
-
 describe("trelloColorToLabelColor", () => {
   it.each([
     ["green", "#22c55e"],
@@ -428,7 +371,6 @@ describe("trelloToImportDocument — full board", () => {
     expect(project.coverImage).toBeNull();
     expect(project.coverUnsplash).toBeNull();
     expect(project.autoAssignCreator).toBe(false);
-    // Executor computes a fresh position in the target workspace.
     expect(project.position).toBeNull();
     expect(project.members).toEqual([]);
   });
@@ -441,7 +383,6 @@ describe("trelloToImportDocument — full board", () => {
   it("orders groups by pos (not array order) and skips archived lists", () => {
     const { document } = convert(fullBoard());
     const groups = document.projects[0].taskGroups;
-    // Array order was [Doing, To Do, Old stuff]; pos order is To Do < Doing.
     expect(groups.map((g) => g.name)).toEqual(["To Do", "Doing"]);
     expect(groups.every((g) => !g.isCompletionGroup)).toBe(true);
     assertAscendingUniquePositions(groups.map((g) => g.position));
@@ -449,8 +390,6 @@ describe("trelloToImportDocument — full board", () => {
 
   it("counts archived lists, archived cards, cards on archived lists, and orphans as closed items", () => {
     const { closedItemsSkipped, document } = convert(fullBoard());
-    // 1 archived list + 1 archived card + 1 card on the archived list
-    // + 1 card whose list is missing from the export.
     expect(closedItemsSkipped).toBe(4);
     const taskIds = document.projects[0].tasks.map((t) => t.id);
     expect(taskIds).not.toContain("card-archived");
@@ -481,7 +420,6 @@ describe("trelloToImportDocument — full board", () => {
     const ship = tasks.find((t) => t.id === "card-ship")!;
     expect(ship.dueDate).toBe("2026-06-20T09:30:00.000Z");
     expect(ship.completed).toBe(true);
-    // Trello records THAT a due date was met, never when.
     expect(ship.completedAt).toBeNull();
     expect(ship.completedByRef).toBeNull();
     const spec = tasks.find((t) => t.id === "card-spec")!;
@@ -531,7 +469,6 @@ describe("trelloToImportDocument — full board", () => {
   it("prefixes subtasks with the checklist name when a card has multiple checklists", () => {
     const { document } = convert(fullBoard());
     const spec = document.projects[0].tasks.find((t) => t.id === "card-spec")!;
-    // Checklists ordered by pos (Design before QA), items by pos within each.
     expect(spec.subtasks.map((s) => s.title)).toEqual([
       "Design: Wireframe",
       "Design: Review",
@@ -730,7 +667,6 @@ describe("trelloToImportDocument — resilience and provenance", () => {
   });
 
   it("recovers real creation timestamps from Mongo ObjectId ids", () => {
-    // 0x60000000 seconds = 1610612736 = 2021-01-14T08:25:36Z.
     const result = convert(
       minimalBoard({
         lists: [{ id: "list-plain", name: "A", closed: false, pos: 1 }],
@@ -748,7 +684,6 @@ describe("trelloToImportDocument — resilience and provenance", () => {
     );
     const task = result.document.projects[0].tasks[0];
     expect(task.createdAt).toBe("2021-01-14T08:25:36.000Z");
-    // Non-ObjectId ids fall back to the injected clock.
     expect(result.document.projects[0].taskGroups[0].createdAt).toBe(NOW_ISO);
   });
 
@@ -792,17 +727,6 @@ describe("trelloToImportDocument — resilience and provenance", () => {
       "No pos B",
       "No pos C",
     ]);
-  });
-
-  it("convertTrelloBoard composes parse + convert into the pipeline's {doc, skipped, warnings} shape", () => {
-    const result = convertTrelloBoard(fullBoard());
-    expect(() => importDocumentSchema.parse(result.doc)).not.toThrow();
-    expect(result.skipped).toEqual({ closedItems: 4 });
-    expect(result.warnings.length).toBeGreaterThan(0);
-  });
-
-  it("convertTrelloBoard throws a ZodError for values that are not a Trello board", () => {
-    expect(() => convertTrelloBoard({ id: 5, lists: "nope", cards: [] })).toThrow();
   });
 
   it("falls back to username, then a placeholder, for comment authors without a full name", () => {

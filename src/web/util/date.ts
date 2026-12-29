@@ -1,115 +1,73 @@
-/**
- * Normalize a Date to midnight (start of day) in local timezone.
- */
-export function startOfDay(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate());
+import {
+  type CalendarDay,
+  calendarDayToLocalDate,
+  daysBetween,
+  localToday,
+  toCalendarDay,
+} from "@/shared/lib/calendar-day";
+
+type WireDate = string | null | undefined;
+
+interface DueTask {
+  dueDate?: WireDate;
+  completed?: boolean;
 }
 
-/**
- * Format a due date string for display relative to today.
- * Returns human-readable labels like "Today", "Tomorrow", "2d overdue",
- * or a formatted date string for further-out dates.
- */
-export function formatDueDate(dateStr: string | null | undefined): string {
-  if (!dateStr) return "";
-  const date = new Date(dateStr);
-  const today = startOfDay(new Date());
-  const target = startOfDay(date);
-  const diffDays = Math.round((target.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
-
-  if (diffDays < 0) return `${Math.abs(diffDays)}d overdue`;
-  if (diffDays === 0) return "Today";
-  if (diffDays === 1) return "Tomorrow";
-  if (diffDays <= 7)
-    return date.toLocaleDateString("en-US", {
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-    });
-  return date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+function daysUntil(dueDate: WireDate): number | null {
+  const due = toCalendarDay(dueDate);
+  return due && daysBetween(localToday(), due);
 }
 
-/**
- * Check if a due date is in the past (overdue).
- */
-export function isOverdue(dateStr: string | null | undefined): boolean {
-  if (!dateStr) return false;
-  const date = new Date(dateStr);
-  const today = startOfDay(new Date());
-  return date < today;
+export function isOverdue({ dueDate, completed }: DueTask): boolean {
+  const days = daysUntil(dueDate);
+  return days !== null && days < 0 && !completed;
 }
 
-/**
- * Check if a due date is today.
- */
-export function isDueToday(dateStr: string | null | undefined): boolean {
-  if (!dateStr) return false;
-  const date = new Date(dateStr);
-  const today = startOfDay(new Date());
-  return startOfDay(date).getTime() === today.getTime();
+export function isDueToday(dueDate: WireDate): boolean {
+  return daysUntil(dueDate) === 0;
 }
 
-/**
- * Return the end of the current week (Sunday 23:59:59.999).
- */
-export function endOfWeek(d: Date): Date {
-  const day = d.getDay();
-  const diff = day === 0 ? 0 : 7 - day;
-  const result = new Date(d.getFullYear(), d.getMonth(), d.getDate() + diff);
-  result.setHours(23, 59, 59, 999);
-  return result;
+export function formatDueDate(task: DueTask): string {
+  const due = toCalendarDay(task.dueDate);
+  if (!due) return "";
+  const days = daysBetween(localToday(), due);
+
+  if (isOverdue(task)) return `${-days}d overdue`;
+  if (days === 0) return "Today";
+  if (days === 1) return "Tomorrow";
+  return calendarDayToLocalDate(due).toLocaleDateString("en-US", {
+    weekday: days > 1 && days <= 7 ? "short" : undefined,
+    month: "short",
+    day: "numeric",
+  });
 }
 
-function startOfNextWeek(d: Date): Date {
-  const end = endOfWeek(d);
-  return new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1);
+export function formatDay(value: WireDate, options?: Intl.DateTimeFormatOptions): string | null {
+  const day = toCalendarDay(value);
+  return day && calendarDayToLocalDate(day).toLocaleDateString(undefined, options);
 }
 
-/**
- * Return the end of the week following the current one (Sunday 23:59:59.999).
- */
-export function endOfNextWeek(d: Date): Date {
-  const start = startOfNextWeek(d);
-  const result = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
-  result.setHours(23, 59, 59, 999);
-  return result;
+export function addDays(day: CalendarDay, n: number): CalendarDay {
+  const date = calendarDayToLocalDate(day);
+  date.setDate(date.getDate() + n);
+  return localToday(date);
 }
 
-/**
- * Return the end of the current calendar month (last day 23:59:59.999).
- */
-export function endOfMonth(d: Date): Date {
-  const result = new Date(d.getFullYear(), d.getMonth() + 1, 0);
-  result.setHours(23, 59, 59, 999);
-  return result;
+export function endOfWeek(day: CalendarDay): CalendarDay {
+  return addDays(day, (7 - calendarDayToLocalDate(day).getDay()) % 7);
 }
 
-/**
- * Return the first day of the month containing `d` at local midnight.
- *
- * Built from local getters + the local `new Date(y, m, d)` constructor —
- * never ISO-string parsing or toISOString round-trips — because
- * `new Date("YYYY-MM-DD")` parses as UTC and shifts the calendar date for
- * users away from UTC, which is this codebase's most common date-bug class.
- * Calendar month navigation anchors on this value.
- */
-export function startOfMonth(d: Date): Date {
-  return new Date(d.getFullYear(), d.getMonth(), 1);
+export function endOfMonth(day: CalendarDay): CalendarDay {
+  const date = calendarDayToLocalDate(day);
+  date.setMonth(date.getMonth() + 1, 0);
+  return localToday(date);
 }
 
-/**
- * Add `n` calendar months to a date (`n` may be negative), clamping the
- * day-of-month to the target month's length: Jan 31 + 1 month yields
- * Feb 28 (or Feb 29 in leap years) rather than overflowing into March.
- * Naive `setMonth` overflows, which makes month navigation anchored on a
- * 29th–31st skip February entirely — the clamp is what keeps repeated
- * prev/next month stepping landing on every month exactly once.
- * Time-of-day is preserved; all math is local-time.
- */
 export function addMonths(d: Date, n: number): Date {
   const day = d.getDate();
   const result = new Date(d.getTime());
-  result.setDate(1); // avoid day-of-month overflow while the month changes
+  // Not setMonth alone: Jan 31 + 1 month overflows into March.
+  result.setDate(1);
   result.setMonth(result.getMonth() + n);
   const daysInTarget = new Date(result.getFullYear(), result.getMonth() + 1, 0).getDate();
   result.setDate(Math.min(day, daysInTarget));

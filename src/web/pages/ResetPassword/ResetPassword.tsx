@@ -3,6 +3,7 @@ import { Link, useSearchParams } from "react-router-dom";
 
 import { resetPasswordSchema } from "@/shared/schemas/auth";
 import { AuthForm, type AuthFormFieldProps } from "@/web/components/auth";
+import { AuthLayout } from "@/web/components/auth/AuthLayout";
 import {
   Field,
   FieldError,
@@ -11,7 +12,6 @@ import {
   PasswordRequirements,
 } from "@/web/components/form";
 import { Stack } from "@/web/components/layout";
-import { AuthLayout } from "@/web/components/layout/AuthLayout";
 import { Alert, Card, Text } from "@/web/components/ui";
 import { useDocumentTitle } from "@/web/hooks/use-document-title";
 import { resetPassword } from "@/web/lib/auth/auth-client";
@@ -23,8 +23,6 @@ export function ResetPassword() {
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
 
-  // Missing token: render a standalone error view outside AuthForm
-  // because there is no form to submit in this state.
   if (!token) {
     return <ResetPasswordMissingToken />;
   }
@@ -109,10 +107,6 @@ export function ResetPassword() {
   );
 }
 
-/**
- * Standalone view shown when the reset-password URL lacks a token query
- * parameter, indicating an invalid or expired reset link.
- */
 function ResetPasswordMissingToken() {
   useDocumentTitle("Reset Password");
 

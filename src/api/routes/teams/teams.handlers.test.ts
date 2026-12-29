@@ -1,12 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for team handler functions.
- *
- * These tests exercise the full handler logic against a real in-memory D1
- * database so that Drizzle ORM queries, validation middleware, and HTTP
- * response shapes are all verified together — avoiding the brittleness of
- * mocking individual query chains.
- */
 
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -40,10 +32,6 @@ import {
   updateTeam,
 } from "./teams.handlers";
 
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
-
 let d1: D1Database;
 let dispose: () => Promise<void>;
 let workspaceId: string;
@@ -57,18 +45,12 @@ beforeAll(async () => {
   await seedUser(d1, TEST_USER_2);
 
   workspaceId = await seedWorkspace(d1, TEST_USER.id, { id: "ws-1" });
-  // TEST_USER is already the workspace owner via seedWorkspace.
-  // Add TEST_USER_2 as a workspace member so they can be added to teams.
   await seedWorkspaceMember(d1, workspaceId, TEST_USER_2.id, "member");
 });
 
 afterAll(async () => {
   await dispose();
 });
-
-// ---------------------------------------------------------------------------
-// createTeam
-// ---------------------------------------------------------------------------
 
 describe("createTeam", () => {
   function createApp() {
@@ -147,10 +129,6 @@ describe("createTeam", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// listTeams
-// ---------------------------------------------------------------------------
-
 describe("listTeams", () => {
   function createApp() {
     const app = new Hono<AppEnv>();
@@ -163,7 +141,6 @@ describe("listTeams", () => {
   }
 
   it("returns teams in a workspace with member counts", async () => {
-    // Seed a team with known members for deterministic assertions
     const teamId = await seedTeam(d1, workspaceId, { id: "list-team-1", name: "Backend" });
     await seedTeamMember(d1, teamId, TEST_USER.id, "lead");
     await seedTeamMember(d1, teamId, TEST_USER_2.id, "member");
@@ -182,7 +159,6 @@ describe("listTeams", () => {
   });
 
   it("returns empty array when workspace has no teams", async () => {
-    // Use a separate workspace with no teams
     const emptyWsId = await seedWorkspace(d1, TEST_USER.id, { id: "ws-empty" });
 
     const app = new Hono<AppEnv>();
@@ -199,10 +175,6 @@ describe("listTeams", () => {
     expect(body.teams).toEqual([]);
   });
 });
-
-// ---------------------------------------------------------------------------
-// getTeamDetail
-// ---------------------------------------------------------------------------
 
 describe("getTeamDetail", () => {
   let detailTeamId: string;
@@ -271,10 +243,6 @@ describe("getTeamDetail", () => {
     expect(body.error).toBe("Team not found");
   });
 });
-
-// ---------------------------------------------------------------------------
-// updateTeam
-// ---------------------------------------------------------------------------
 
 describe("updateTeam", () => {
   let updateTeamId: string;
@@ -354,10 +322,6 @@ describe("updateTeam", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// deleteTeam
-// ---------------------------------------------------------------------------
-
 describe("deleteTeam", () => {
   function createApp() {
     const app = new Hono<AppEnv>();
@@ -381,7 +345,6 @@ describe("deleteTeam", () => {
     const body = await res.json<{ ok: boolean }>();
     expect(body.ok).toBe(true);
 
-    // Verify team is actually gone by querying the detail handler
     const getApp = new Hono<AppEnv>();
     getApp.get(
       "/workspaces/:workspaceId/teams/:teamId",
@@ -404,10 +367,6 @@ describe("deleteTeam", () => {
     expect(body.error).toBe("Team not found");
   });
 });
-
-// ---------------------------------------------------------------------------
-// addTeamMember
-// ---------------------------------------------------------------------------
 
 describe("addTeamMember", () => {
   let memberTeamId: string;
@@ -453,7 +412,6 @@ describe("addTeamMember", () => {
   });
 
   it("returns 409 when adding a duplicate member", async () => {
-    // TEST_USER_2 was already added in the previous test
     const app = createApp();
     const res = await app.request(
       `/workspaces/${workspaceId}/teams/${memberTeamId}/members`,
@@ -508,10 +466,6 @@ describe("addTeamMember", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// removeTeamMember
-// ---------------------------------------------------------------------------
-
 describe("removeTeamMember", () => {
   let removeTeamId: string;
 
@@ -545,7 +499,6 @@ describe("removeTeamMember", () => {
     const body = await res.json<{ ok: boolean }>();
     expect(body.ok).toBe(true);
 
-    // Verify the member is gone by checking team detail
     const detailApp = new Hono<AppEnv>();
     detailApp.get(
       "/workspaces/:workspaceId/teams/:teamId",

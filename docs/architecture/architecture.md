@@ -19,7 +19,9 @@ The stack:
 - [Worker Architecture](./worker.md) -- single Worker setup, `run_worker_first`, and request flow
 - [Per-Request Auth Factory](./auth-factory.md) -- how auth instances are created per-request in Workers
 - [TypeScript Configuration](./typescript-config.md) -- dual tsconfig setup and the `@/` path alias
-- [Folder Structure](./folder-structure.md) -- domain-driven folder organization and conventions
+- [Folder Structure](./folder-structure.md) -- what belongs in each folder
 - [How to Add a New Domain](./adding-a-domain.md) -- step-by-step guide for adding a new domain
+- [Offline Mode](./offline.md) -- the write queue, saved reads, and how to make a change work offline
 - [Frontend Routing](./routing.md) -- lazy loading, route guards, and page transitions
-- [API Middleware & Authorization](../api/middleware.md) -- the global middleware stack and its order, the per-route workspace/project/task guards, and where API-token binding and scopes are enforced
+- [API Middleware & Authorization](../api/middleware.md) -- the global middleware stack and its order, and how to mount the access guards
+- [Authorization](../auth/authorization.md) -- how access is decided, and why

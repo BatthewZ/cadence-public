@@ -6,12 +6,6 @@
   --RADIUS-FULL: 9999px;
 }
 
-/*
-* ------------
-*   Tailwind
-* ------------
-*/
-
 @theme inline {
   --radius-sm: var(--RADIUS-SM);
   --radius-md: var(--RADIUS-MD);

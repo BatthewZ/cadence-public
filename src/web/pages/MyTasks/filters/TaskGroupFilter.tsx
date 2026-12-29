@@ -8,15 +8,6 @@ import { Popover } from "@/web/components/ui/Popover";
 import { Text } from "@/web/components/ui/Text";
 import type { WorkspaceTaskGroup } from "@/web/hooks/use-workspace-task-groups";
 
-/**
- * Column (task-group) filter for the workspace-level My Tasks view.
- *
- * Task groups belong to a specific project, so this filter is only meaningful
- * once at least one project has been selected. The filter is disabled when
- * `projectsSelected` is false; when enabled the options are grouped under
- * their project name so users can quickly find the column they want across
- * multiple projects.
- */
 export function TaskGroupFilter({
   groups,
   selected,

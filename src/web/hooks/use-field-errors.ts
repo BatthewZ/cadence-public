@@ -1,12 +1,6 @@
 import { useCallback, useState } from "react";
 import type { ZodError } from "zod";
 
-/**
- * Manages per-field validation errors for forms that use Zod schemas.
- * Extracts the duplicated fieldErrors state, clearFieldError, and
- * Zod-error-to-record mapping that was previously copy-pasted across
- * every form component.
- */
 export function useFieldErrors() {
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 

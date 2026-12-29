@@ -1,7 +1,4 @@
-// GETs wait while the write queue is actively draining, so a refetch can't paint server state
-// that predates the user's own queued writes.
-// Keep this a leaf module: the API client imports it and the queue registers itself here,
-// so importing either from this file creates a cycle.
+export const LONGEST_WAIT_MS = 60_000;
 
 type Barrier = () => Promise<void>;
 
@@ -11,6 +8,11 @@ export function setReadBarrier(next: Barrier | null): void {
   barrier = next;
 }
 
-export function awaitReadBarrier(): Promise<void> {
-  return barrier ? barrier() : Promise.resolve();
+export function awaitReadBarrier(patienceMs = LONGEST_WAIT_MS): Promise<boolean> {
+  if (!barrier) return Promise.resolve(true);
+  const isLifted = barrier().then(() => true);
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => resolve(false), patienceMs);
+    void isLifted.then(resolve, reject).finally(() => clearTimeout(timer));
+  });
 }

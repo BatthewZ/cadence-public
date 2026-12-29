@@ -1,22 +1,3 @@
-/**
- * Regenerates the PWA's PNG icons from the logo master, src/web/public/image.png.
- * Run after changing the logo:
- *
- *   bun scripts/gen-icons.ts
- *
- * Renders in headless Chromium (canvas, high-quality smoothing) through `playwright-core`,
- * resolved from the project or from the global bun install that ships `playwright-cli`.
- *
- * The master is opaque on an uneven off-white vignette that the logo's own highlights share,
- * so the background can't be keyed out, and a flat fill around it shows the master's square
- * edge. Each icon instead shifts the master by (flat colour − local background estimate), which
- * flattens the vignette and the highlights alike, then pads it with that flat colour.
- *
- * - pwa-192 / pwa-512: rounded tile, transparent outside it ("any" purpose).
- * - maskable-512: full bleed, the whole logo inside the safe zone (a circle of radius 40%).
- * - apple-touch-icon-180: full bleed and opaque (iOS turns transparency black and rounds the
- *   corners itself).
- */
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -27,9 +8,7 @@ const MASTER = "image.png";
 interface Variant {
   file: string;
   size: number;
-  /** Distance from the logo's centre to its farthest pixel, as a fraction of `size`. */
   logoRadius: number;
-  /** Corner radius of a transparent-cornered tile, as a fraction of `size`; null = full bleed. */
   tileRadius: number | null;
 }
 
@@ -77,7 +56,6 @@ async function loadChromium(): Promise<Chromium> {
   );
 }
 
-/** A cached Chromium build: `chromium.launch()` alone looks for its own pinned revision. */
 function chromiumExecutable(): string | undefined {
   if (process.env.CHROMIUM) return process.env.CHROMIUM;
   const root = join(homedir(), ".cache/ms-playwright");
@@ -109,14 +87,10 @@ interface ComposeOutput {
   opaque: boolean;
 }
 
-/** Runs in the page. Flattens the master's background, then draws every variant onto it. */
 async function compose({ src, variants }: ComposeInput): Promise<ComposeOutput[]> {
-  /** Background pixels: every channel at least this bright, and nearly grey. */
   const BACKGROUND_MIN = 225;
   const BACKGROUND_MAX_CHROMA = 12;
-  /** A channel this far from the flattened background marks a logo pixel. */
   const LOGO_THRESHOLD = 48;
-  /** Blur radius of the background estimate, as a fraction of the master's width. */
   const BACKGROUND_BLUR = 0.05;
 
   const img = new Image();
@@ -142,8 +116,6 @@ async function compose({ src, variants }: ComposeInput): Promise<ComposeOutput[]
     return lo >= BACKGROUND_MIN && hi - lo <= BACKGROUND_MAX_CHROMA;
   };
 
-  // Blurring the background-only layer and un-premultiplying (getImageData does) averages
-  // only background pixels: an estimate of the vignette behind the logo too.
   const backgroundOnly = canvas2d(w, h);
   const masked = backgroundOnly.ctx.createImageData(w, h);
   const flat = [0, 0, 0];
@@ -164,7 +136,6 @@ async function compose({ src, variants }: ComposeInput): Promise<ComposeOutput[]
   blurred.ctx.drawImage(backgroundOnly.canvas, 0, 0);
   const vignette = blurred.ctx.getImageData(0, 0, w, h).data;
 
-  // Weighted by coverage: deep inside the logo the estimate is mostly rounding noise.
   for (let i = 0; i < data.length; i += 4) {
     const coverage = vignette[i + 3] / 255;
     for (let c = 0; c < 3; c++) data[i + c] += coverage * (flat[c] - vignette[i + c]);

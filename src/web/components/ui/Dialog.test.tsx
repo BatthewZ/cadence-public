@@ -1,9 +1,8 @@
-import { render, screen } from "@testing-library/react";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { Dialog } from "./Dialog";
 
-// jsdom does not implement HTMLDialogElement.showModal / close, so we polyfill them.
 beforeAll(() => {
   if (!HTMLDialogElement.prototype.showModal) {
     HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
@@ -54,11 +53,23 @@ describe("Dialog", () => {
 
     const dialog = screen.getByRole("dialog");
 
-    // Dispatch a cancel event, which is what native dialog emits on Escape
     const cancelEvent = new Event("cancel", { bubbles: false, cancelable: true });
     dialog.dispatchEvent(cancelEvent);
 
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("stays open when a file chooser opened from it is dismissed", () => {
+    const onClose = vi.fn();
+    render(
+      <Dialog open onClose={onClose}>
+        <input type="file" aria-label="Attach" />
+      </Dialog>
+    );
+    const dismissed = new Event("cancel", { bubbles: true });
+    screen.getByLabelText("Attach").dispatchEvent(dismissed);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toHaveAttribute("open");
   });
 
   it("has role='dialog' (native dialog element)", () => {
@@ -122,7 +133,59 @@ describe("Dialog", () => {
     const cancelEvent = new Event("cancel", { bubbles: false, cancelable: true });
     dialog.dispatchEvent(cancelEvent);
 
-    // The cancel event should have been preventDefault'd
     expect(cancelEvent.defaultPrevented).toBe(true);
+  });
+});
+
+describe("Dialog dismissal by mouse", () => {
+  const INSIDE = { clientX: 300, clientY: 300 };
+  const PADDING = { clientX: 102, clientY: 102 };
+  const BACKDROP = { clientX: 700, clientY: 300 };
+  const onClose = vi.fn();
+  const form = () => (
+    <Dialog open onClose={() => void onClose()}>
+      <input aria-label="Name" />
+    </Dialog>
+  );
+
+  function openForm() {
+    const { rerender } = render(form());
+    const dialog = screen.getByRole("dialog");
+    vi.spyOn(dialog, "getBoundingClientRect").mockReturnValue(new DOMRect(100, 100, 400, 400));
+    return { dialog, input: screen.getByLabelText("Name"), rerender: () => rerender(form()) };
+  }
+
+  beforeEach(() => {
+    onClose.mockClear();
+  });
+
+  it("closes when the backdrop is clicked", () => {
+    const { dialog } = openForm();
+    fireEvent.mouseDown(dialog, BACKDROP);
+    fireEvent.click(dialog, BACKDROP);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("stays open when text is selected from a field out onto the backdrop", () => {
+    const { dialog, input, rerender } = openForm();
+    fireEvent.mouseDown(input, INSIDE);
+    rerender();
+    fireEvent.click(dialog, BACKDROP);
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.mouseDown(dialog, BACKDROP);
+    fireEvent.click(dialog, BACKDROP);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["starts on the dialog's own padding and ends on the backdrop", PADDING, BACKDROP],
+    ["starts on the backdrop and ends inside", BACKDROP, INSIDE],
+    ["stays on the dialog's own padding", PADDING, PADDING],
+  ])("stays open when a press %s", (_, down, up) => {
+    const { dialog } = openForm();
+    fireEvent.mouseDown(dialog, down);
+    fireEvent.click(dialog, up);
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

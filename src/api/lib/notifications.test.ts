@@ -1,20 +1,20 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for createNotification and createNotifications.
- *
- * Uses a real in-memory D1 database (via Miniflare) so the notification
- * insert logic — including the self-notification guard, batch inserts, and
- * null-coalescing for optional fields — is exercised against actual SQL.
- * These utilities back every notification pathway in the app, so regressions
- * here silently break user-facing notification delivery.
- */
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Hono } from "hono";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { createDb } from "../../db";
+import { createCommentSchema } from "../../shared/schemas/comment";
+import type { AppEnv } from "../env";
+import { validateBody } from "../middleware/validate";
+import { createComment } from "../routes/tasks/tasks.handlers";
 import {
   createTestD1,
+  fakeAuth,
+  jsonRequest,
+  makeTestUser,
   seedProject,
+  seedProjectMember,
   seedTask,
   seedTaskGroup,
   seedUser,
@@ -23,10 +23,6 @@ import {
   TEST_USER_2,
 } from "../test-utils";
 import { createNotification, createNotifications } from "./notifications";
-
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -51,7 +47,6 @@ beforeAll(async () => {
 
   await seedUser(d1, TEST_USER);
   await seedUser(d1, TEST_USER_2);
-  // seedUser only accepts TEST_USER / TEST_USER_2 types, so seed USER_3 via raw SQL
   await d1
     .prepare(
       "INSERT INTO user (id, name, email, emailVerified, image, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?)"
@@ -67,7 +62,6 @@ beforeAll(async () => {
     )
     .run();
 
-  // Seed workspace, project, task group, and task so FK-constrained fields are valid
   workspaceId = await seedWorkspace(d1, TEST_USER.id);
   projectId = await seedProject(d1, workspaceId);
   const taskGroupId = await seedTaskGroup(d1, projectId);
@@ -77,10 +71,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await dispose();
 });
-
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 
 interface NotificationRow {
   id: string;
@@ -109,10 +99,6 @@ async function getNotificationsForUser(userId: string): Promise<NotificationRow[
 async function clearNotifications(): Promise<void> {
   await d1.prepare("DELETE FROM notification").run();
 }
-
-// ---------------------------------------------------------------------------
-// createNotification
-// ---------------------------------------------------------------------------
 
 describe("createNotification", () => {
   it("creates a notification record in the database", async () => {
@@ -172,7 +158,6 @@ describe("createNotification", () => {
 
     const rows = await getNotificationsForUser(TEST_USER.id);
     expect(rows).toHaveLength(1);
-    // D1/SQLite stores booleans as 0/1
     expect(rows[0].read).toBe(0);
   });
 
@@ -200,16 +185,11 @@ describe("createNotification", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// createNotifications
-// ---------------------------------------------------------------------------
-
 describe("createNotifications", () => {
   it("creates notifications for all recipients", async () => {
     await clearNotifications();
     const db = createDb(d1);
 
-    // Use USER_3 as the actor so all three recipients are distinct from the actor
     await createNotifications(db, [TEST_USER.id, TEST_USER_2.id], {
       type: "task_completed",
       title: "Task completed",
@@ -222,7 +202,6 @@ describe("createNotifications", () => {
     expect(rows1).toHaveLength(1);
     expect(rows2).toHaveLength(1);
 
-    // All should share the same type and title
     expect(rows1[0].type).toBe("task_completed");
     expect(rows2[0].title).toBe("Task completed");
     expect(rows1[0].actorId).toBe(USER_3.id);
@@ -238,11 +217,9 @@ describe("createNotifications", () => {
       actorId: TEST_USER.id,
     });
 
-    // TEST_USER is the actor — should be filtered out
     const rowsActor = await getNotificationsForUser(TEST_USER.id);
     expect(rowsActor).toHaveLength(0);
 
-    // TEST_USER_2 should receive the notification
     const rowsRecipient = await getNotificationsForUser(TEST_USER_2.id);
     expect(rowsRecipient).toHaveLength(1);
     expect(rowsRecipient[0].type).toBe("task_assigned");
@@ -252,14 +229,12 @@ describe("createNotifications", () => {
     await clearNotifications();
     const db = createDb(d1);
 
-    // Should not throw
     await createNotifications(db, [], {
       type: "task_assigned",
       title: "No recipients",
       actorId: TEST_USER.id,
     });
 
-    // Verify no rows were inserted
     const allRows = await d1
       .prepare("SELECT COUNT(*) as count FROM notification")
       .first<{ count: number }>();
@@ -270,7 +245,6 @@ describe("createNotifications", () => {
     await clearNotifications();
     const db = createDb(d1);
 
-    // Every recipient is the actor — all should be filtered out
     await createNotifications(db, [TEST_USER.id], {
       type: "task_assigned",
       title: "Self-only batch",
@@ -279,5 +253,75 @@ describe("createNotifications", () => {
 
     const rows = await getNotificationsForUser(TEST_USER.id);
     expect(rows).toHaveLength(0);
+  });
+});
+
+describe("commenting with @mentions", () => {
+  const MENTIONED_PEOPLE = Array.from({ length: 50 }, (_, index) =>
+    makeTestUser(`mentioned-${index}`, `Mentioned Person ${index}`)
+  );
+
+  beforeAll(async () => {
+    for (const person of MENTIONED_PEOPLE) {
+      await seedUser(d1, person);
+      await seedProjectMember(d1, projectId, person.id);
+    }
+  });
+
+  async function postCommentMentioning(people: readonly { name: string }[]): Promise<Response> {
+    const app = new Hono<AppEnv>();
+    app.use("/*", fakeAuth(d1, TEST_USER, { currentProject: { id: projectId, workspaceId } }));
+    app.post("/tasks/:taskId/comments", validateBody(createCommentSchema), createComment);
+    const body = people.map((person) => `@"${person.name}"`).join(" ");
+    return app.request(jsonRequest("POST", `/tasks/${taskId}/comments`, { body }), undefined, {});
+  }
+
+  async function notifiedUserIds(): Promise<string[]> {
+    const { results } = await d1
+      .prepare("SELECT userId FROM notification ORDER BY userId")
+      .all<{ userId: string }>();
+    return results.map((row) => row.userId);
+  }
+
+  it.each([7, 8, 50])("notifies each of %i mentioned people exactly once", async (count) => {
+    await clearNotifications();
+    const mentioned = MENTIONED_PEOPLE.slice(0, count);
+
+    const res = await postCommentMentioning(mentioned);
+
+    expect(res.status).toBe(201);
+    expect(await notifiedUserIds()).toEqual(mentioned.map((person) => person.id).sort());
+  });
+
+  it("still creates the comment when notifications cannot be stored", async () => {
+    await clearNotifications();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await d1
+      .prepare(
+        "CREATE TRIGGER refuse_notifications BEFORE INSERT ON notification BEGIN SELECT RAISE(ABORT, 'notifications refused for cdn_pat_abcdefgh12345678'); END"
+      )
+      .run();
+
+    try {
+      const res = await postCommentMentioning(MENTIONED_PEOPLE);
+
+      expect(res.status).toBe(201);
+      const { comment } = await res.json<{ comment: { id: string } }>();
+      const stored = await d1
+        .prepare("SELECT id FROM comment WHERE id = ?")
+        .bind(comment.id)
+        .first<{ id: string }>();
+      expect(stored?.id).toBe(comment.id);
+      expect(await notifiedUserIds()).toEqual([]);
+      expect(logged).toHaveBeenCalledOnce();
+      expect(JSON.parse(logged.mock.calls[0][0] as string)).toMatchObject({
+        message: "Failed to process mentions or notifications for createComment",
+        commentId: comment.id,
+        error: expect.stringContaining("notifications refused for [redacted]") as string,
+      });
+    } finally {
+      await d1.prepare("DROP TRIGGER refuse_notifications").run();
+      logged.mockRestore();
+    }
   });
 });

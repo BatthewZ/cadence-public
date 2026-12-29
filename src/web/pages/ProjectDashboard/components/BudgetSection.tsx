@@ -124,7 +124,6 @@ export function BudgetCard({
         </div>
         {isOverBudget ? (
           <Stack gap="r6">
-            {/* Proportional overage bar: budget portion vs overage portion */}
             <div className="flex h-3 w-full overflow-hidden rounded-full bg-surface-2">
               <div
                 className="bg-status-warning shrink-0 transition-all duration-normal"

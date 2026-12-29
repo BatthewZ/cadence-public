@@ -17,12 +17,10 @@ export const apiToken = sqliteTable(
     tokenHash: text("tokenHash").notNull().unique(),
     tokenPrefix: text("tokenPrefix").notNull(),
 
-    // Permissions
-    scopes: text("scopes").notNull(), // JSON string array
-    projectScope: text("projectScope").notNull(), // "all" | "selected"
-    projectIds: text("projectIds"), // JSON array; null when projectScope="all"
+    scopes: text("scopes").notNull(),
+    projectScope: text("projectScope").notNull(),
+    projectIds: text("projectIds"),
 
-    // Lifecycle
     lastUsedAt: integer("lastUsedAt", { mode: "timestamp" }),
     expiresAt: integer("expiresAt", { mode: "timestamp" }),
     revokeAt: integer("revokeAt", { mode: "timestamp" }),

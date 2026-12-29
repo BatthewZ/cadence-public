@@ -8,10 +8,6 @@ import type { AppEnv } from "../../env";
 import { errorResponse, throwWithContext } from "../../lib/error-response";
 import { validJson } from "../../lib/validated";
 
-/**
- * Returns whether the authenticated user has accepted the current Terms of Service version.
- * Used by the frontend to gate access behind ToS acceptance.
- */
 export async function getTosStatus(c: Context<AppEnv>) {
   const db = c.get("db");
   const user = c.get("user")!;
@@ -30,11 +26,6 @@ export async function getTosStatus(c: Context<AppEnv>) {
   });
 }
 
-/**
- * Records the authenticated user's acceptance of a specific Terms of Service version.
- * Validates that the submitted version matches the current version and is idempotent
- * (re-accepting an already-accepted version is a no-op success).
- */
 export async function acceptTos(c: Context<AppEnv>) {
   const db = c.get("db");
   const user = c.get("user")!;

@@ -1,13 +1,10 @@
+import { localToday, toCalendarDay } from "@/shared/lib/calendar-day";
 import type { TaskLabelInfo } from "@/shared/schemas/label";
-import type { TaskPriority } from "@/shared/types/roles";
-import type { ProjectMember, TaskGroup } from "@/web/contexts/ProjectContext";
+import type { ProjectMember, Task, TaskGroup } from "@/shared/types/api";
+import { TASK_PRIORITIES, type TaskPriority } from "@/shared/types/roles";
 import { sortByPosition } from "@/web/lib/sort-by-position";
-import { endOfMonth, endOfNextWeek, endOfWeek, startOfDay } from "@/web/util/date";
+import { addDays, endOfMonth, endOfWeek, isOverdue } from "@/web/util/date";
 import { getPriorityLabel } from "@/web/util/task-display";
-
-/* ------------------------------------------------------------------ */
-/*  Types                                                              */
-/* ------------------------------------------------------------------ */
 
 export type GroupingMode = "dueDate" | "priority" | "taskGroup" | "assignee" | "label";
 
@@ -19,7 +16,6 @@ const VALID_GROUPING_MODES: ReadonlySet<string> = new Set<GroupingMode>([
   "label",
 ]);
 
-/** Safely parse a URL param into a GroupingMode, falling back to "dueDate". */
 export function parseGroupingMode(raw: string | null): GroupingMode {
   return raw && VALID_GROUPING_MODES.has(raw) ? (raw as GroupingMode) : "dueDate";
 }
@@ -39,97 +35,78 @@ export interface TimelineGroup {
   meta?: TimelineGroupMeta;
 }
 
-export interface TimelineTask {
-  id: string;
-  title: string;
-  completed: boolean;
-  priority: TaskPriority;
-  dueDate?: string;
-  assigneeId?: string;
-  assigneeName?: string;
-  assigneeAvatarUrl?: string;
-  taskGroupId: string;
-  labels?: TaskLabelInfo[];
-}
-
-/* ------------------------------------------------------------------ */
-/*  Group by Due Date (original time-bucket logic)                     */
-/* ------------------------------------------------------------------ */
+export type TimelineTask = Pick<
+  Task,
+  | "id"
+  | "title"
+  | "completed"
+  | "priority"
+  | "dueDate"
+  | "assigneeId"
+  | "assigneeName"
+  | "assigneeAvatarUrl"
+  | "taskGroupId"
+  | "projectId"
+  | "position"
+  | "labels"
+>;
 
 function groupTasksIntoBuckets(tasks: TimelineTask[]): TimelineGroup[] {
-  const now = new Date();
-  const today = startOfDay(now);
-  const todayEnd = new Date(today);
-  todayEnd.setHours(23, 59, 59, 999);
-  const weekEnd = endOfWeek(now);
-  const nextWeekEnd = endOfNextWeek(now);
-  const monthEnd = endOfMonth(now);
+  const today = localToday();
+  const thisWeekEnd = endOfWeek(today);
+  const nextWeekEnd = addDays(thisWeekEnd, 7);
+  const monthEnd = endOfMonth(today);
 
-  const buckets: TimelineGroup[] = [
-    { label: "Overdue", key: "overdue", tasks: [], meta: { icon: "overdue" } },
-    { label: "Today", key: "today", tasks: [] },
-    { label: "This Week", key: "this-week", tasks: [] },
-    { label: "Next Week", key: "next-week", tasks: [] },
-    { label: "This Month", key: "this-month", tasks: [] },
-    { label: "Later", key: "later", tasks: [] },
-    { label: "Unscheduled", key: "unscheduled", tasks: [], meta: { icon: "unscheduled" } },
-  ];
+  const bucket = (key: string, label: string, meta?: TimelineGroupMeta): TimelineGroup => ({
+    key,
+    label,
+    tasks: [],
+    meta,
+  });
+  const overdue = bucket("overdue", "Overdue", { icon: "overdue" });
+  const earlier = bucket("earlier", "Earlier");
+  const dueToday = bucket("today", "Today");
+  const thisWeek = bucket("this-week", "This Week");
+  const nextWeek = bucket("next-week", "Next Week");
+  const thisMonth = bucket("this-month", "This Month");
+  const later = bucket("later", "Later");
+  const unscheduled = bucket("unscheduled", "Unscheduled", { icon: "unscheduled" });
 
-  for (const task of tasks) {
-    if (!task.dueDate) {
-      buckets[6].tasks.push(task);
-      continue;
-    }
-
-    // Parse YYYY-MM-DD as local date (new Date("YYYY-MM-DD") is UTC, causing timezone bugs)
-    const [y, m, d] = task.dueDate.split("-").map(Number);
-    const due = new Date(y, m - 1, d);
-
-    if (due < today) {
-      buckets[0].tasks.push(task);
-    } else if (due <= todayEnd) {
-      buckets[1].tasks.push(task);
-    } else if (due <= weekEnd) {
-      buckets[2].tasks.push(task);
-    } else if (due <= nextWeekEnd) {
-      buckets[3].tasks.push(task);
-    } else if (due <= monthEnd) {
-      buckets[4].tasks.push(task);
-    } else {
-      buckets[5].tasks.push(task);
-    }
+  function bucketFor(task: TimelineTask): TimelineGroup {
+    const due = toCalendarDay(task.dueDate);
+    if (!due) return unscheduled;
+    if (due < today) return isOverdue(task) ? overdue : earlier;
+    if (due === today) return dueToday;
+    if (due <= thisWeekEnd) return thisWeek;
+    if (due <= nextWeekEnd) return nextWeek;
+    if (due <= monthEnd) return thisMonth;
+    return later;
   }
 
-  return buckets.filter((b) => b.tasks.length > 0);
+  for (const task of tasks) bucketFor(task).tasks.push(task);
+
+  return [overdue, earlier, dueToday, thisWeek, nextWeek, thisMonth, later, unscheduled].filter(
+    (b) => b.tasks.length > 0
+  );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Group by Priority                                                  */
-/* ------------------------------------------------------------------ */
-
-const PRIORITY_ORDER: TaskPriority[] = ["urgent", "high", "medium", "low", "none"];
-
 function groupTasksByPriority(tasks: TimelineTask[]): TimelineGroup[] {
-  const groups: TimelineGroup[] = PRIORITY_ORDER.map((p) => ({
+  const groups: TimelineGroup[] = TASK_PRIORITIES.map((p) => ({
     label: getPriorityLabel(p),
     key: `priority-${p}`,
     tasks: [],
     meta: { priority: p },
   }));
 
-  const indexMap = new Map(PRIORITY_ORDER.map((p, i) => [p, i]));
+  const indexMap = new Map(TASK_PRIORITIES.map((p, i) => [p, i]));
 
   for (const task of tasks) {
-    const idx = indexMap.get(task.priority) ?? PRIORITY_ORDER.length - 1;
+    const idx = indexMap.get(task.priority) ?? TASK_PRIORITIES.length - 1;
     groups[idx].tasks.push(task);
   }
 
   return groups.filter((g) => g.tasks.length > 0);
 }
-
-/* ------------------------------------------------------------------ */
-/*  Group by Task Group                                                */
-/* ------------------------------------------------------------------ */
 
 function groupTasksByTaskGroup(tasks: TimelineTask[], taskGroups: TaskGroup[]): TimelineGroup[] {
   const sorted = sortByPosition(taskGroups);
@@ -153,18 +130,14 @@ function groupTasksByTaskGroup(tasks: TimelineTask[], taskGroups: TaskGroup[]): 
   return groups.filter((g) => g.tasks.length > 0);
 }
 
-/* ------------------------------------------------------------------ */
-/*  Group by Assignee                                                  */
-/* ------------------------------------------------------------------ */
-
 function groupTasksByAssignee(tasks: TimelineTask[], members: ProjectMember[]): TimelineGroup[] {
-  const sorted = [...members].sort((a, b) => a.name.localeCompare(b.name));
+  const sorted = [...members].sort((a, b) => a.user.name.localeCompare(b.user.name));
 
   const groups: TimelineGroup[] = sorted.map((m) => ({
-    label: m.name,
+    label: m.user.name,
     key: `assignee-${m.userId}`,
     tasks: [],
-    meta: { avatarName: m.name, avatarUrl: m.image ?? undefined },
+    meta: { avatarName: m.user.name, avatarUrl: m.user.image ?? undefined },
   }));
 
   const unassigned: TimelineGroup = {
@@ -185,7 +158,6 @@ function groupTasksByAssignee(tasks: TimelineTask[], members: ProjectMember[]): 
     if (idx !== undefined) {
       groups[idx].tasks.push(task);
     } else {
-      // Assignee not in current members list (e.g. removed) — put in unassigned
       unassigned.tasks.push(task);
     }
   }
@@ -195,34 +167,6 @@ function groupTasksByAssignee(tasks: TimelineTask[], members: ProjectMember[]): 
   return result;
 }
 
-/* ------------------------------------------------------------------ */
-/*  Group by Label                                                     */
-/* ------------------------------------------------------------------ */
-
-/**
- * Group tasks by their embedded labels (a many-to-many relation).
- *
- * A task with multiple labels intentionally appears in EVERY matching group.
- * Duplication is the honest representation of many-to-many data and matches
- * the OR semantics of the label filter; collapsing to a single "primary"
- * label would hide real associations. Two consequences are accepted
- * tradeoffs, and the tests in grouping.test.ts pin them down so a future
- * "fix" doesn't silently change the contract:
- *
- * - Per-group count badges stay truthful (each badge counts the tasks
- *   carrying that label), so group counts can sum to more than the total
- *   number of distinct tasks.
- * - Bulk-select operates on task ids, so selecting a duplicated row selects
- *   that task in every group it appears in (existing id-based behavior).
- *
- * Groups are derived from the labels found on the tasks themselves rather
- * than from a separate label fetch — empty groups are filtered out in every
- * grouping mode anyway, so the output is identical and the function stays
- * pure (no network dependency). Groups are sorted by label name
- * case-insensitively; tasks with no labels land in a trailing "No label"
- * group (key `label-none`, rendered with a muted Tag icon — the installed
- * lucide-react version has no TagOff variant).
- */
 export function groupTasksByLabel(tasks: TimelineTask[]): TimelineGroup[] {
   const labelsById = new Map<string, TaskLabelInfo>();
   for (const task of tasks) {
@@ -268,10 +212,6 @@ export function groupTasksByLabel(tasks: TimelineTask[]): TimelineGroup[] {
   return result;
 }
 
-/* ------------------------------------------------------------------ */
-/*  Dispatcher                                                         */
-/* ------------------------------------------------------------------ */
-
 export function groupTimelineTasks(
   mode: GroupingMode,
   tasks: TimelineTask[],
@@ -292,14 +232,12 @@ export function groupTimelineTasks(
   }
 }
 
-/* ------------------------------------------------------------------ */
-/*  Default open keys per grouping mode                                */
-/* ------------------------------------------------------------------ */
-
 export function getDefaultOpenKeys(mode: GroupingMode, groups: TimelineGroup[]): string[] {
   switch (mode) {
     case "dueDate":
-      return groups.filter((g) => g.key === "overdue" || g.key === "today").map((g) => g.key);
+      return groups
+        .filter((g) => ["overdue", "earlier", "today"].includes(g.key))
+        .map((g) => g.key);
     case "priority":
       return groups.length > 0 ? [groups[0].key] : [];
     case "taskGroup":

@@ -1,26 +1,21 @@
 # Frontend API Client
 
-The frontend uses a typed fetch wrapper defined in `src/web/lib/api/client.ts`:
+`api` in `src/web/lib/api/client.ts` is a typed wrapper around `fetch`, for reads and for actions that need a connection.
 
-```ts
-export async function api<T>(path: string, options?: RequestInit): Promise<T>
-api.get    = <T>(path: string, options?: RequestInit) => api<T>(path, options);
-api.post   = <T>(path: string, body: unknown, options?: RequestInit) => ...;
-api.put    = <T>(path: string, body: unknown, options?: RequestInit) => ...;
-api.patch  = <T>(path: string, body: unknown, options?: RequestInit) => ...;
-api.delete = <T>(path: string, options?: RequestInit) => ...;
-```
+**Don't use it for a change that can be made offline.** Those are defined with `defineWrite` and called through
+`useWrite` ([Offline mode](../architecture/offline.md#making-another-write-offline-capable)). A direct write could
+overtake one still waiting in the queue, and lint refuses it outside a list of online-only modules.
 
-## Features
+What it does for you:
 
-- Automatically sets `Content-Type: application/json` and `credentials: "include"`.
-- Supports `FormData` bodies for file uploads -- when the body is a `FormData` instance, the `Content-Type` header is omitted so the browser sets the correct `multipart/form-data` boundary.
-- Throws `ApiError` on non-2xx responses: `status`, `message` (the body's `error`), `code` (the body's machine-readable `code`, e.g. `description_conflict`) and `body` (the parsed error body, for refusals that carry data).
-- Throws `OfflineError` (an `ApiError` with `status` 0 and the message "You're offline — this needs a connection.") when the request never reached the server. An `AbortError` is rethrown as is.
-- On 401 responses, calls the `onUnauthorized` callback (which shows a toast and redirects to `/login`).
-- A `GET` first waits for the offline write queue to finish an active drain (`src/web/lib/offline/read-barrier.ts`), so it can't return server state from before the user's own queued writes.
-
-`api` sends a request once. A write that should survive going offline goes through `sendWrite` instead, which queues it and replays it with an `Idempotency-Key` — see [Offline mode](../architecture/offline.md).
+- **Errors.** A refusal throws `ApiError` with `status`, `message` (the server's wording), `code` and `body`. No answer
+  throws `OfflineError`, an `ApiError` with status 0. Show either with `apiErrorMessage(error, fallback)`.
+- **Order.** A `GET` waits while queued changes are being sent, so it can't return data from before them. A write waits
+  up to 5 s for earlier edits to go first.
+- **Time limits.** A write gives up after 20 s, plus time for an upload's size. Reads have no limit unless you pass
+  `timeLimitMs`, as polls do.
+- **The right account.** Every request names the account it was made for. If the tab changes account meanwhile, the answer is thrown away.
+- **401.** Sends the person to sign in.
 
 ## Usage
 

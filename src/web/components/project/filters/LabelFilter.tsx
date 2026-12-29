@@ -7,7 +7,6 @@ import { Text } from "@/web/components/ui/Text";
 import { FILTER_NONE } from "@/web/hooks/use-task-filters";
 import { toggleArrayValue } from "@/web/util/array";
 
-/** Minimal label shape the filter needs — a structural subset of `Label`. */
 export interface LabelFilterOption {
   id: string;
   name: string;
@@ -15,41 +14,12 @@ export interface LabelFilterOption {
 }
 
 export interface LabelFilterProps {
-  /** All labels available in the current scope (project or workspace). */
   options: LabelFilterOption[];
-  /**
-   * Selected label ids. May contain the {@link FILTER_NONE} sentinel, which
-   * means "tasks with no labels" and OR-composes with real ids (see
-   * `applyFilters` in `use-task-filters`).
-   */
   selected: string[];
-  /** Receives the complete next selection when an option is toggled. */
   onChange: (next: string[]) => void;
-  /**
-   * Opens label management. Provided by project-scoped owners (TaskFilterBar
-   * owns the LabelManagementDialog, which needs a `projectId`); omitted at
-   * workspace level (My Tasks), where the zero-labels state degrades to
-   * explanatory text because labels can only be created inside a project.
-   * There is no label-management page to link to — the dialog is the only
-   * management surface.
-   */
   onManageLabels?: () => void;
 }
 
-/**
- * Label filter popover, fully controlled via `selected`/`onChange`.
- *
- * Why controlled (unlike AssigneeFilter/StatusFilter, which still take the
- * project-scoped `UseTaskFiltersReturn`): the workspace-level My Tasks view
- * reuses this popover with non-URL-backed filter state, so the component must
- * not reach into `useTaskFilters` itself.
- *
- * The trigger always renders, even with zero labels. Hiding it (the old
- * behavior) made the bar's controls appear and disappear as labels were
- * created/deleted, and gave users no path to discover label filtering — the
- * empty-state popover instead explains the situation and (when project-scoped)
- * offers the management dialog in place.
- */
 export function LabelFilter({ options, selected, onChange, onManageLabels }: LabelFilterProps) {
   const isActive = selected.length > 0;
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { DATE_RANGE_ERROR } from "./task";
+import { DATE_RANGE_ERROR, updateTaskSchema } from "./task";
 import {
   EXPORT_FORMAT,
   EXPORT_FORMAT_VERSION,
@@ -21,32 +21,6 @@ import {
   type ImportResult,
   importResultSchema,
 } from "./workspace-import";
-
-/**
- * Contract tests for the canonical workspace export/import format.
- *
- * Four later units (export endpoint, import executor, Trello converter,
- * frontend Data tab) build against these schemas, and the format is the
- * product's "your data is never held hostage" promise — so these tests pin
- * the behaviors that MUST NOT drift silently:
- *
- * 1. The envelope literals (`format`, `formatVersion`) gate parsing, so a
- *    foreign or future-version file fails fast with a named mismatch.
- * 2. Secrets are structurally unrepresentable: webhook `secret` and
- *    invitation `token` keys make the document REJECT (strictObject), not
- *    silently strip — a parse-the-response contract test on the export
- *    endpoint therefore catches any handler bug that leaks a raw DB row.
- * 3. The start/due range invariant is enforced at import validation with
- *    the same single-sourced messages as the create/update schemas —
- *    import is not a back door around app invariants.
- * 4. Timestamps are ISO-with-zone strings, never DB epoch integers — the
- *    endpoints convert; the format stays storage-independent.
- */
-
-// ---------------------------------------------------------------------------
-// Fixture builders — functions (not shared constants) so each test mutates a
-// fresh object and cannot leak state into its neighbors.
-// ---------------------------------------------------------------------------
 
 function makeUsers(): ExportedUser[] {
   return [
@@ -76,12 +50,6 @@ function makeCoverUnsplash() {
   };
 }
 
-/**
- * A task exercising EVERY field of the export contract — including the
- * calendar-ics additions (`startDate` range, `sourceUid`) whose absence
- * from the original format sketch is exactly the drift this fixture exists
- * to catch.
- */
 function makeMaximalTask(): ExportedTask {
   return {
     id: "task-max",
@@ -138,8 +106,6 @@ function makeMaximalTask(): ExportedTask {
         updatedAt: "2026-01-16T09:30:00.000Z",
       },
       {
-        // Deleted author: comment.authorId is onDelete set-null in the DB,
-        // so a null authorRef must be representable.
         body: "Comment from a deleted user",
         authorRef: null,
         createdAt: "2026-01-17T09:00:00.000Z",
@@ -165,7 +131,7 @@ function makeMaximalTask(): ExportedTask {
         createdAt: "2026-01-15T10:00:00.000Z",
       },
       {
-        actorRef: null, // actor deleted since — set-null column
+        actorRef: null,
         action: "updated",
         field: "priority",
         oldValue: "none",
@@ -176,8 +142,6 @@ function makeMaximalTask(): ExportedTask {
   };
 }
 
-/** A task with every nullable null and every array empty (and the
- *  optional `activity` key absent — it only appears with includeActivity). */
 function makeMinimalTask(): ExportedTask {
   return {
     id: "task-min",
@@ -322,10 +286,6 @@ function makeFixture(): WorkspaceExport {
   };
 }
 
-// ---------------------------------------------------------------------------
-// Envelope
-// ---------------------------------------------------------------------------
-
 describe("workspaceExportSchema envelope", () => {
   it("parses a complete fixture exercising every field", () => {
     const result = workspaceExportSchema.safeParse(makeFixture());
@@ -333,9 +293,6 @@ describe("workspaceExportSchema envelope", () => {
   });
 
   it("is a pure validator: parse output deep-equals the input (no transforms or defaults)", () => {
-    // The same document must survive validate → serialize → validate
-    // byte-identically; a transform or default hidden in the schema would
-    // make export and import disagree about file contents.
     const fixture = makeFixture();
     expect(workspaceExportSchema.parse(fixture)).toEqual(fixture);
   });
@@ -351,7 +308,6 @@ describe("workspaceExportSchema envelope", () => {
     expect(workspaceExportSchema.safeParse({ ...makeFixture(), formatVersion: 2 }).success).toBe(
       false
     );
-    // "1" (string) must not coerce — version comparison is exact.
     expect(workspaceExportSchema.safeParse({ ...makeFixture(), formatVersion: "1" }).success).toBe(
       false
     );
@@ -370,18 +326,8 @@ describe("workspaceExportSchema envelope", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Secrets are structurally unrepresentable
-// ---------------------------------------------------------------------------
-
 describe("secret exclusion (strictObject)", () => {
   it("rejects a webhook entry carrying a secret key — never strips it silently", () => {
-    // strictObject (reject) over plain object (strip) is deliberate: the
-    // export endpoint's contract test parses its response against this
-    // schema, so a handler bug that spreads a raw webhook DB row into the
-    // envelope becomes a loud test failure instead of being masked by
-    // silent stripping — and an imported file claiming to carry secrets is
-    // malformed per the spec, not quietly laundered.
     const result = workspaceExportSchema.safeParse({
       ...makeFixture(),
       webhooks: [{ ...makeWebhook(), secret: "whsec_supersecret" }],
@@ -413,10 +359,6 @@ describe("secret exclusion (strictObject)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Task contract
-// ---------------------------------------------------------------------------
-
 describe("exportTaskSchema", () => {
   it("parses the maximal and minimal tasks standalone", () => {
     expect(exportTaskSchema.safeParse(makeMaximalTask()).success).toBe(true);
@@ -424,10 +366,6 @@ describe("exportTaskSchema", () => {
   });
 
   it("accepts a start date with no due date (start-only task round-trips)", () => {
-    // startDate and dueDate are independently optional: a task that begins on
-    // a day with no deadline is a valid, representable state, so an export
-    // carrying one must re-import cleanly. The schema only constrains ordering
-    // (start ≤ due) when BOTH dates are present — see the next test.
     const result = exportTaskSchema.safeParse({
       ...makeMinimalTask(),
       startDate: "2026-03-01T00:00:00.000Z",
@@ -466,10 +404,6 @@ describe("exportTaskSchema", () => {
   });
 
   it("surfaces the range violation when nested inside the full envelope", () => {
-    // An inverted range (start after due) is the one cross-field violation
-    // that survives — a start-only task is now valid, so it can't stand in for
-    // "invalid" here. This pins that a nested task-level refinement failure
-    // still fails the whole envelope rather than being swallowed.
     const fixture = makeFixture();
     const project = makeProject();
     project.tasks = [
@@ -497,19 +431,8 @@ describe("exportTaskSchema", () => {
     expect(exportTaskSchema.safeParse({ ...makeMinimalTask(), cost: -1 }).success).toBe(false);
   });
 
-  // Regression: a real export of a workspace failed to re-import with
-  //   `projects[i].tasks[j].coverUnsplash.rawUrl: expected string, received undefined`
-  // because the export schema reused the STRICT apply-endpoint Unsplash schema,
-  // which requires `rawUrl`. But `rawUrl` was added to the payload after the
-  // `cover_unsplash` column already existed, so covers picked before that
-  // migration are stored — and therefore exported — without it. The export
-  // schema now uses the lenient stored variant so legacy rows round-trip.
-  // Without the fix this whole feature is unusable for any account that ever
-  // set an Unsplash cover before `rawUrl` shipped.
   it("accepts a legacy coverUnsplash that predates rawUrl (round-trips on import)", () => {
     const { rawUrl, ...legacyCover } = makeCoverUnsplash();
-    // Guard against fixture drift: the omission below only simulates a legacy
-    // row if the full fixture actually carried a rawUrl to omit.
     expect(rawUrl).toEqual(expect.any(String));
     const result = exportTaskSchema.safeParse({
       ...makeMinimalTask(),
@@ -518,14 +441,12 @@ describe("exportTaskSchema", () => {
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.coverUnsplash?.rawUrl).toBeUndefined();
-      // The other prebaked URLs the runtime falls back to must still be present.
       expect(result.data.coverUnsplash?.url).toBe(legacyCover.url);
     }
   });
 
   it("still rejects a coverUnsplash missing a non-legacy field (only rawUrl is optional)", () => {
     const { url, ...brokenCover } = makeCoverUnsplash();
-    // Same fixture-drift guard: `url` must exist for its omission to mean anything.
     expect(url).toEqual(expect.any(String));
     expect(
       exportTaskSchema.safeParse({ ...makeMinimalTask(), coverUnsplash: brokenCover }).success
@@ -541,10 +462,6 @@ describe("exportTaskSchema", () => {
     ).toBe(false);
   });
 });
-
-// ---------------------------------------------------------------------------
-// Timestamp convention
-// ---------------------------------------------------------------------------
 
 describe("ISO timestamp convention", () => {
   it("rejects DB epoch integers — the endpoints must convert, the format never leaks storage", () => {
@@ -568,11 +485,27 @@ describe("ISO timestamp convention", () => {
         .success
     ).toBe(true);
   });
-});
 
-// ---------------------------------------------------------------------------
-// Import contracts
-// ---------------------------------------------------------------------------
+  it.each(["9999-12-31T23:00:00-12:00", "0001-01-01T00:00:00+12:00", "0000-06-01T00:00:00Z"])(
+    "refuses %s, whose UTC year has no four-digit form, as the task API does",
+    (value) => {
+      for (const field of ["startDate", "dueDate", "completedAt", "createdAt"]) {
+        const result = exportTaskSchema.safeParse({ ...makeMinimalTask(), [field]: value });
+        expect(result.error?.issues.map((issue) => issue.path)).toEqual([[field]]);
+      }
+      expect(updateTaskSchema.safeParse({ dueDate: value }).success).toBe(false);
+    }
+  );
+
+  it.each(["0001-01-01T00:00:00Z", "9999-12-31T23:59:59.999Z"])("accepts %s", (dueDate) => {
+    expect(exportTaskSchema.safeParse({ ...makeMinimalTask(), dueDate }).success).toBe(true);
+  });
+
+  it("reports an unreadable timestamp once", () => {
+    const result = exportTaskSchema.safeParse({ ...makeMinimalTask(), dueDate: "garbage" });
+    expect(result.error?.issues.map((issue) => issue.message)).toEqual(["Invalid ISO datetime"]);
+  });
+});
 
 describe("importDocumentSchema / ImportDocument", () => {
   it("parses the projects subtree + users directory of a valid export", () => {
@@ -585,9 +518,6 @@ describe("importDocumentSchema / ImportDocument", () => {
   });
 
   it("type-level smoke test: a valid subtree assigns to ImportDocument and round-trips parse", () => {
-    // Compile-time half: this assignment fails to typecheck if the
-    // ImportDocument type ever drifts from the export subtree the
-    // executor and Trello converter both build against.
     const doc: ImportDocument = {
       users: makeUsers(),
       projects: [makeProject()],
@@ -658,7 +588,6 @@ describe("import preview/result schemas", () => {
     const result = importResponseSchema.parse(makeResult());
     expect(preview.dryRun).toBe(true);
     expect(result.dryRun).toBe(false);
-    // Type-level narrowing check: failedProjects only exists on results.
     if (result.dryRun === false) {
       expect(result.failedProjects).toHaveLength(1);
     }

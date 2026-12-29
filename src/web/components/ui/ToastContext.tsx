@@ -7,9 +7,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
 
 import { Toast, type ToastAction, type ToastVariant } from "./Toast";
+import { ToastLayer } from "./ToastLayer";
 
 type ToastOptions = {
   variant?: ToastVariant;
@@ -30,6 +30,7 @@ type ToastEntry = {
   variant: ToastVariant;
   title?: string;
   action?: ToastAction;
+  duration: number;
   dismissing: boolean;
 };
 
@@ -60,16 +61,30 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     timersRef.current.set(`${id}-remove`, removeTimer);
   }, []);
 
+  const stopWaiting = useCallback((id: string) => {
+    clearTimeout(timersRef.current.get(id));
+    timersRef.current.delete(id);
+  }, []);
+
+  const dismissAfter = useCallback(
+    (id: string, duration: number) => {
+      stopWaiting(id);
+      if (duration <= 0) return;
+      const timer = setTimeout(() => {
+        timersRef.current.delete(id);
+        startDismiss(id);
+      }, duration);
+      timersRef.current.set(id, timer);
+    },
+    [startDismiss, stopWaiting]
+  );
+
   const dismiss = useCallback(
     (id: string) => {
-      const existing = timersRef.current.get(id);
-      if (existing) {
-        clearTimeout(existing);
-        timersRef.current.delete(id);
-      }
+      stopWaiting(id);
       startDismiss(id);
     },
-    [startDismiss]
+    [startDismiss, stopWaiting]
   );
 
   const dismissAll = useCallback(() => {
@@ -93,12 +108,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         variant,
         title: options?.title,
         action: options?.action,
+        duration,
         dismissing: false,
       };
 
       setToasts((prev) => {
         const next = [entry, ...prev];
-        // Dismiss oldest if exceeding max
         if (next.length > MAX_VISIBLE) {
           const oldest = next[next.length - 1];
           setTimeout(() => startDismiss(oldest.id), 0);
@@ -106,20 +121,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         return next;
       });
 
-      if (duration > 0) {
-        const timer = setTimeout(() => {
-          timersRef.current.delete(id);
-          startDismiss(id);
-        }, duration);
-        timersRef.current.set(id, timer);
-      }
+      dismissAfter(id, duration);
 
       return id;
     },
-    [startDismiss]
+    [dismissAfter, startDismiss]
   );
 
-  // Clean up all timers on unmount
   useEffect(() => {
     const timers = timersRef.current;
     return () => {
@@ -135,23 +143,24 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <ToastContext.Provider value={api}>
       {children}
-      {createPortal(
-        <div className="fixed bottom-r4 right-r4 z-50 flex flex-col gap-r5 pointer-events-none">
-          {toasts.map((t) => (
-            <Toast
-              key={t.id}
-              variant={t.variant}
-              title={t.title}
-              action={t.action}
-              dismissing={t.dismissing}
-              onDismiss={() => dismiss(t.id)}
-            >
-              {t.message}
-            </Toast>
-          ))}
-        </div>,
-        document.body
-      )}
+      <ToastLayer newest={toasts[0]?.id}>
+        {toasts.map((t) => (
+          <Toast
+            key={t.id}
+            variant={t.variant}
+            title={t.title}
+            action={t.action}
+            dismissing={t.dismissing}
+            onDismiss={() => dismiss(t.id)}
+            onFocus={() => stopWaiting(t.id)}
+            onBlur={() => {
+              if (!t.dismissing) dismissAfter(t.id, t.duration);
+            }}
+          >
+            {t.message}
+          </Toast>
+        ))}
+      </ToastLayer>
     </ToastContext.Provider>
   );
 }

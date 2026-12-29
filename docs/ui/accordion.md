@@ -7,46 +7,16 @@ Expand/collapse sections with smooth height animation using a CSS `grid-template
 
 ## Compound API
 
-| Component            | Element    | Purpose                                          |
-| -------------------- | ---------- | ------------------------------------------------ |
-| `Accordion`          | `<div>`    | Root provider. Manages which items are open.      |
-| `Accordion.Item`     | `<div>`    | Wraps a single collapsible section.               |
-| `Accordion.Trigger`  | `<button>` | Clickable header that toggles the section.        |
-| `Accordion.Content`  | `<div>`    | Collapsible content region with height animation. |
+| Component           | Element    | Purpose                                           |
+| ------------------- | ---------- | ------------------------------------------------- |
+| `Accordion`         | `<div>`    | Root provider. Manages which items are open.      |
+| `Accordion.Item`    | `<div>`    | Wraps a single collapsible section.               |
+| `Accordion.Trigger` | `<button>` | Clickable header that toggles the section.        |
+| `Accordion.Content` | `<div>`    | Collapsible content region with height animation. |
 
-## Props
-
-### Accordion (root)
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `mode` | `"single" \| "multiple"` | `"single"` | `single` closes other items when one opens. `multiple` allows any number open. |
-| `defaultValue` | `string \| string[]` | -- | Initially open item(s) (uncontrolled). |
-| `value` | `string \| string[]` | -- | Open item(s) (controlled mode). |
-| `onValueChange` | `(value: string \| string[]) => void` | -- | Callback when open state changes. In single mode receives a `string`, in multiple mode receives `string[]`. |
-| `className` | `string` | -- | Additional CSS classes on the root `<div>`. |
-
-### Accordion.Item
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `value` | `string` | **required** | Unique key identifying this item. |
-| `disabled` | `boolean` | `false` | Prevents this item from being toggled. |
-| `className` | `string` | -- | Additional CSS classes. |
-
-### Accordion.Trigger
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `className` | `string` | -- | Additional CSS classes on the trigger button. |
+## Behavior
 
 Renders a chevron icon that rotates 180 degrees when the item is open.
-
-### Accordion.Content
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `className` | `string` | -- | Additional CSS classes on the content wrapper. |
 
 ## Animation
 
@@ -54,12 +24,12 @@ Content height animates via CSS `grid-template-rows: 0fr` to `1fr` transition, u
 
 ## Keyboard Navigation
 
-| Key | Behavior |
-| --- | --- |
-| `ArrowDown` | Move focus to the next trigger (wraps). |
-| `ArrowUp` | Move focus to the previous trigger (wraps). |
-| `Home` | Move focus to the first trigger. |
-| `End` | Move focus to the last trigger. |
+| Key               | Behavior                                          |
+| ----------------- | ------------------------------------------------- |
+| `ArrowDown`       | Move focus to the next trigger (wraps).           |
+| `ArrowUp`         | Move focus to the previous trigger (wraps).       |
+| `Home`            | Move focus to the first trigger.                  |
+| `End`             | Move focus to the last trigger.                   |
 | `Enter` / `Space` | Toggle the focused item (native button behavior). |
 
 ## Accessibility
@@ -98,7 +68,7 @@ import { Accordion } from "@/web/components/ui/Accordion";
       <p>We offer a 30-day money-back guarantee on all plans.</p>
     </Accordion.Content>
   </Accordion.Item>
-</Accordion>
+</Accordion>;
 ```
 
 ### Multiple Mode

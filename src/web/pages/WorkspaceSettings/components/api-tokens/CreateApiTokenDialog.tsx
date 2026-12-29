@@ -1,31 +1,21 @@
 import { type FormEvent, useMemo, useState } from "react";
 
+import type { TokenScope } from "@/shared/constants/token-scopes";
 import { Field, Input, Label, Radio, Select } from "@/web/components/form";
 import { Row, Stack } from "@/web/components/layout";
+import { ListNotice } from "@/web/components/shell/LoadNotice";
+import type { LoadStatus } from "@/web/components/sync/use-online-only";
 import { Alert, Button, Dialog, Text } from "@/web/components/ui";
-import type { WorkspaceProjectSummary } from "@/web/hooks/use-workspace-projects";
+import type { WorkspaceProject } from "@/web/contexts/WorkspaceContext";
 
 import { ProjectMultiSelect } from "./ProjectMultiSelect";
 import { RevealTokenPanel } from "./RevealTokenPanel";
 import { ScopeSelector } from "./ScopeSelector";
 import type { ExpiryOption, ProjectScopeMode } from "./types";
 
-/* ------------------------------------------------------------------ */
-/*  CreateApiTokenDialog                                               */
-/*                                                                     */
-/*  Two-phase dialog: form input -> server roundtrip -> reveal panel.  */
-/*  The reveal phase swaps the entire dialog body so users cannot      */
-/*  accidentally re-submit while the plaintext is on screen.           */
-/*                                                                     */
-/*  Form state lives in <CreateApiTokenForm /> (a child component)     */
-/*  with its initial values seeded from defaults. The wrapper bumps a  */
-/*  `key` whenever the dialog re-opens, forcing React to remount the   */
-/*  form and reset all fields without an effect-driven state cascade.  */
-/* ------------------------------------------------------------------ */
-
 export interface CreateApiTokenInput {
   name: string;
-  scopes: string[];
+  scopes: TokenScope[];
   projectScope: ProjectScopeMode;
   projectIds?: string[];
   expiresInDays: number | null;
@@ -37,11 +27,10 @@ interface CreateApiTokenDialogProps {
   onSubmit: (input: CreateApiTokenInput) => Promise<void>;
   isPending: boolean;
   errorMessage: string | undefined;
-  /** Plaintext returned by the create mutation; switches view to reveal. */
   plaintext: string | null;
-  projects: WorkspaceProjectSummary[];
-  projectsLoading: boolean;
-  /** Called when the user dismisses the reveal panel. */
+  projects: WorkspaceProject[];
+  projectsStatus: LoadStatus;
+  retryProjects: () => void;
   onRevealDismissed: () => void;
 }
 
@@ -60,20 +49,10 @@ export function CreateApiTokenDialog({
   errorMessage,
   plaintext,
   projects,
-  projectsLoading,
+  projectsStatus,
+  retryProjects,
   onRevealDismissed,
 }: CreateApiTokenDialogProps) {
-  // Each time the dialog transitions from closed -> open we bump openCount so
-  // the inner <CreateApiTokenForm /> remounts (and discards any stale state)
-  // without an effect-driven cascade of setState calls. Plaintext presence
-  // shifts the body to the reveal panel, where remount is not needed.
-  //
-  // We compute the count via an inline derived state pattern: useState's
-  // initializer fires only on first mount, and we use the setter-with-fn form
-  // inside the open transition check to obtain a fresh count without breaking
-  // the rules of hooks (setState during render is allowed when guarded by an
-  // equality check, per React docs on "Storing information from previous
-  // renders").
   const [openCount, setOpenCount] = useState(0);
   const [prevOpen, setPrevOpen] = useState(false);
   if (open !== prevOpen) {
@@ -87,10 +66,6 @@ export function CreateApiTokenDialog({
     <Dialog
       open={open}
       onClose={() => {
-        // While the reveal panel is showing the only valid exit is "Done"
-        // (gated by the acknowledgement checkbox). Blocking the dialog's own
-        // close path here prevents reflex Escape / backdrop clicks from
-        // discarding the unrecoverable plaintext.
         if (!plaintext) onClose();
       }}
       className="max-w-2xl"
@@ -110,24 +85,22 @@ export function CreateApiTokenDialog({
           isPending={isPending}
           errorMessage={errorMessage}
           projects={projects}
-          projectsLoading={projectsLoading}
+          projectsStatus={projectsStatus}
+          retryProjects={retryProjects}
         />
       )}
     </Dialog>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  CreateApiTokenForm                                                 */
-/* ------------------------------------------------------------------ */
-
 interface CreateApiTokenFormProps {
   onClose: () => void;
   onSubmit: (input: CreateApiTokenInput) => Promise<void>;
   isPending: boolean;
   errorMessage: string | undefined;
-  projects: WorkspaceProjectSummary[];
-  projectsLoading: boolean;
+  projects: WorkspaceProject[];
+  projectsStatus: LoadStatus;
+  retryProjects: () => void;
 }
 
 function CreateApiTokenForm({
@@ -136,10 +109,11 @@ function CreateApiTokenForm({
   isPending,
   errorMessage,
   projects,
-  projectsLoading,
+  projectsStatus,
+  retryProjects,
 }: CreateApiTokenFormProps) {
   const [name, setName] = useState("");
-  const [scopes, setScopes] = useState<string[]>([]);
+  const [scopes, setScopes] = useState<TokenScope[]>([]);
   const [projectScope, setProjectScope] = useState<ProjectScopeMode>("all");
   const [projectIds, setProjectIds] = useState<string[]>([]);
   const [expiry, setExpiry] = useState<ExpiryOption>(365);
@@ -170,7 +144,7 @@ function CreateApiTokenForm({
     try {
       await onSubmit(input);
     } catch {
-      // The mutation owns error state; errorMessage prop renders the message.
+      // the mutation holds the error, and the form shows it.
     }
   }
 
@@ -249,12 +223,15 @@ function CreateApiTokenForm({
 
             {projectScope === "selected" && (
               <div className="pl-r2">
-                <ProjectMultiSelect
-                  projects={projects}
-                  selectedIds={projectIds}
-                  onChange={setProjectIds}
-                  loading={projectsLoading}
-                />
+                <ListNotice what="Projects" status={projectsStatus} retry={retryProjects} />
+                {(projectsStatus === "ready" || projectsStatus === "loading") && (
+                  <ProjectMultiSelect
+                    projects={projects}
+                    selectedIds={projectIds}
+                    onChange={setProjectIds}
+                    loading={projectsStatus === "loading"}
+                  />
+                )}
               </div>
             )}
           </Stack>

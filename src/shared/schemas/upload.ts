@@ -2,8 +2,8 @@ import { z } from "zod";
 
 export const ALLOWED_IMAGE_TYPES = ["image/jpeg", "image/png", "image/gif", "image/webp"] as const;
 
-export const MAX_AVATAR_SIZE = 2 * 1024 * 1024; // 2MB
-export const MAX_UPLOAD_SIZE = 5 * 1024 * 1024; // 5MB
+export const MAX_AVATAR_SIZE = 2 * 1024 * 1024;
+export const MAX_UPLOAD_SIZE = 5 * 1024 * 1024;
 
 export const avatarUploadSchema = z.object({
   file: z

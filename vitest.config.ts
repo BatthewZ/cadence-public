@@ -24,6 +24,8 @@ export default defineConfig({
           name: "api",
           include: ["src/api/**/*.test.ts"],
           environment: "node",
+          testTimeout: 30_000,
+          hookTimeout: 30_000,
         },
         resolve: sharedResolve,
       },

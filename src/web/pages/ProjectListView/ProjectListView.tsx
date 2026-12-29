@@ -2,38 +2,34 @@ import { CheckCircle2, CircleDot } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 
+import { toCalendarDay } from "@/shared/lib/calendar-day";
+import type { Task } from "@/shared/types/api";
 import type { TaskPriority } from "@/shared/types/roles";
 import { SearchInput } from "@/web/components/form/SearchInput";
 import { Row, Stack } from "@/web/components/layout";
+import { BulkActionBar } from "@/web/components/task/bulk-actions/BulkActionBar";
 import { Avatar } from "@/web/components/ui/Avatar";
 import { Badge } from "@/web/components/ui/Badge";
-import { BulkActionBar } from "@/web/components/ui/BulkActionBar";
 import { type ColumnDef, DataTable } from "@/web/components/ui/DataTable";
 import { EmptyState, EmptyStateDescription, EmptyStateTitle } from "@/web/components/ui/EmptyState";
-import type { Task } from "@/web/contexts/ProjectContext";
 import { useProject } from "@/web/contexts/ProjectContext";
 import { useWorkspace } from "@/web/contexts/WorkspaceContext";
 import { useDocumentTitle } from "@/web/hooks/use-document-title";
+import { useProjectPermissions } from "@/web/hooks/use-permissions";
 import { FILTER_NONE, useTaskFilters } from "@/web/hooks/use-task-filters";
 import { toggleArrayValue } from "@/web/util/array";
-import { getPriorityBadgeVariant, getPriorityLabel } from "@/web/util/task-display";
-
-/* ------------------------------------------------------------------ */
-/*  Helpers                                                            */
-/* ------------------------------------------------------------------ */
-
-function formatDate(dateStr: string | null | undefined): string {
-  if (!dateStr) return "-";
-  return new Date(dateStr).toLocaleDateString();
-}
-
-/* ------------------------------------------------------------------ */
-/*  Component                                                          */
-/* ------------------------------------------------------------------ */
+import { formatDay } from "@/web/util/date";
+import { getPriorityBadgeVariant, getPriorityLabel, priorityRank } from "@/web/util/task-display";
 
 export default function ProjectListView() {
   const { project, tasks, taskGroups } = useProject();
-  const { filters, setFilter, filteredTasks: filterBarTasks } = useTaskFilters(tasks);
+  const { canEditTasks } = useProjectPermissions(project.id);
+  const {
+    filters,
+    setFilter,
+    filteredTasks: filterBarTasks,
+    hasActiveFilters,
+  } = useTaskFilters(tasks);
   const { members } = useWorkspace();
   useDocumentTitle(`${project.name} — List`);
   const [, setSearchParams] = useSearchParams();
@@ -41,7 +37,6 @@ export default function ProjectListView() {
   const [selectedKeys, setSelectedKeys] = useState<Set<string | number>>(new Set());
   const selectedIds = useMemo(() => new Set(Array.from(selectedKeys, String)), [selectedKeys]);
 
-  // Build lookups
   const groupMap = useMemo(() => {
     const map = new Map<string, string>();
     for (const g of taskGroups) {
@@ -61,7 +56,11 @@ export default function ProjectListView() {
     return map;
   }, [members]);
 
-  // Filter tasks by search query (layered on top of filter bar)
+  const assigneeName = useCallback(
+    (assigneeId: string) => memberMap.get(assigneeId)?.name ?? "Unknown",
+    [memberMap]
+  );
+
   const filteredTasks = useMemo(() => {
     if (!search.trim()) return filterBarTasks;
     const q = search.toLowerCase();
@@ -73,7 +72,6 @@ export default function ProjectListView() {
     );
   }, [filterBarTasks, search, memberMap, groupMap]);
 
-  // Open task detail panel
   const openTask = useCallback(
     (taskId: string) => {
       setSearchParams((prev) => {
@@ -85,9 +83,6 @@ export default function ProjectListView() {
     [setSearchParams]
   );
 
-  // Click-to-filter toggles. These close over the *current* filter arrays, so
-  // they (and the `columns` memo below) must list them as dependencies — a
-  // stale closure here would make the second click re-add instead of remove.
   const togglePriorityFilter = useCallback(
     (priority: TaskPriority) => {
       setFilter("priorities", toggleArrayValue(filters.priorities, priority));
@@ -102,7 +97,6 @@ export default function ProjectListView() {
     [filters.assigneeIds, setFilter]
   );
 
-  // Column definitions
   const columns: ColumnDef<Task>[] = useMemo(
     () => [
       {
@@ -123,6 +117,7 @@ export default function ProjectListView() {
         key: "taskGroupId",
         header: "Group",
         sortable: true,
+        sortValue: (row) => groupMap.get(row.taskGroupId),
         render: (row) => {
           const name = row.taskGroupId ? groupMap.get(row.taskGroupId) : null;
           return name ? <Badge>{name}</Badge> : <span className="text-fg-muted">-</span>;
@@ -132,6 +127,7 @@ export default function ProjectListView() {
         key: "assigneeId",
         header: "Assigned to",
         sortable: true,
+        sortValue: (row) => row.assigneeId && assigneeName(row.assigneeId),
         render: (row) => {
           if (!row.assigneeId) {
             return (
@@ -150,7 +146,7 @@ export default function ProjectListView() {
           }
           const member = memberMap.get(row.assigneeId);
           const assigneeId = row.assigneeId;
-          const name = member?.name ?? "Unknown";
+          const name = assigneeName(assigneeId);
           return (
             <button
               type="button"
@@ -173,6 +169,7 @@ export default function ProjectListView() {
         key: "priority",
         header: "Priority",
         sortable: true,
+        sortValue: (row) => priorityRank(row.priority),
         render: (row) => (
           <button
             type="button"
@@ -210,10 +207,11 @@ export default function ProjectListView() {
         key: "dueDate",
         header: "Due Date",
         sortable: true,
-        render: (row) => <span className="text-fg-secondary">{formatDate(row.dueDate)}</span>,
+        sortValue: (row) => toCalendarDay(row.dueDate),
+        render: (row) => <span className="text-fg-secondary">{formatDay(row.dueDate) ?? "-"}</span>,
       },
     ],
-    [groupMap, memberMap, openTask, togglePriorityFilter, toggleAssigneeFilter]
+    [groupMap, memberMap, assigneeName, openTask, togglePriorityFilter, toggleAssigneeFilter]
   );
 
   return (
@@ -222,7 +220,7 @@ export default function ProjectListView() {
         <SearchInput value={search} onChange={setSearch} placeholder="Search tasks..." />
       </Row>
 
-      {filteredTasks.length === 0 && !search ? (
+      {tasks.length === 0 ? (
         <EmptyState size="lg">
           <EmptyStateTitle>No tasks yet</EmptyStateTitle>
           <EmptyStateDescription>Create your first task to get started.</EmptyStateDescription>
@@ -232,13 +230,17 @@ export default function ProjectListView() {
           data={filteredTasks}
           columns={columns}
           rowKey={(row) => row.id}
-          selectable
-          selectedKeys={selectedKeys}
+          selectable={canEditTasks}
+          selectedKeys={canEditTasks ? selectedKeys : undefined}
           onSelectionChange={setSelectedKeys}
           emptyContent={
             <EmptyState size="md">
               <EmptyStateTitle>No matching tasks</EmptyStateTitle>
-              <EmptyStateDescription>Try adjusting your search query.</EmptyStateDescription>
+              <EmptyStateDescription>
+                {hasActiveFilters
+                  ? "Try changing or clearing your filters."
+                  : "Try adjusting your search query."}
+              </EmptyStateDescription>
             </EmptyState>
           }
         />

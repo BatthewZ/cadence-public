@@ -1,17 +1,20 @@
 import { useMemo, useState } from "react";
 
+import { OVERDUE_LIST_LIMIT } from "@/shared/constants/dashboard";
 import { ActivityFeed } from "@/web/components/dashboard/ActivityFeed";
 import { OverdueTasksSection } from "@/web/components/dashboard/OverdueTasksSection";
 import { PriorityBreakdownSection } from "@/web/components/dashboard/PriorityBreakdown";
 import { TeamWorkloadSection } from "@/web/components/dashboard/TeamWorkload";
+import { useUtcToday } from "@/web/components/dashboard/use-utc-today";
 import { Stack } from "@/web/components/layout";
+import { TaskDetailDialog } from "@/web/components/task/TaskDetailDialog";
 import { QueryErrorRetry } from "@/web/components/ui/QueryErrorRetry";
-import { TaskDetailDialog } from "@/web/components/ui/TaskDetailDialog";
 import { useProject } from "@/web/contexts/ProjectContext";
 import { useWorkspace } from "@/web/contexts/WorkspaceContext";
 import { useDocumentTitle } from "@/web/hooks/use-document-title";
 import { useProjectActivity } from "@/web/hooks/use-project-activity";
 import { useProjectDashboard } from "@/web/hooks/use-project-dashboard";
+import { splitByDeadline } from "@/web/lib/writes/task-lists";
 import { formatActivityMessage } from "@/web/util/activity";
 
 import { BudgetAndCostsSection } from "./components/BudgetSection";
@@ -20,15 +23,12 @@ import { StatCardsRow } from "./components/StatCards";
 import { TasksByGroupSection } from "./components/TasksByGroup";
 import { UpcomingTasksSection } from "./components/UpcomingTasks";
 
-/* ------------------------------------------------------------------ */
-/*  ProjectDashboard — main page component                             */
-/* ------------------------------------------------------------------ */
-
 export default function ProjectDashboard() {
   const { project } = useProject();
   const { workspace, members } = useWorkspace();
   const { data, isLoading, isError, refetch } = useProjectDashboard(project.id);
   const activityQuery = useProjectActivity(project.id);
+  const today = useUtcToday();
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
 
   const allActivities = useMemo(
@@ -56,9 +56,24 @@ export default function ProjectDashboard() {
     return <QueryErrorRetry message="Failed to load project dashboard." onRetry={refetch} />;
   }
 
+  const { overdue, upcoming } = splitByDeadline(data, today);
+  const withAssignee = (task: (typeof overdue)[number]) => {
+    if ("assigneeName" in task) return task;
+    const assignee = members.find((member) => member.userId === task.assigneeId)?.user;
+    return {
+      ...task,
+      assigneeName: assignee?.name ?? null,
+      assigneeImage: assignee?.image ?? null,
+    };
+  };
+
   return (
     <Stack gap="r3">
-      <OverdueTasksSection overdueTasks={data.overdueTasks} onTaskClick={setSelectedTaskId} />
+      <OverdueTasksSection
+        overdueTasks={overdue.map(withAssignee)}
+        mayHaveMore={data.overdueTasks.length >= OVERDUE_LIST_LIMIT}
+        onTaskClick={setSelectedTaskId}
+      />
 
       <StatCardsRow data={data} />
 
@@ -72,7 +87,7 @@ export default function ProjectDashboard() {
             />
             <TeamWorkloadSection tasksPerMember={data.tasksPerMember} />
             <UpcomingTasksSection
-              upcomingTasks={data.upcomingTasks}
+              upcomingTasks={upcoming}
               onTaskClick={setSelectedTaskId}
               projectId={project.id}
               workspaceSlug={workspace.slug}

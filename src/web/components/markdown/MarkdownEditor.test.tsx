@@ -5,23 +5,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { MarkdownEditor } from "./MarkdownEditor";
 
-/**
- * MarkdownEditor is the convergence component (swarm/plans/markdown.md §4): a
- * controlled textarea + toolbar + Write/Preview tabs over the canonical markdown
- * string. These tests pin the contract that matters to a consumer: edits
- * propagate verbatim via `onChange`, the toolbar applies the pure transforms to
- * the live selection (Bold wraps `**`), Preview renders the markdown through the
- * `Markdown` renderer, and `disabled` makes the surface inert.
- *
- * jsdom doesn't compute caret pixel coordinates, so mention-dropdown positioning
- * is deliberately not asserted here.
- */
-
-/**
- * A controlled host so the editor behaves like it does in the app: `onChange`
- * feeds the value straight back as the `value` prop, which is what makes the
- * caret-restoration layout-effect (and toggle round-tripping) observable.
- */
 function ControlledEditor(props: {
   initial?: string;
   onChange?: (v: string) => void;
@@ -61,7 +44,6 @@ describe("MarkdownEditor", () => {
     render(<ControlledEditor initial="bold" onChange={onChange} />);
 
     const textarea = screen.getByRole<HTMLTextAreaElement>("textbox");
-    // Select the whole word so the Bold transform wraps it.
     textarea.focus();
     textarea.setSelectionRange(0, 4);
 
@@ -100,28 +82,19 @@ describe("MarkdownEditor", () => {
     const user = userEvent.setup();
     render(<ControlledEditor collapsible />);
 
-    // Empty + unfocused: the chrome (and therefore the Bold button) is hidden,
-    // so the composer reads as a single quiet input — but the textarea (and its
-    // @mention behaviour) is still mounted and usable.
     expect(screen.queryByRole("button", { name: "Bold" })).toBeNull();
     expect(screen.getByRole("textbox")).toBeInTheDocument();
 
-    // Engaging the input reveals the full editor chrome.
     await user.click(screen.getByRole("textbox"));
     expect(screen.getByRole("button", { name: "Bold" })).toBeInTheDocument();
   });
 
   it("shows the toolbar immediately in collapsible mode when a draft already exists", () => {
     render(<ControlledEditor collapsible initial="draft" />);
-    // Pre-existing content means the user has something to format/preview, so
-    // the chrome is revealed without needing focus first.
     expect(screen.getByRole("button", { name: "Bold" })).toBeInTheDocument();
   });
 
   it("collapses out of Preview when a collapsible editor is cleared (post-submit)", async () => {
-    // Repro of the composer bug: preview a draft, then the parent clears `value`
-    // on submit. The editor must snap back to Write and hide its chrome rather
-    // than stay in Preview showing "Nothing to preview".
     const user = userEvent.setup();
 
     function Host() {
@@ -137,14 +110,11 @@ describe("MarkdownEditor", () => {
     }
 
     render(<Host />);
-    // Draft present → chrome visible → switch to Preview.
     await user.click(screen.getByRole("button", { name: "Preview" }));
     expect(screen.getByText("hello")).toBeInTheDocument();
 
-    // Parent clears the value (as the comment submit handler does).
     await user.click(screen.getByRole("button", { name: "submit" }));
 
-    // Back to a collapsed Write surface: no Preview placeholder, no toolbar.
     expect(screen.queryByText("Nothing to preview")).toBeNull();
     expect(screen.queryByRole("button", { name: "Bold" })).toBeNull();
     expect(screen.getByRole("textbox")).toHaveValue("");

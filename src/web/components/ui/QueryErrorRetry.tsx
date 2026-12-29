@@ -8,10 +8,6 @@ interface QueryErrorRetryProps {
   onRetry: () => void | Promise<unknown>;
 }
 
-/**
- * Standardized error + retry UI for failed query states.
- * Reduces duplication across pages that share the same error-recovery pattern.
- */
 export function QueryErrorRetry({ message, onRetry }: QueryErrorRetryProps) {
   return (
     <Stack gap="r3" className="items-center py-r6">

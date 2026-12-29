@@ -1,12 +1,11 @@
-import { describe, expect, it, vi } from "vitest";
-import { z } from "zod";
+import { describe, expect, it } from "vitest";
 
 import {
   EXPORT_FORMAT_VERSION,
   MAX_IMPORT_FILE_BYTES,
 } from "../../../../shared/schemas/workspace-export";
 import type { ImportDocument } from "../../../../shared/schemas/workspace-import";
-import type { ParseImportResult, TrelloConverter } from "./parse";
+import type { ParseImportResult } from "./parse";
 import { parseImportFile, sniffFormat, validateDocumentIntegrity } from "./parse";
 import {
   makeExportFile,
@@ -16,20 +15,6 @@ import {
   makeTrelloBoard,
   makeUser,
 } from "./test-fixtures";
-
-/**
- * Parse-layer tests: these exercise the part of import users actually hit
- * when something is wrong with their file — size guard ordering, friendly
- * JSON/Zod/integrity errors — and the SEAM to the Trello converter (built
- * as a concurrent work unit). The converter is faked here on purpose: these
- * tests pin the dispatch contract (sniff → convert → re-validate → merge
- * reporting), not Trello conversion semantics, which belong to trello.test.ts.
- */
-
-/** A trivially-valid converter standing in for WX5's trelloToImportDocument. */
-function fakeConverter(doc: ImportDocument): TrelloConverter {
-  return () => doc;
-}
 
 function expectFailure(
   result: ParseImportResult,
@@ -57,19 +42,13 @@ describe("sniffFormat", () => {
     expect(sniffFormat("a string")).toBeNull();
     expect(sniffFormat([1, 2, 3])).toBeNull();
     expect(sniffFormat({ hello: "world" })).toBeNull();
-    // Partial Trello shape must not match — `cards` missing.
     expect(sniffFormat({ id: "x", name: "y", lists: [] })).toBeNull();
   });
 });
 
 describe("parseImportFile — guards", () => {
-  const opts = { convertTrello: fakeConverter({ users: [], projects: [] }) };
-
   it("rejects oversize input BEFORE attempting JSON.parse", () => {
-    // 20MB+1 of zero bytes is not valid JSON; getting "too-large" (not
-    // "invalid-json") proves the size guard runs before the parse — the
-    // ordering that keeps a hostile upload from blowing the 128 MB isolate.
-    const result = parseImportFile(new Uint8Array(MAX_IMPORT_FILE_BYTES + 1), opts);
+    const result = parseImportFile(new Uint8Array(MAX_IMPORT_FILE_BYTES + 1));
     const errors = expectFailure(result, "too-large");
     expect(errors[0]).toContain("20 MB");
   });
@@ -77,18 +56,18 @@ describe("parseImportFile — guards", () => {
   it("accepts a file exactly at the size limit (boundary)", () => {
     const payload = JSON.stringify(makeExportFile());
     expect(payload.length).toBeLessThan(MAX_IMPORT_FILE_BYTES);
-    const result = parseImportFile(payload, opts);
+    const result = parseImportFile(payload);
     expect(result.ok).toBe(true);
   });
 
   it("reports malformed JSON as a friendly error", () => {
-    const errors = expectFailure(parseImportFile("{not json", opts), "invalid-json");
+    const errors = expectFailure(parseImportFile("{not json"), "invalid-json");
     expect(errors[0]).toContain("not valid JSON");
   });
 
   it("rejects JSON that is neither Cadence nor Trello", () => {
     const errors = expectFailure(
-      parseImportFile(JSON.stringify({ some: "object" }), opts),
+      parseImportFile(JSON.stringify({ some: "object" })),
       "unsupported-format"
     );
     expect(errors[0]).toContain("cadence.workspace");
@@ -96,14 +75,12 @@ describe("parseImportFile — guards", () => {
 
   it("accepts byte input (Uint8Array) for valid documents", () => {
     const bytes = new TextEncoder().encode(JSON.stringify(makeExportFile()));
-    const result = parseImportFile(bytes, opts);
+    const result = parseImportFile(bytes);
     expect(result.ok).toBe(true);
   });
 });
 
 describe("parseImportFile — Cadence documents", () => {
-  const opts = { convertTrello: fakeConverter({ users: [], projects: [] }) };
-
   it("parses a valid export into an ImportDocument with envelope-derived skip counts", () => {
     const group = makeGroup();
     const file = makeExportFile({
@@ -165,14 +142,12 @@ describe("parseImportFile — Cadence documents", () => {
       ],
     });
 
-    const result = parseImportFile(JSON.stringify(file), opts);
+    const result = parseImportFile(JSON.stringify(file));
     if (!result.ok) throw new Error(`expected success, got: ${result.errors.join("; ")}`);
 
     expect(result.sourceFormat).toBe("cadence");
     expect(result.doc.users).toHaveLength(1);
     expect(result.doc.projects).toHaveLength(1);
-    // Honest-cuts ledger: envelope sections counted at parse time because
-    // the ImportDocument cannot carry them.
     expect(result.skipped).toEqual({
       webhooks: 2,
       teams: 1,
@@ -203,7 +178,7 @@ describe("parseImportFile — Cadence documents", () => {
       ],
     });
 
-    const result = parseImportFile(JSON.stringify(file), opts);
+    const result = parseImportFile(JSON.stringify(file));
     if (!result.ok) throw new Error(`expected success, got: ${result.errors.join("; ")}`);
     expect(result.warnings).toHaveLength(1);
     expect(result.warnings[0]).toContain("2 uploaded cover images");
@@ -220,21 +195,17 @@ describe("parseImportFile — Cadence documents", () => {
       ],
     });
 
-    const errors = expectFailure(parseImportFile(JSON.stringify(file), opts), "invalid-document");
-    // The user must be able to FIND the bad value in a large file.
+    const errors = expectFailure(parseImportFile(JSON.stringify(file)), "invalid-document");
     expect(errors.some((e) => e.includes("projects[0].tasks[0].title"))).toBe(true);
   });
 
   it("rejects a future formatVersion with an exact, named mismatch", () => {
     const file = { ...makeExportFile(), formatVersion: EXPORT_FORMAT_VERSION + 1 };
-    const errors = expectFailure(parseImportFile(JSON.stringify(file), opts), "invalid-document");
+    const errors = expectFailure(parseImportFile(JSON.stringify(file)), "invalid-document");
     expect(errors.some((e) => e.includes("formatVersion"))).toBe(true);
   });
 
   it("rejects a document whose webhook entries carry a secret (strictObject contract)", () => {
-    // Built as an untyped spread (not through the typed fixture) because a
-    // secret-carrying webhook is deliberately unrepresentable in the
-    // WorkspaceExport type — that unrepresentability is the contract.
     const file = {
       ...makeExportFile(),
       webhooks: [
@@ -244,13 +215,11 @@ describe("parseImportFile — Cadence documents", () => {
           events: ["task.created"],
           active: true,
           projectId: null,
-          // A secret smuggled into the envelope must fail parse, not be
-          // silently accepted — the never-serialize-secrets guarantee.
           secret: "leaked",
         },
       ],
     };
-    expectFailure(parseImportFile(JSON.stringify(file), opts), "invalid-document");
+    expectFailure(parseImportFile(JSON.stringify(file)), "invalid-document");
   });
 
   it("rejects tasks referencing a task group that is not in the file", () => {
@@ -264,7 +233,7 @@ describe("parseImportFile — Cadence documents", () => {
       ],
     });
 
-    const errors = expectFailure(parseImportFile(JSON.stringify(file), opts), "invalid-document");
+    const errors = expectFailure(parseImportFile(JSON.stringify(file)), "invalid-document");
     expect(errors.some((e) => e.includes("Orphaned task") && e.includes("no-such-group"))).toBe(
       true
     );
@@ -275,104 +244,60 @@ describe("parseImportFile — Cadence documents", () => {
       users: [makeUser("u1", "a@example.com"), makeUser("u1", "b@example.com")],
     });
 
-    const errors = expectFailure(parseImportFile(JSON.stringify(file), opts), "invalid-document");
+    const errors = expectFailure(parseImportFile(JSON.stringify(file)), "invalid-document");
     expect(errors.some((e) => e.includes('duplicate ref "u1"'))).toBe(true);
   });
 });
 
-describe("parseImportFile — Trello converter seam", () => {
-  it("dispatches sniffed Trello boards to the injected converter", () => {
-    const group = makeGroup();
-    const doc: ImportDocument = {
-      users: [],
-      projects: [makeProject({ taskGroups: [group], tasks: [makeTask(group.id)] })],
-    };
-    const convertTrello = vi.fn<TrelloConverter>(() => doc);
-    const board = makeTrelloBoard();
+describe("parseImportFile — Trello boards", () => {
+  const list = { id: "list-a", name: "Doing", closed: false, pos: 1 };
+  const card = { id: "card-a", name: "Card", closed: false, idList: "list-a", pos: 1 };
 
-    const result = parseImportFile(JSON.stringify(board), { convertTrello });
+  function parseBoard(overrides: Record<string, unknown>): ParseImportResult {
+    return parseImportFile(JSON.stringify(makeTrelloBoard(overrides)));
+  }
+
+  it("converts the board and reports closed items and conversion warnings", () => {
+    const result = parseBoard({
+      lists: [list, { id: "list-old", name: "Old", closed: true, pos: 2 }],
+      cards: [card, { ...card, id: "card-old", closed: true }],
+      members: [{ id: "m1", fullName: "Sam Lee", username: "sam" }],
+    });
     if (!result.ok) throw new Error(`expected success, got: ${result.errors.join("; ")}`);
 
-    expect(convertTrello).toHaveBeenCalledTimes(1);
-    // The converter receives the JSON-parsed board, not the raw text.
-    expect(convertTrello).toHaveBeenCalledWith(board);
     expect(result.sourceFormat).toBe("trello");
-    expect(result.doc.projects).toHaveLength(1);
-    expect(result.skipped.closedItems).toBe(0);
-  });
-
-  it("merges converter-domain skip counts and warnings (TrelloConversion shape)", () => {
-    const convertTrello: TrelloConverter = () => ({
-      doc: { users: [], projects: [makeProject()] },
-      skipped: { closedItems: 4 },
-      warnings: ["3 board members could not be matched (Trello exports contain no emails)"],
+    expect(result.doc.projects.map((p) => p.tasks.map((t) => t.title))).toEqual([["Card"]]);
+    expect(result.skipped).toEqual({
+      webhooks: 0,
+      teams: 0,
+      invitations: 0,
+      attachments: 0,
+      activity: 0,
+      closedItems: 2,
     });
-
-    const result = parseImportFile(JSON.stringify(makeTrelloBoard()), { convertTrello });
-    if (!result.ok) throw new Error(`expected success, got: ${result.errors.join("; ")}`);
-
-    expect(result.skipped.closedItems).toBe(4);
-    expect(result.warnings.some((w) => w.includes("could not be matched"))).toBe(true);
+    expect(result.warnings).toHaveLength(1);
+    expect(result.warnings[0]).toContain("Board has 1 member;");
   });
 
-  it("re-validates converter output against the import contract (seam guard)", () => {
-    // A buggy converter emitting an out-of-contract doc must surface as a
-    // clear validation failure here — the executor writes doc fields
-    // straight to the DB and is never allowed to see this. (An empty name
-    // is TYPE-valid but contract-invalid — exactly the runtime drift the
-    // seam guard exists for, hence no cast is needed.)
-    const badDoc: ImportDocument = {
-      users: [],
-      projects: [{ ...makeProject(), name: "" }],
-    };
-    const result = parseImportFile(JSON.stringify(makeTrelloBoard()), {
-      convertTrello: () => badDoc,
-    });
-    const errors = expectFailure(result, "invalid-document");
-    expect(errors.some((e) => e.includes("projects[0].name"))).toBe(true);
-  });
-
-  it("maps converter throws (ZodError and plain Error) to friendly failures", () => {
-    // A REAL schema failure (not a hand-built ZodError) — this is exactly
-    // how WX5's converter is expected to fail on a bad board.
-    const zodThrow: TrelloConverter = (board) => {
-      z.object({ lists: z.array(z.unknown()).min(1, "Board has no lists") }).parse(board);
-      throw new Error("unreachable");
-    };
-    const zodErrors = expectFailure(
-      parseImportFile(JSON.stringify(makeTrelloBoard()), { convertTrello: zodThrow }),
-      "invalid-document"
-    );
-    expect(zodErrors.some((e) => e.includes("lists") && e.includes("Board has no lists"))).toBe(
-      true
-    );
-
-    const plainThrow: TrelloConverter = () => {
-      throw new Error("unsupported board version");
-    };
-    const plainErrors = expectFailure(
-      parseImportFile(JSON.stringify(makeTrelloBoard()), { convertTrello: plainThrow }),
-      "invalid-document"
-    );
-    expect(plainErrors[0]).toContain("unsupported board version");
-  });
-
-  it("runs integrity checks on converted docs too", () => {
-    const convertTrello: TrelloConverter = () => ({
-      users: [],
-      projects: [
-        makeProject({
-          taskGroups: [makeGroup()],
-          tasks: [makeTask("ghost-list", { title: "Card" })],
-        }),
-      ],
-    });
+  it("names the offending field when the board has the wrong shape", () => {
     const errors = expectFailure(
-      parseImportFile(JSON.stringify(makeTrelloBoard()), { convertTrello }),
+      parseBoard({ lists: [list], cards: [card, { name: "No id" }] }),
       "invalid-document"
     );
-    expect(errors.some((e) => e.includes("ghost-list"))).toBe(true);
+    expect(errors).toEqual(["cards[1].id: Invalid input: expected string, received undefined"]);
   });
+
+  it.each(["9999-12-31T23:00:00-12:00", "0001-01-01T00:00:00+12:00"])(
+    "refuses a converted card due %s, which no task can store",
+    (due) => {
+      const errors = expectFailure(
+        parseBoard({ lists: [list], cards: [{ ...card, due }] }),
+        "invalid-document"
+      );
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toContain("projects[0].tasks[0].dueDate: ");
+    }
+  );
 });
 
 describe("validateDocumentIntegrity", () => {

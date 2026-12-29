@@ -4,18 +4,6 @@ import type { Database } from "../../db";
 import { user as userTable } from "../../db/schema/auth";
 import { projectMember } from "../../db/schema/project";
 
-/**
- * Extract @mentions from text and resolve them to user IDs.
- *
- * Resolution strategy (evaluated in order):
- * 1. `@"Full Name"` — quoted, exact match
- * 2. `@Word` — matches against member names: first tries exact full-name,
- *    then checks if any word in the member's name matches, then tries
- *    multi-word lookahead (e.g. `@Ben M` matches "Ben M" without quotes)
- *
- * Only resolves against direct project members so non-members
- * are never notified about projects they cannot access.
- */
 export async function parseMentions(
   db: Database,
   text: string,
@@ -31,7 +19,6 @@ export async function parseMentions(
 
   const resolvedIds: string[] = [];
 
-  // Pass 1: quoted mentions — exact full-name match
   const quotedPattern = /@"([^"]+)"/g;
   let match;
   while ((match = quotedPattern.exec(text)) !== null) {
@@ -40,18 +27,14 @@ export async function parseMentions(
     if (found) resolvedIds.push(found.userId);
   }
 
-  // Pass 2: unquoted mentions — try multi-word match against known member
-  // names first, then fall back to single-word matching
   const unquotedPattern = /@(\w+)/g;
   while ((match = unquotedPattern.exec(text)) !== null) {
-    // Skip if this @ is inside a quoted mention
     const beforeAt = text.lastIndexOf('@"', match.index);
     if (beforeAt !== -1 && beforeAt === match.index - 1) continue;
 
-    const startPos = match.index + 1; // position after @
+    const startPos = match.index + 1;
     const remaining = text.substring(startPos);
 
-    // Try matching the longest member name starting at this position
     const found = members
       .filter((m) => remaining.toLowerCase().startsWith(m.name.toLowerCase()))
       .sort((a, b) => b.name.length - a.name.length)[0];
@@ -59,7 +42,6 @@ export async function parseMentions(
     if (found) {
       resolvedIds.push(found.userId);
     } else {
-      // Fall back to single-word match against name parts
       const word = match[1].toLowerCase();
       const partial = members.find((m) =>
         m.name

@@ -1,7 +1,7 @@
 import { Filter } from "lucide-react";
 import { useState } from "react";
 
-import type { Task } from "@/web/contexts/ProjectContext";
+import type { Task } from "@/shared/types/api";
 import { useProject } from "@/web/contexts/ProjectContext";
 import { useLabels } from "@/web/hooks/use-labels";
 import { type TaskFilters, useTaskFilters } from "@/web/hooks/use-task-filters";
@@ -19,24 +19,6 @@ export interface TaskFilterBarProps {
   tasks: Task[];
 }
 
-/**
- * Project-board filter bar. Owns the URL-backed filter state (via
- * `useTaskFilters`) and adapts it onto the filter popovers.
- *
- * Priority/DueDate/Label are controlled components (`selected`/`onChange`
- * style) so the workspace-level My Tasks view can reuse them with non-URL
- * filter state; this bar is the project-scoped owner that maps their changes
- * onto `setFilter`. It also owns the LabelManagementDialog that LabelFilter's
- * zero-labels empty state opens — the dialog requires a `projectId`, which
- * only this project-scoped wrapper has.
- *
- * Saved views mount in two spots of this one bar (see ViewSwitcher.tsx for
- * why the feature is split): the pill leads the controls row so the applied
- * view reads as the context for everything after it, and the zero-views
- * "Save view" affordance sits with "Clear filters" inside the
- * `hasActiveFilters` block — both gated so the bar is pixel-identical to the
- * pre-saved-views bar until the feature is actually useful.
- */
 export function TaskFilterBar({ tasks }: TaskFilterBarProps) {
   const { members, project } = useProject();
   const filtersReturn = useTaskFilters(tasks);
@@ -45,15 +27,6 @@ export function TaskFilterBar({ tasks }: TaskFilterBarProps) {
   const allLabels = labelsData?.labels ?? [];
   const [managementOpen, setManagementOpen] = useState(false);
 
-  /**
-   * Maps a due-date patch onto the URL filter state in ONE update. The keys
-   * must be written together via `setFilters`, not via per-key `setFilter`
-   * calls: react-router's functional updater closes over the render-time
-   * params, so back-to-back `setFilter` calls in this handler would each start
-   * from the same stale URL and clobber one another (e.g. a quick-pick would
-   * drop its `from` bound, and "Clear dates" would leave the range behind when
-   * `noDueDate` is also set).
-   */
   function handleDueDateChange(patch: Partial<DueDateFilterValue>) {
     const filterPatch: Partial<TaskFilters> = {};
     if (patch.from !== undefined) filterPatch.dueDateFrom = patch.from;

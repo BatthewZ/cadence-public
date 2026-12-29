@@ -1,14 +1,7 @@
-/**
- * The last session the server confirmed, so the app can boot and show this device's saved data
- * while offline. Identity only: the cookie still authenticates every request, and the server
- * authorizes every replayed write. The session token is never stored (the cookie is httpOnly).
- */
-
 const KEY = "cadence:session";
 
 export interface CachedSessionData<S> {
   data: S;
-  /** Epoch ms the cached session stops being trusted (the server session's own expiry). */
   expiresAt: number;
 }
 
@@ -38,7 +31,7 @@ export function writeCachedSession<S extends SessionShape>(data: S): void {
   try {
     localStorage.setItem(KEY, JSON.stringify(stored));
   } catch {
-    // Safari private mode and full storage throw; offline boot just isn't available then.
+    // Safari private mode and full storage throw; offline start-up is then unavailable.
   }
 }
 
@@ -46,6 +39,6 @@ export function clearCachedSession(): void {
   try {
     localStorage.removeItem(KEY);
   } catch {
-    // As above.
+    // Safari private mode throws.
   }
 }

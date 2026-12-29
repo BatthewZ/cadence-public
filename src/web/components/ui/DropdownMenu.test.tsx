@@ -134,11 +134,9 @@ describe("DropdownMenu", () => {
 
     const items = screen.getAllByRole("menuitem");
 
-    // Navigate to first item
     await user.keyboard("{ArrowDown}");
     expect(items[0]).toHaveFocus();
 
-    // Arrow up should wrap — skipping the disabled "Delete" item
     await user.keyboard("{ArrowUp}");
     expect(screen.getByRole("menuitem", { name: "Duplicate" })).toHaveFocus();
   });

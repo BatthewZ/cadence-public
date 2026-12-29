@@ -11,10 +11,6 @@ import {
 
 import { cn } from "@/web/util/style/style";
 
-/* ------------------------------------------------------------------ */
-/*  Context                                                            */
-/* ------------------------------------------------------------------ */
-
 type Mode = "single" | "multiple";
 
 type AccordionContextValue = {
@@ -47,10 +43,6 @@ function useItemContext() {
   if (!ctx) throw new Error("Accordion.Trigger/Content must be used within <Accordion.Item>");
   return ctx;
 }
-
-/* ------------------------------------------------------------------ */
-/*  Accordion (root)                                                   */
-/* ------------------------------------------------------------------ */
 
 type AccordionProps = {
   mode?: Mode;
@@ -111,10 +103,6 @@ const AccordionRoot = forwardRef<HTMLDivElement, AccordionProps>(function Accord
   );
 });
 
-/* ------------------------------------------------------------------ */
-/*  Accordion.Item                                                     */
-/* ------------------------------------------------------------------ */
-
 type AccordionItemProps = {
   value: string;
   disabled?: boolean;
@@ -143,10 +131,6 @@ const AccordionItem = forwardRef<HTMLDivElement, AccordionItemProps>(function Ac
     </ItemContext.Provider>
   );
 });
-
-/* ------------------------------------------------------------------ */
-/*  Accordion.Trigger                                                  */
-/* ------------------------------------------------------------------ */
 
 type AccordionTriggerProps = ComponentPropsWithRef<"button">;
 
@@ -229,10 +213,6 @@ const AccordionTrigger = forwardRef<HTMLButtonElement, AccordionTriggerProps>(
   }
 );
 
-/* ------------------------------------------------------------------ */
-/*  Accordion.Content                                                  */
-/* ------------------------------------------------------------------ */
-
 type AccordionContentProps = ComponentPropsWithRef<"div">;
 
 const AccordionContent = forwardRef<HTMLDivElement, AccordionContentProps>(
@@ -254,10 +234,6 @@ const AccordionContent = forwardRef<HTMLDivElement, AccordionContentProps>(
     );
   }
 );
-
-/* ------------------------------------------------------------------ */
-/*  Compound export                                                    */
-/* ------------------------------------------------------------------ */
 
 export const Accordion = Object.assign(AccordionRoot, {
   Item: AccordionItem,

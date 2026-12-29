@@ -47,18 +47,6 @@ function renderPendingInvitations() {
   return { user };
 }
 
-/**
- * The in-app pending-invitations list on the workspaces page.
- *
- * Why these tests matter: `GET /api/invitations/pending` used to hand the raw
- * invitation token to any session bearing the invited address, and this
- * component accepted with it (audit finding 04). The endpoint no longer
- * returns a token at all, so the component must accept by invitation **id** —
- * a change that is invisible to a test which only checks that the card
- * renders. The old code path was `inv.token && accept(inv.token)`, which
- * degrades to a silently dead button the moment the field disappears; that
- * exact failure mode is what the first test below pins down.
- */
 describe("PendingInvitations", () => {
   const invitation = {
     id: "inv-42",
@@ -87,8 +75,6 @@ describe("PendingInvitations", () => {
         invitationId: "inv-42",
       });
     });
-    // A token in the body would mean the client is still relying on the
-    // endpoint disclosing one.
     expect(mockPost.mock.calls[0][1]).not.toHaveProperty("token");
   });
 

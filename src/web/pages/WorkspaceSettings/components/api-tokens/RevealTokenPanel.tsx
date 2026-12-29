@@ -5,30 +5,10 @@ import { Checkbox } from "@/web/components/form";
 import { Row, Stack } from "@/web/components/layout";
 import { Alert, Button, Text } from "@/web/components/ui";
 
-/* ------------------------------------------------------------------ */
-/*  RevealTokenPanel                                                   */
-/*                                                                     */
-/*  Critical one-time-reveal UX shown after a token is created or      */
-/*  rotated. The plaintext is never persisted client-side beyond this  */
-/*  panel — users must copy or download it before dismissing.          */
-/*                                                                     */
-/*  Defense in depth:                                                  */
-/*  - Plaintext is never trimmed or split across DOM nodes so the      */
-/*    standard copy gesture works.                                     */
-/*  - An explicit acknowledgement checkbox gates the "Done" button so  */
-/*    users cannot dismiss the panel by reflex.                        */
-/*  - The warning Alert uses a destructive variant to match the        */
-/*    severity: forgetting to copy means destroying access until a     */
-/*    rotation re-issues a fresh value.                                */
-/* ------------------------------------------------------------------ */
-
 interface RevealTokenPanelProps {
   plaintext: string;
-  /** Heading shown above the warning (e.g. "API Token Created"). */
   heading: string;
-  /** Optional banner shown below the heading — used by the rotation flow. */
   banner?: string;
-  /** Called when the user dismisses the panel after acknowledging. */
   onDone: () => void;
 }
 
@@ -40,12 +20,8 @@ export function RevealTokenPanel({ plaintext, heading, banner, onDone }: RevealT
     try {
       await navigator.clipboard.writeText(plaintext);
       setCopied(true);
-      // Reset the "Copied!" indicator after a short window so a second
-      // copy attempt produces visible feedback.
       window.setTimeout(() => setCopied(false), 2000);
     } catch {
-      // Clipboard API can fail in non-secure contexts or when permission is
-      // denied. Surface the failure inline so users know to copy manually.
       setCopied(false);
     }
   }

@@ -1,7 +1,3 @@
-/* ─────────────────────────────────────────────
-   UserMenu — sidebar account dropdown trigger
-   ───────────────────────────────────────────── */
-
 .user-menu-trigger {
   display: flex;
   align-items: center;
@@ -62,13 +58,9 @@
 .user-menu-trigger[aria-expanded="true"] .user-menu-trigger-chevron {
   transform: rotate(180deg);
 }
-
-/* Inside sidebar: fill available width */
 .app-shell-sidebar .user-menu-trigger {
   width: 100%;
 }
-
-/* Collapsed sidebar: center avatar, hide text */
 .app-shell-sidebar[data-collapsed] .user-menu-trigger {
   justify-content: center;
   padding: 0.5rem;
@@ -78,8 +70,6 @@
 .app-shell-sidebar[data-collapsed] .user-menu-trigger-chevron {
   display: none;
 }
-
-/* Menu header (non-interactive user info inside the dropdown) */
 .user-menu-header {
   display: flex;
   align-items: center;

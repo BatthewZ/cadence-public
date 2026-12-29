@@ -1,7 +1,3 @@
-/* ═══════════════════════════════════════════════════════════════════
-   Auth Layout — split-screen for login / register / password flows
-   ═══════════════════════════════════════════════════════════════════ */
-
 .auth-layout {
   display: grid;
   min-height: 100vh;
@@ -13,8 +9,6 @@
     grid-template-columns: 1fr 1fr;
   }
 }
-
-/* ─── Branded panel (left side on desktop, top strip on mobile) ─── */
 
 .auth-brand-panel {
   position: relative;
@@ -39,8 +33,6 @@
   pointer-events: none;
 }
 
-/* ─── Mobile brand header ─── */
-
 .auth-mobile-header {
   display: flex;
   align-items: center;
@@ -56,8 +48,6 @@
   }
 }
 
-/* ─── Form panel ─── */
-
 .auth-form-panel {
   display: flex;
   align-items: center;
@@ -72,8 +62,6 @@
     padding-top: 1.5rem;
   }
 }
-
-/* ─── Auth feature list on branded panel ─── */
 
 .auth-feature-item {
   display: flex;
@@ -95,8 +83,6 @@
   color: var(--C-ACCENT);
   flex-shrink: 0;
 }
-
-/* ─── Reduced motion ─── */
 
 @media (prefers-reduced-motion: reduce) {
   .auth-brand-panel .landing-orb {

@@ -17,10 +17,6 @@ import { usePrefersReducedMotion } from "@/web/hooks/use-reduced-motion";
 import { mergeRefs } from "@/web/util/merge-refs";
 import { cn } from "@/web/util/style/style";
 
-/* ------------------------------------------------------------------ */
-/*  Context                                                            */
-/* ------------------------------------------------------------------ */
-
 type Variant = "underline" | "pill" | "enclosed";
 
 type TabsContextValue = {
@@ -39,10 +35,6 @@ function useTabsContext() {
   if (!ctx) throw new Error("Tabs compound components must be used within <Tabs>");
   return ctx;
 }
-
-/* ------------------------------------------------------------------ */
-/*  Tabs (root)                                                        */
-/* ------------------------------------------------------------------ */
 
 type TabsProps = {
   defaultValue: string;
@@ -70,21 +62,16 @@ const TabsRoot = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
   const isControlled = controlledValue !== undefined;
   const activeValue = isControlled ? controlledValue : uncontrolledValue;
 
-  /* -- Exit coordination ------------------------------------------------ */
   const [exitingValue, setExitingValue] = useState<string | null>(null);
   const [prevActiveValue, setPrevActiveValue] = useState(activeValue);
 
   if (activeValue !== prevActiveValue) {
     setPrevActiveValue(activeValue);
     if (reducedMotion) {
-      // Skip exit animation entirely — new panel shows instantly
       setExitingValue(null);
     } else if (exitingValue === null) {
-      // No exit in progress — animate the old panel out
       setExitingValue(prevActiveValue);
     } else {
-      // Rapid switch while an exit is in progress — skip the queued animation
-      // and let the new active panel appear immediately
       setExitingValue(null);
     }
   }
@@ -121,10 +108,6 @@ const TabsRoot = forwardRef<HTMLDivElement, TabsProps>(function Tabs(
   );
 });
 
-/* ------------------------------------------------------------------ */
-/*  Tabs.List                                                          */
-/* ------------------------------------------------------------------ */
-
 type TabsListProps = ComponentPropsWithRef<"div">;
 
 const variantListClass: Record<Variant, string> = {
@@ -150,7 +133,6 @@ const TabsList = forwardRef<HTMLDivElement, TabsListProps>(function TabsList(
     width: string;
   }>({ transform: "translateX(0px)", width: "0px" });
 
-  /* -- Scroll overflow detection for fade indicators ------------------- */
   const [canScrollLeft, setCanScrollLeft] = useState(false);
   const [canScrollRight, setCanScrollRight] = useState(false);
 
@@ -191,8 +173,6 @@ const TabsList = forwardRef<HTMLDivElement, TabsListProps>(function TabsList(
       updateScrollState();
     });
     observer.observe(list);
-    // Observe individual tab buttons so the indicator repositions when
-    // their content changes size (e.g., count badges loading in async).
     for (const tab of list.querySelectorAll('[role="tab"]')) {
       observer.observe(tab);
     }
@@ -225,10 +205,6 @@ const TabsList = forwardRef<HTMLDivElement, TabsListProps>(function TabsList(
     </div>
   );
 });
-
-/* ------------------------------------------------------------------ */
-/*  Tabs.Tab                                                           */
-/* ------------------------------------------------------------------ */
 
 type TabsTabProps = {
   value: string;
@@ -280,7 +256,6 @@ const TabsTab = forwardRef<HTMLButtonElement, TabsTabProps>(function TabsTab(
     e.preventDefault();
     const nextTab = tabs[nextIndex];
     nextTab.focus();
-    // Auto-activate on focus (WAI-ARIA recommended)
     const nextValue = nextTab.dataset.value;
     if (nextValue) {
       onValueChange(nextValue);
@@ -306,10 +281,6 @@ const TabsTab = forwardRef<HTMLButtonElement, TabsTabProps>(function TabsTab(
   );
 });
 
-/* ------------------------------------------------------------------ */
-/*  Tabs.Panel                                                         */
-/* ------------------------------------------------------------------ */
-
 type TabsPanelProps = {
   value: string;
 } & Omit<ComponentPropsWithRef<"div">, "value">;
@@ -324,14 +295,12 @@ const TabsPanel = forwardRef<HTMLDivElement, TabsPanelProps>(function TabsPanel(
   const isActive = activeValue === value;
   const isExiting = exitingValue === value;
 
-  // Render if: exiting (fade-out), or active with no pending exit (fade-in)
   const shouldRender = isExiting || (isActive && exitingValue === null);
   if (!shouldRender) return null;
 
   const animClass = reducedMotion ? undefined : isExiting ? "fade-out" : "fade-in";
 
   function handleAnimationEnd(e: AnimationEvent) {
-    // Ignore bubbled animation events from children
     if (e.target !== e.currentTarget) return;
     if (isExiting) {
       onExitComplete();
@@ -353,10 +322,6 @@ const TabsPanel = forwardRef<HTMLDivElement, TabsPanelProps>(function TabsPanel(
     </div>
   );
 });
-
-/* ------------------------------------------------------------------ */
-/*  Compound export                                                    */
-/* ------------------------------------------------------------------ */
 
 export const Tabs = Object.assign(TabsRoot, {
   List: TabsList,

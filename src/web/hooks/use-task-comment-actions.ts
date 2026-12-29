@@ -1,252 +1,104 @@
-import { type QueryClient, useMutation, useQueryClient } from "@tanstack/react-query";
-import { type Dispatch, type SetStateAction, useCallback, useState } from "react";
+import { useCallback, useState } from "react";
 
-import type { Comment, Task } from "@/web/contexts/ProjectContext";
+import type { Comment, TaskDetail } from "@/shared/types/api";
 import {
-  type CommentsPage,
-  mergeServerComment,
-  optimisticAddComment,
-  optimisticUpdateComment,
-  rollbackAddComment,
-  rollbackUpdateComment,
-} from "@/web/hooks/use-task-comments";
-import { apiErrorMessage } from "@/web/lib/api/client";
-import { sendWrite, type WriteResult } from "@/web/lib/offline/send-write";
-import { queryKeys } from "@/web/lib/query-keys";
-import type { TaskDetail } from "@/web/pages/TaskDetail/types";
-
-function taskTitle(qc: QueryClient, taskId: string): string {
-  const title = qc.getQueryData<{ task: { title: string } }>(queryKeys.tasks.detail(taskId))?.task
-    .title;
-  return title ? `“${title}”` : "a task";
-}
+  type EditDraft,
+  isChanged,
+  type TaskDraftsState,
+  withDraft,
+} from "@/web/components/task/detail/task-drafts";
+import { createComment, deleteComment, editComment } from "@/web/lib/writes/comments";
+import { useWrite } from "@/web/lib/writes/use-write";
 
 interface UseTaskCommentActionsOptions {
-  taskId: string;
-  currentUserId: string | undefined;
-  currentUserName: string | undefined;
-  invalidateTaskQueries: () => void;
-  toast: (
-    message: string,
-    options?: { variant?: "info" | "success" | "warning" | "error" }
-  ) => string;
-  /** The view's copy of the task, whose `commentCount` heads the comments list. */
-  setLocalTask: Dispatch<SetStateAction<TaskDetail | null>>;
-  /** The task's project: its card on the board shows the comment count too. */
-  projectId: string | undefined;
+  task: TaskDetail;
+  workspaceId: string;
+  currentUser: { id: string; name: string } | undefined;
+  drafts: TaskDraftsState;
 }
 
-const withCommentDelta = <T extends { commentCount?: number }>(task: T, delta: number): T => ({
-  ...task,
-  commentCount: Math.max(0, (task.commentCount ?? 0) + delta),
-});
-
-/**
- * Encapsulates comment CRUD mutations, local editing state, and optimistic
- * update/rollback logic for the task detail views.
- *
- * Shared between TaskDetailDialog and TaskDetailPanelInner to eliminate
- * duplicated comment management code. Uses the cache helpers from
- * `use-task-comments.ts` for optimistic cache manipulation.
- */
 export function useTaskCommentActions({
-  taskId,
-  currentUserId,
-  currentUserName,
-  invalidateTaskQueries,
-  toast,
-  setLocalTask,
-  projectId,
+  task,
+  workspaceId,
+  currentUser,
+  drafts: [drafts, changeDrafts],
 }: UseTaskCommentActionsOptions) {
-  const qc = useQueryClient();
+  const create = useWrite(createComment);
+  const edit = useWrite(editComment);
+  const remove = useWrite(deleteComment);
+  const [isAdding, setIsAdding] = useState(false);
+  const [discardedEdit, setDiscardedEdit] = useState<{ id: string; draft: EditDraft } | null>(null);
 
-  // Relative to the current value, in the panel and on the card alike: two comments made before
-  // either is answered (offline, say) count 2, and a rollback undoes exactly its own change.
-  const changeCommentCount = useCallback(
-    (delta: 1 | -1) => {
-      setLocalTask((prev) => (prev ? withCommentDelta(prev, delta) : prev));
-      if (!projectId) return;
-      qc.setQueryData<{ tasks: Task[] }>(queryKeys.projects.tasks(projectId), (old) =>
-        old
-          ? { tasks: old.tasks.map((t) => (t.id === taskId ? withCommentDelta(t, delta) : t)) }
-          : old
-      );
-    },
-    [qc, taskId, projectId, setLocalTask]
+  const setDraft = useCallback(
+    (comment: string) => changeDrafts(() => ({ comment })),
+    [changeDrafts]
   );
 
-  // Local editing state
-  const [commentBody, setCommentBody] = useState("");
-  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
-  const [editingCommentBody, setEditingCommentBody] = useState("");
+  const setEdit = useCallback(
+    (commentId: string, next: EditDraft | null) =>
+      changeDrafts(({ commentEdits }) => ({
+        commentEdits: withDraft(commentEdits, commentId, next),
+      })),
+    [changeDrafts]
+  );
 
-  // A queued write's reply comes with the refresh after the queue drains.
-  const invalidateUnlessQueued = (result: WriteResult<unknown> | undefined) => {
-    if (result?.status !== "queued") invalidateTaskQueries();
-  };
-
-  const createComment = useMutation({
-    networkMode: "always",
-    mutationFn: (input: { id: string; body: string }) =>
-      sendWrite<{ comment: Comment }>({
-        method: "POST",
-        path: `/api/tasks/${taskId}/comments`,
-        body: input,
-        label: `Comment on ${taskTitle(qc, taskId)}`,
-      }),
-    onSuccess: (result) => {
-      if (result.status === "sent") mergeServerComment(qc, taskId, result.data.comment);
-    },
-    onSettled: invalidateUnlessQueued,
-  });
-
-  const updateCommentMutation = useMutation({
-    networkMode: "always",
-    mutationFn: ({ commentId, body }: { commentId: string; body: string }) =>
-      sendWrite<{ comment: Comment }>({
-        method: "PATCH",
-        path: `/api/comments/${commentId}`,
-        body: { body },
-        label: `Edit comment on ${taskTitle(qc, taskId)}`,
-      }),
-    onSettled: invalidateUnlessQueued,
-  });
-
-  const deleteCommentMutation = useMutation({
-    networkMode: "always",
-    mutationFn: (commentId: string) =>
-      sendWrite<{ ok: boolean }>({
-        method: "DELETE",
-        path: `/api/comments/${commentId}`,
-        label: `Delete comment on ${taskTitle(qc, taskId)}`,
-      }),
-    onSettled: invalidateUnlessQueued,
-  });
-
-  const handleAddComment = useCallback(async () => {
-    if (!commentBody.trim()) return;
-    const body = commentBody.trim();
-    setCommentBody("");
-
-    const id = crypto.randomUUID();
-    optimisticAddComment(qc, taskId, {
-      id,
+  async function add() {
+    const body = drafts.comment.trim();
+    if (!body || !currentUser) return;
+    setDraft("");
+    setIsAdding(true);
+    const { id, name } = currentUser;
+    const outcome = await create({
+      task,
+      workspaceId,
+      id: crypto.randomUUID(),
       body,
-      authorId: currentUserId ?? "",
-      authorName: currentUserName ?? "",
+      author: { id, name },
     });
-    changeCommentCount(1);
+    setIsAdding(false);
+    if (outcome.status !== "refused") return;
+    changeDrafts(({ comment: typedSince }) => ({
+      comment: typedSince.trim() ? `${body}\n\n${typedSince}` : body,
+    }));
+  }
 
-    try {
-      await createComment.mutateAsync({ id, body });
-    } catch (err) {
-      rollbackAddComment(qc, taskId, id);
-      changeCommentCount(-1);
-      setCommentBody(body);
-      toast(apiErrorMessage(err, "Failed to add comment"), { variant: "error" });
-    }
-  }, [
-    commentBody,
-    qc,
-    taskId,
-    currentUserId,
-    currentUserName,
-    changeCommentCount,
-    createComment,
-    toast,
-  ]);
-
-  const handleUpdateComment = useCallback(
-    async (commentId: string) => {
-      const body = editingCommentBody.trim();
-      if (!body) return;
-      setEditingCommentId(null);
-
-      const oldBody = optimisticUpdateComment(qc, taskId, commentId, body);
-
-      try {
-        await updateCommentMutation.mutateAsync({ commentId, body });
-      } catch (err) {
-        rollbackUpdateComment(qc, taskId, commentId, oldBody);
-        toast(apiErrorMessage(err, "Failed to update comment"), { variant: "error" });
-      }
-    },
-    [editingCommentBody, qc, taskId, updateCommentMutation, toast]
-  );
-
-  const handleDeleteComment = useCallback(
-    async (commentId: string) => {
-      // Find the comment in cache for rollback
-      const cacheData = qc.getQueryData<{
-        pages: CommentsPage[];
-        pageParams: unknown[];
-      }>(queryKeys.tasks.comments(taskId));
-      let removedComment: Comment | undefined;
-      if (cacheData) {
-        for (const page of cacheData.pages) {
-          removedComment = page.comments.find((c) => c.id === commentId);
-          if (removedComment) break;
-        }
-      }
-      if (!removedComment) return;
-
-      // Optimistically remove from cache
-      qc.setQueryData<{ pages: CommentsPage[]; pageParams: unknown[] }>(
-        queryKeys.tasks.comments(taskId),
-        (old) => {
-          if (!old) return old;
-          return {
-            ...old,
-            pages: old.pages.map((page) => ({
-              ...page,
-              comments: page.comments.filter((c) => c.id !== commentId),
-            })),
-          };
-        }
-      );
-      changeCommentCount(-1);
-
-      try {
-        await deleteCommentMutation.mutateAsync(commentId);
-      } catch (err) {
-        // Restore on failure
-        qc.setQueryData<{ pages: CommentsPage[]; pageParams: unknown[] }>(
-          queryKeys.tasks.comments(taskId),
-          (old) => {
-            if (!old) return old;
-            const pages = [...old.pages];
-            const lastIdx = pages.length - 1;
-            pages[lastIdx] = {
-              ...pages[lastIdx],
-              comments: [...pages[lastIdx].comments, removedComment],
-            };
-            return { ...old, pages };
-          }
-        );
-        changeCommentCount(1);
-        toast(apiErrorMessage(err, "Failed to delete comment"), { variant: "error" });
-      }
-    },
-    [qc, taskId, changeCommentCount, deleteCommentMutation, toast]
-  );
-
-  const resetCommentState = useCallback(() => {
-    setCommentBody("");
-    setEditingCommentId(null);
-    setEditingCommentBody("");
-  }, []);
+  async function saveEdit(commentId: string) {
+    const draft = drafts.commentEdits[commentId];
+    const body = draft?.text.trim();
+    if (!draft || !body) return;
+    setEdit(commentId, null);
+    if (!isChanged(draft)) return;
+    const outcome = await edit({ task, workspaceId, commentId, body });
+    if (outcome.status !== "refused") return;
+    changeDrafts(({ commentEdits }) => ({ commentEdits: { [commentId]: draft, ...commentEdits } }));
+  }
 
   return {
-    commentBody,
-    setCommentBody,
-    editingCommentId,
-    setEditingCommentId,
-    editingCommentBody,
-    setEditingCommentBody,
-    handleAddComment,
-    handleUpdateComment,
-    handleDeleteComment,
-    resetCommentState,
-    isAddingComment: createComment.isPending,
+    draft: drafts.comment,
+    setDraft,
+    isAdding,
+    add,
+    edits: drafts.commentEdits,
+    startEdit: ({ id, body }: Pick<Comment, "id" | "body">) => {
+      setDiscardedEdit(null);
+      setEdit(id, { text: body, base: body });
+    },
+    changeEdit: (id: string, text: string) =>
+      setEdit(id, { text, base: drafts.commentEdits[id]?.base ?? text }),
+    cancelEdit: (id: string) => {
+      const draft = drafts.commentEdits[id];
+      if (draft && isChanged(draft)) setDiscardedEdit({ id, draft });
+      setEdit(id, null);
+    },
+    discardedEditId: discardedEdit?.id ?? null,
+    restoreEdit: () => {
+      if (!discardedEdit) return;
+      setEdit(discardedEdit.id, discardedEdit.draft);
+      setDiscardedEdit(null);
+    },
+    saveEdit,
+    remove: async (commentId: string) => {
+      await remove({ task, workspaceId, commentId });
+    },
   };
 }

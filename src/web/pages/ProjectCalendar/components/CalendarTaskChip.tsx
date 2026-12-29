@@ -2,19 +2,6 @@ import { PRIORITY_DOT_CLASS } from "@/web/util/task-display";
 
 import type { CalendarTask } from "../lib/month-grid";
 
-/**
- * Single-day task chip rendered inside a calendar day cell (and reused by the
- * day-overflow popover so both surfaces present tasks identically).
- *
- * The priority dot reuses `PRIORITY_DOT_CLASS` — the same mapping the board
- * and timeline use — so priority color semantics cannot drift between views.
- * `none`/empty mappings fall back to a muted `bg-surface-3` dot to keep title
- * alignment consistent across chips.
- *
- * Completed tasks render struck-through and muted rather than being hidden:
- * the calendar answers "what happened/happens on this day", so completed work
- * remains visible unless the user filters it out via the Status filter.
- */
 export function CalendarTaskChip({
   task,
   onClick,

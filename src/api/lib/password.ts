@@ -1,32 +1,15 @@
-/**
- * PBKDF2-based password hashing for Cloudflare Workers, with a scrypt
- * migration shim for passwords hashed by Better Auth's default hasher.
- *
- * The default Better Auth scrypt implementation (N=16384, r=16) exceeds
- * the Workers CPU time limit. PBKDF2 via the Web Crypto API is natively
- * supported in Workers and stays well within CPU budget while remaining
- * cryptographically secure for password storage.
- *
- * The migration shim detects legacy scrypt hashes by their key length
- * (64 bytes / 128 hex chars vs PBKDF2's 32 bytes / 64 hex chars),
- * verifies with scrypt, then auto-rehashes to PBKDF2 so the user only
- * hits the slow path once. If scrypt verification itself exceeds the
- * Workers CPU limit, the user will need to reset their password via the
- * forgot-password flow (which hashes with PBKDF2).
- */
-
 import { scryptAsync } from "@noble/hashes/scrypt.js";
 
+import { logError } from "./log-path";
 const PBKDF2_ITERATIONS = 100_000;
 const SALT_LENGTH = 16;
 const KEY_LENGTH_BITS = 256;
 const HASH_ALGORITHM = "SHA-256";
 
-/** Length of the hex-encoded key portion for each algorithm */
-const PBKDF2_KEY_HEX_LENGTH = 64; // 32 bytes
-const SCRYPT_KEY_HEX_LENGTH = 128; // 64 bytes
+const PBKDF2_KEY_HEX_LENGTH = 64;
+const SCRYPT_KEY_HEX_LENGTH = 128;
 
-/** Better Auth's default scrypt parameters — must match exactly to verify legacy hashes */
+// Better Auth's defaults: change one and every password hashed with them stops working.
 const SCRYPT_CONFIG = {
   N: 16384,
   r: 16,
@@ -41,11 +24,6 @@ export async function hashPassword(password: string): Promise<string> {
   return `${toHex(salt)}:${toHex(new Uint8Array(derived))}`;
 }
 
-/**
- * Creates a verify function that handles both PBKDF2 and legacy scrypt
- * hashes. On successful scrypt verification, calls `onMigrated` so the
- * caller can persist the new PBKDF2 hash to the database.
- */
 export function createMigratingVerify(
   onMigrated: (oldHash: string, newHash: string) => Promise<void>
 ) {
@@ -61,8 +39,8 @@ export function createMigratingVerify(
       const valid = await verifyScrypt(password, saltHex, keyHex);
       if (valid) {
         const newHash = await hashPassword(password);
-        await onMigrated(hash, newHash).catch((err) => {
-          console.error("Failed to migrate scrypt hash to PBKDF2:", err);
+        await onMigrated(hash, newHash).catch((error: unknown) => {
+          logError("Failed to migrate scrypt hash to PBKDF2", {}, error);
         });
       }
       return valid;
@@ -72,10 +50,6 @@ export function createMigratingVerify(
   };
 }
 
-/**
- * Standalone verify for contexts without DB access (e.g. tests).
- * Only verifies PBKDF2 hashes — does not handle scrypt migration.
- */
 export async function verifyPassword({
   hash,
   password,

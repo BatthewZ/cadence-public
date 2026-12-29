@@ -1,10 +1,6 @@
 import { Card } from "@/web/components/ui/Card";
 import { Skeleton } from "@/web/components/ui/Skeleton";
 
-// ---------------------------------------------------------------------------
-// Main Board
-// ---------------------------------------------------------------------------
-
 export function BoardSkeletonColumns() {
   return (
     <>

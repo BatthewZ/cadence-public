@@ -12,14 +12,9 @@ import { IconDisplay } from "./IconDisplay";
 import { Popover } from "./Popover";
 import { Tooltip } from "./Tooltip";
 
-/* ------------------------------------------------------------------ */
-/*  Icon Grid (shared between full and compact modes)                 */
-/* ------------------------------------------------------------------ */
-
 interface IconGridProps {
   value: string | null;
   onChange: (name: string | null) => void;
-  /** When false, renders tooltips inline instead of portaling. Use inside native dialogs. */
   tooltipPortal?: boolean;
 }
 
@@ -96,25 +91,13 @@ export function IconGrid({ value, onChange, tooltipPortal }: IconGridProps) {
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Full Icon Picker                                                  */
-/* ------------------------------------------------------------------ */
-
 type IconPickerProps = {
-  /** Currently selected icon name, or null for no selection. */
   value: string | null;
-  /** Called when a new icon is selected or the selection is cleared. */
   onChange: (name: string | null) => void;
-  /** When true, renders a compact trigger button that opens a popover. */
   compact?: boolean;
-  /** When false, renders the popover inline instead of portaling. Use inside native dialogs. */
   portal?: boolean;
 } & Omit<ComponentPropsWithRef<"div">, "onChange">;
 
-/**
- * Icon picker with search, grid selection, and optional compact popover mode.
- * Uses the curated icon set defined in CURATED_ICONS.
- */
 export const IconPicker = forwardRef<HTMLDivElement, IconPickerProps>(function IconPicker(
   { value, onChange, compact = false, portal, className, ...props },
   ref
@@ -138,10 +121,6 @@ export const IconPicker = forwardRef<HTMLDivElement, IconPickerProps>(function I
     </div>
   );
 });
-
-/* ------------------------------------------------------------------ */
-/*  Compact Icon Picker (popover mode)                                */
-/* ------------------------------------------------------------------ */
 
 type CompactIconPickerProps = {
   value: string | null;

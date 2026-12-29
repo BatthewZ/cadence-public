@@ -1,12 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for task attachment handler functions.
- *
- * Uses a real in-memory D1 database and R2 bucket (via Miniflare) so upload,
- * listing, and deletion logic are exercised against actual storage. This catches
- * regressions around the fail-safe upload ordering (R2 first, then DB, with
- * rollback on failure) and attachment count limits.
- */
 
 import fs from "node:fs";
 import path from "node:path";
@@ -18,8 +10,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { createDb } from "../../../db";
 import type { AppEnv } from "../../env";
+import { requireAccess } from "../../middleware/authorize";
 
-// Response shapes for type-safe assertions
 interface AttachmentData {
   id: string;
   filename: string;
@@ -47,20 +39,19 @@ interface ErrorResponse {
 }
 
 import {
+  jsonRequest,
   seedProject,
   seedProjectMember,
   seedTask,
   seedTaskGroup,
   seedUser,
   seedWorkspace,
+  seedWorkspaceMember,
+  sendAndSettle,
   TEST_USER,
   TEST_USER_2,
 } from "../../test-utils";
 import { deleteAttachment, listAttachments, uploadAttachment } from "./attachments.handlers";
-
-// ---------------------------------------------------------------------------
-// Shared test state
-// ---------------------------------------------------------------------------
 
 let d1: D1Database;
 let storage: R2Bucket;
@@ -68,10 +59,6 @@ let mf: Miniflare;
 let projectId: string;
 let taskGroupId: string;
 let taskId: string;
-
-// ---------------------------------------------------------------------------
-// Setup / Teardown
-// ---------------------------------------------------------------------------
 
 const MIGRATIONS_DIR = path.resolve(__dirname, "../../../../migrations");
 
@@ -97,7 +84,6 @@ beforeAll(async () => {
   d1 = await mf.getD1Database("DB");
   storage = (await mf.getR2Bucket("STORAGE")) as unknown as R2Bucket;
 
-  // Apply all migrations
   const files = fs
     .readdirSync(MIGRATIONS_DIR)
     .filter((f: string) => f.endsWith(".sql"))
@@ -118,6 +104,8 @@ beforeAll(async () => {
   const workspaceId = await seedWorkspace(d1, TEST_USER.id);
   projectId = await seedProject(d1, workspaceId);
   await seedProjectMember(d1, projectId, TEST_USER.id, "admin");
+  await seedWorkspaceMember(d1, workspaceId, TEST_USER_2.id, "member");
+  await seedProjectMember(d1, projectId, TEST_USER_2.id, "viewer");
   taskGroupId = await seedTaskGroup(d1, projectId);
 });
 
@@ -125,9 +113,7 @@ afterAll(async () => {
   await mf.dispose();
 });
 
-// Reset task for each test to avoid cross-test interference
 beforeEach(async () => {
-  // Clean up attachments and uploads from previous tests
   await d1.prepare("DELETE FROM task_attachment").run();
   await d1.prepare("DELETE FROM upload WHERE purpose = 'task-attachment'").run();
   await d1.prepare("DELETE FROM task").run();
@@ -135,14 +121,9 @@ beforeEach(async () => {
   taskId = await seedTask(d1, projectId, taskGroupId, { title: "Attachment Test Task" });
 });
 
-// ---------------------------------------------------------------------------
-// Middleware helpers
-// ---------------------------------------------------------------------------
-
 function authWithStorage(
   user: typeof TEST_USER | typeof TEST_USER_2 = TEST_USER,
-  storageOverride?: R2Bucket,
-  projectAccess?: { role: "admin" | "member" | "viewer"; source: "workspace" | "project" }
+  storageOverride?: R2Bucket
 ): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     if (!c.env) {
@@ -157,17 +138,9 @@ function authWithStorage(
     c.set("session", null);
     c.set("requestId", "test-request-id");
 
-    if (projectAccess) {
-      c.set("projectAccess", projectAccess);
-    }
-
     await next();
   };
 }
-
-// ---------------------------------------------------------------------------
-// Request helpers
-// ---------------------------------------------------------------------------
 
 function attachmentRequest(taskIdParam: string, file: File): Request {
   const formData = new FormData();
@@ -178,7 +151,6 @@ function attachmentRequest(taskIdParam: string, file: File): Request {
   });
 }
 
-/** Magic bytes for common file types so server-side MIME detection passes. */
 const MAGIC_BYTES: Record<string, number[]> = {
   "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a],
   "image/jpeg": [0xff, 0xd8, 0xff, 0xe0],
@@ -186,8 +158,8 @@ const MAGIC_BYTES: Record<string, number[]> = {
   "image/webp": [0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50],
   "application/pdf": [0x25, 0x50, 0x44, 0x46, 0x2d],
   "application/zip": [0x50, 0x4b, 0x03, 0x04],
-  "text/plain": [0x48, 0x65, 0x6c, 0x6c, 0x6f], // "Hello"
-  "text/csv": [0x6e, 0x61, 0x6d, 0x65, 0x2c], // "name,"
+  "text/plain": [0x48, 0x65, 0x6c, 0x6c, 0x6f],
+  "text/csv": [0x6e, 0x61, 0x6d, 0x65, 0x2c],
 };
 
 function createTestFile(name: string, type: string, sizeBytes: number): File {
@@ -198,10 +170,6 @@ function createTestFile(name: string, type: string, sizeBytes: number): File {
   }
   return new File([buffer], name, { type });
 }
-
-// ---------------------------------------------------------------------------
-// uploadAttachment
-// ---------------------------------------------------------------------------
 
 describe("uploadAttachment", () => {
   it("uploads a valid file and returns attachment data", async () => {
@@ -238,7 +206,6 @@ describe("uploadAttachment", () => {
     const app = new Hono<AppEnv>();
     app.post("/tasks/:taskId/attachments", authWithStorage(), uploadAttachment);
 
-    // Create a file claiming to be PDF but with HTML content (no PDF magic bytes)
     const htmlContent = new TextEncoder().encode("<html><script>alert('xss')</script></html>");
     const file = new File([htmlContent], "fake.pdf", { type: "application/pdf" });
     const res = await app.request(attachmentRequest(taskId, file));
@@ -293,14 +260,12 @@ describe("uploadAttachment", () => {
     const app = new Hono<AppEnv>();
     app.post("/tasks/:taskId/attachments", authWithStorage(), uploadAttachment);
 
-    // Upload 20 attachments
     for (let i = 0; i < 20; i++) {
       const file = createTestFile(`file${i}.png`, "image/png", 100);
       const res = await app.request(attachmentRequest(taskId, file));
       expect(res.status).toBe(201);
     }
 
-    // 21st should fail
     const file = createTestFile("file20.png", "image/png", 100);
     const res = await app.request(attachmentRequest(taskId, file));
     expect(res.status).toBe(400);
@@ -316,7 +281,6 @@ describe("uploadAttachment", () => {
       uploadAttachment
     );
 
-    // Override to remove storage
     const noStorageApp = new Hono<AppEnv>();
     const noStorageMiddleware: MiddlewareHandler<AppEnv> = async (c, next) => {
       if (!c.env) {
@@ -347,15 +311,10 @@ describe("uploadAttachment", () => {
     const key = body.attachment.url.replace("/api/uploads/", "");
     expect(key).toMatch(/^task-attachment\/test-user-id\/[a-f0-9-]+\.pdf$/);
 
-    // Verify R2 object exists
     const obj = await storage.get(key);
     expect(obj).not.toBeNull();
   });
 });
-
-// ---------------------------------------------------------------------------
-// listAttachments
-// ---------------------------------------------------------------------------
 
 describe("listAttachments", () => {
   it("returns empty array when no attachments", async () => {
@@ -373,7 +332,6 @@ describe("listAttachments", () => {
     const uploadApp = new Hono<AppEnv>();
     uploadApp.post("/tasks/:taskId/attachments", authWithStorage(), uploadAttachment);
 
-    // Upload two files
     const file1 = createTestFile("first.png", "image/png", 100);
     await uploadApp.request(attachmentRequest(taskId, file1));
     const file2 = createTestFile("second.pdf", "application/pdf", 200);
@@ -393,13 +351,8 @@ describe("listAttachments", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// deleteAttachment
-// ---------------------------------------------------------------------------
-
 describe("deleteAttachment", () => {
   it("deletes an attachment and cleans up R2", async () => {
-    // Upload first
     const uploadApp = new Hono<AppEnv>();
     uploadApp.post("/tasks/:taskId/attachments", authWithStorage(), uploadAttachment);
 
@@ -409,14 +362,13 @@ describe("deleteAttachment", () => {
 
     const key = attachment.url.replace("/api/uploads/", "");
 
-    // Verify R2 object exists before delete
     expect(await storage.get(key)).not.toBeNull();
 
-    // Delete
     const deleteApp = new Hono<AppEnv>();
     deleteApp.delete(
       "/tasks/:taskId/attachments/:attachmentId",
       authWithStorage(),
+      requireAccess("task"),
       deleteAttachment
     );
 
@@ -431,10 +383,8 @@ describe("deleteAttachment", () => {
     expect(body.ok).toBe(true);
     expect(body.deletedId).toBe(attachment.id);
 
-    // Verify R2 object is gone
     expect(await storage.get(key)).toBeNull();
 
-    // Verify attachment is gone from list
     const listApp = new Hono<AppEnv>();
     listApp.get("/tasks/:taskId/attachments", authWithStorage(), listAttachments);
     const listRes = await listApp.request(`http://localhost/tasks/${taskId}/attachments`);
@@ -444,7 +394,12 @@ describe("deleteAttachment", () => {
 
   it("returns 404 for non-existent attachment", async () => {
     const app = new Hono<AppEnv>();
-    app.delete("/tasks/:taskId/attachments/:attachmentId", authWithStorage(), deleteAttachment);
+    app.delete(
+      "/tasks/:taskId/attachments/:attachmentId",
+      authWithStorage(),
+      requireAccess("task"),
+      deleteAttachment
+    );
 
     const res = await app.request(
       new Request(`http://localhost/tasks/${taskId}/attachments/non-existent-id`, {
@@ -455,19 +410,18 @@ describe("deleteAttachment", () => {
   });
 
   it("allows uploader to delete own attachment even as viewer", async () => {
-    // Upload as TEST_USER
     const uploadApp = new Hono<AppEnv>();
-    uploadApp.post("/tasks/:taskId/attachments", authWithStorage(), uploadAttachment);
+    uploadApp.post("/tasks/:taskId/attachments", authWithStorage(TEST_USER_2), uploadAttachment);
 
     const file = createTestFile("my-file.png", "image/png", 100);
     const uploadRes = await uploadApp.request(attachmentRequest(taskId, file));
     const { attachment }: UploadResponse = await uploadRes.json();
 
-    // Delete as TEST_USER with viewer role — should succeed because they are the uploader
     const deleteApp = new Hono<AppEnv>();
     deleteApp.delete(
       "/tasks/:taskId/attachments/:attachmentId",
-      authWithStorage(TEST_USER, undefined, { role: "viewer", source: "project" }),
+      authWithStorage(TEST_USER_2),
+      requireAccess("task"),
       deleteAttachment
     );
 
@@ -482,7 +436,6 @@ describe("deleteAttachment", () => {
   });
 
   it("rejects non-uploader viewer from deleting attachment", async () => {
-    // Upload as TEST_USER
     const uploadApp = new Hono<AppEnv>();
     uploadApp.post("/tasks/:taskId/attachments", authWithStorage(), uploadAttachment);
 
@@ -490,11 +443,11 @@ describe("deleteAttachment", () => {
     const uploadRes = await uploadApp.request(attachmentRequest(taskId, file));
     const { attachment }: UploadResponse = await uploadRes.json();
 
-    // Attempt delete as TEST_USER_2 with viewer role — should fail (not uploader AND not admin/member)
     const deleteApp = new Hono<AppEnv>();
     deleteApp.delete(
       "/tasks/:taskId/attachments/:attachmentId",
-      authWithStorage(TEST_USER_2, undefined, { role: "viewer", source: "project" }),
+      authWithStorage(TEST_USER_2),
+      requireAccess("task"),
       deleteAttachment
     );
 
@@ -509,19 +462,18 @@ describe("deleteAttachment", () => {
   });
 
   it("allows admin/member to delete any attachment regardless of uploader", async () => {
-    // Upload as TEST_USER
     const uploadApp = new Hono<AppEnv>();
-    uploadApp.post("/tasks/:taskId/attachments", authWithStorage(), uploadAttachment);
+    uploadApp.post("/tasks/:taskId/attachments", authWithStorage(TEST_USER_2), uploadAttachment);
 
     const file = createTestFile("someone-elses.pdf", "application/pdf", 200);
     const uploadRes = await uploadApp.request(attachmentRequest(taskId, file));
     const { attachment }: UploadResponse = await uploadRes.json();
 
-    // Delete as TEST_USER_2 with admin role — should succeed even though they didn't upload it
     const deleteApp = new Hono<AppEnv>();
     deleteApp.delete(
       "/tasks/:taskId/attachments/:attachmentId",
-      authWithStorage(TEST_USER_2, undefined, { role: "admin", source: "project" }),
+      authWithStorage(TEST_USER),
+      requireAccess("task"),
       deleteAttachment
     );
 
@@ -536,15 +488,13 @@ describe("deleteAttachment", () => {
   });
 
   it("logs activity on upload and delete", async () => {
-    // Upload
     const uploadApp = new Hono<AppEnv>();
     uploadApp.post("/tasks/:taskId/attachments", authWithStorage(), uploadAttachment);
 
     const file = createTestFile("activity-test.pdf", "application/pdf", 100);
-    const uploadRes = await uploadApp.request(attachmentRequest(taskId, file));
+    const uploadRes = await sendAndSettle(uploadApp, attachmentRequest(taskId, file));
     const { attachment }: UploadResponse = await uploadRes.json();
 
-    // Check upload activity
     const activities = await d1
       .prepare("SELECT * FROM task_activity WHERE taskId = ? ORDER BY createdAt ASC")
       .bind(taskId)
@@ -556,21 +506,19 @@ describe("deleteAttachment", () => {
     expect(uploadActivity).toBeDefined();
     expect((uploadActivity as Record<string, unknown>).newValue).toBe("activity-test.pdf");
 
-    // Delete
     const deleteApp = new Hono<AppEnv>();
     deleteApp.delete(
       "/tasks/:taskId/attachments/:attachmentId",
       authWithStorage(),
+      requireAccess("task"),
       deleteAttachment
     );
 
-    await deleteApp.request(
-      new Request(`http://localhost/tasks/${taskId}/attachments/${attachment.id}`, {
-        method: "DELETE",
-      })
+    await sendAndSettle(
+      deleteApp,
+      jsonRequest("DELETE", `/tasks/${taskId}/attachments/${attachment.id}`)
     );
 
-    // Check delete activity
     const activitiesAfter = await d1
       .prepare("SELECT * FROM task_activity WHERE taskId = ? ORDER BY createdAt ASC")
       .bind(taskId)

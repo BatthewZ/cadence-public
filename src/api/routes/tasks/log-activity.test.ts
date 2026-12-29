@@ -1,16 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for the task-activity logging helpers.
- *
- * Why these tests matter:
- * - `logActivity` and `logActivityBatch` are the single sources of truth for
- *   every audit-trail row in `task_activity`. A silent regression in the
- *   apiTokenId pass-through would lose attribution for every PAT-authored
- *   action and break the "(via <TokenName>)" UI affordance without raising
- *   any observable error.
- * - We assert against real D1 (via Miniflare) so the column actually
- *   persists — a unit-level mock would happily accept a typo.
- */
 
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -53,7 +41,6 @@ beforeEach(async () => {
   await d1.prepare("DELETE FROM task_activity").run();
   await d1.prepare("DELETE FROM api_token").run();
 
-  // Insert a token to attribute activity to.
   tokenId = `tok_${crypto.randomUUID()}`;
   await db.insert(apiToken).values({
     id: tokenId,
@@ -151,7 +138,6 @@ describe("logActivityBatch apiTokenId persistence", () => {
         taskId,
         actorId: TEST_USER.id,
         action: "completed",
-        // Omitted apiTokenId — should land as null.
       },
     ]);
 
@@ -161,6 +147,21 @@ describe("logActivityBatch apiTokenId persistence", () => {
     const completed = rows.find((r) => r.action === "completed");
     expect(moved?.apiTokenId).toBe(tokenId);
     expect(completed?.apiTokenId).toBeNull();
+  });
+
+  it("writes an entry for each of 500 imported tasks", async () => {
+    await logActivityBatch(
+      db,
+      Array.from({ length: 500 }, (_, i) => ({
+        taskId,
+        actorId: TEST_USER.id,
+        action: "created",
+        newValue: `Imported ${i}`,
+      }))
+    );
+
+    const rows = await db.select().from(taskActivity);
+    expect(new Set(rows.map((row) => row.newValue)).size).toBe(500);
   });
 
   it("no-ops on empty input", async () => {

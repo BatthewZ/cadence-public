@@ -5,10 +5,6 @@ import { Miniflare } from "miniflare";
 
 const MIGRATIONS_DIR = path.resolve(__dirname, "../../../migrations");
 
-/**
- * Split a migration SQL string into individual statements.
- * Drizzle migrations use `--> statement-breakpoint` as separators.
- */
 function splitStatements(sql: string): string[] {
   return sql
     .split(/-->\s*statement-breakpoint/)
@@ -20,10 +16,6 @@ function splitStatements(sql: string): string[] {
     );
 }
 
-/**
- * Applies every migration file (in filename order) to the given D1 database.
- * Shared by the D1-only and D1+R2 fixtures so migration logic lives in one place.
- */
 async function applyMigrations(d1: D1Database): Promise<void> {
   const files = fs
     .readdirSync(MIGRATIONS_DIR)
@@ -42,13 +34,6 @@ async function applyMigrations(d1: D1Database): Promise<void> {
   }
 }
 
-/**
- * Creates a fresh in-memory D1 database with all migrations applied.
- * Returns both the D1Database instance and a dispose function.
- *
- * Uses Miniflare to provide a real SQLite-backed D1 so handler tests exercise
- * actual SQL queries rather than brittle mocks.
- */
 export async function createTestD1(): Promise<{
   d1: D1Database;
   dispose: () => Promise<void>;
@@ -68,13 +53,6 @@ export async function createTestD1(): Promise<{
   };
 }
 
-/**
- * Creates a fresh in-memory D1 database AND an R2 bucket (via Miniflare),
- * both with all migrations applied. Use this for handler tests that need to
- * exercise R2 storage paths (cover images, attachments, avatar uploads).
- *
- * The R2 binding is named `STORAGE` to match the worker's env binding.
- */
 export async function createTestD1WithR2(): Promise<{
   d1: D1Database;
   storage: R2Bucket;

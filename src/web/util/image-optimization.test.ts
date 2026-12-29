@@ -2,56 +2,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AVATAR_PRESET, COVER_PRESET, isAnimatedGif, optimizeImage } from "./image-optimization";
 
-/* ------------------------------------------------------------------ */
-/*  Helpers                                                            */
-/* ------------------------------------------------------------------ */
-
 function createFile(name: string, size: number, type: string): File {
   const content = new Uint8Array(size);
   return new File([content], name, { type });
 }
 
-/** Build a minimal GIF header (GIF89a) with the given number of image descriptor blocks. */
 function createGifBytes(frameCount: number): Uint8Array {
-  // GIF89a header (6 bytes) + logical screen descriptor (7 bytes)
-  const header = [
-    0x47,
-    0x49,
-    0x46,
-    0x38,
-    0x39,
-    0x61, // GIF89a
-    0x01,
-    0x00,
-    0x01,
-    0x00,
-    0x00,
-    0x00,
-    0x00, // 1x1px, no GCT
-  ];
+  const header = [0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00];
 
   const frames: number[] = [];
   for (let i = 0; i < frameCount; i++) {
-    // Image descriptor: 0x2C + position (4 bytes) + size (4 bytes) + flags
-    frames.push(
-      0x2c, // Image descriptor introducer
-      0x00,
-      0x00,
-      0x00,
-      0x00, // left, top
-      0x01,
-      0x00,
-      0x01,
-      0x00, // width=1, height=1
-      0x00, // no LCT
-      0x02, // LZW minimum code size
-      0x01,
-      0x01, // sub-block: 1 byte of data
-      0x00 // block terminator
-    );
+    frames.push(0x2c, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x02, 0x01, 0x01, 0x00);
   }
 
-  // GIF trailer
   frames.push(0x3b);
 
   return new Uint8Array([...header, ...frames]);
@@ -61,10 +24,6 @@ function createGifFile(frameCount: number, name = "test.gif"): File {
   const bytes = createGifBytes(frameCount);
   return new File([bytes as BlobPart], name, { type: "image/gif" });
 }
-
-/* ------------------------------------------------------------------ */
-/*  Canvas / Image mocking for jsdom                                   */
-/* ------------------------------------------------------------------ */
 
 let mockCanvasContext: {
   drawImage: ReturnType<typeof vi.fn>;
@@ -104,7 +63,6 @@ function setupCanvasMock(options?: { webpSupported?: boolean; blobSize?: number 
 const OriginalImage = globalThis.Image;
 
 function setupImageMock(naturalWidth: number, naturalHeight: number) {
-  // Replace the global Image constructor with one that auto-loads with given dimensions
   globalThis.Image = class MockImage {
     naturalWidth = naturalWidth;
     naturalHeight = naturalHeight;
@@ -133,10 +91,6 @@ function setupFailingImageMock() {
     }
   } as unknown as typeof Image;
 }
-
-/* ------------------------------------------------------------------ */
-/*  Tests                                                              */
-/* ------------------------------------------------------------------ */
 
 describe("isAnimatedGif", () => {
   it("returns false for non-GIF files", async () => {
@@ -206,14 +160,12 @@ describe("optimizeImage", () => {
     const file = createFile("small.png", 5000, "image/png");
     const result = await optimizeImage(file, AVATAR_PRESET);
 
-    // Still optimized because format conversion reduces size
     expect(result.size).toBeLessThan(file.size);
     expect(result.type).toBe("image/webp");
   });
 
   it("returns original file when optimized version is not smaller", async () => {
     setupImageMock(100, 100);
-    // Mock blob that is larger than the original
     setupCanvasMock({ blobSize: 2000 });
 
     const file = createFile("tiny.webp", 500, "image/webp");
@@ -235,15 +187,12 @@ describe("optimizeImage", () => {
   });
 
   it("preserves aspect ratio when resizing", async () => {
-    setupImageMock(2000, 1000); // 2:1 aspect ratio
+    setupImageMock(2000, 1000);
     setupCanvasMock({ blobSize: 300 });
 
     const file = createFile("wide.png", 5000, "image/png");
     await optimizeImage(file, AVATAR_PRESET);
 
-    // The final canvas should maintain aspect ratio within 256x256
-    // Width 256 would give height 128 (2:1 ratio)
-    // Check that drawImage was called (step-down resize draws multiple times)
     expect(mockCanvasContext.drawImage).toHaveBeenCalled();
   });
 
@@ -253,7 +202,6 @@ describe("optimizeImage", () => {
     const file = createFile("corrupt.png", 1024, "image/png");
     const result = await optimizeImage(file, AVATAR_PRESET);
 
-    // Should return original file unchanged
     expect(result).toBe(file);
   });
 
@@ -270,8 +218,6 @@ describe("optimizeImage", () => {
   });
 
   it("uses step-down resizing for large downscale ratios", async () => {
-    // 4000 → 256 requires multiple halving steps:
-    // 4000 → 2000 → 1000 → 500 → 256 (final) = 4 drawImage calls
     setupImageMock(4000, 4000);
     setupCanvasMock({ blobSize: 300 });
 
@@ -282,7 +228,7 @@ describe("optimizeImage", () => {
   });
 
   it("works with COVER_PRESET for wide images", async () => {
-    setupImageMock(3840, 2160); // 4K
+    setupImageMock(3840, 2160);
     setupCanvasMock({ blobSize: 800 });
 
     const file = createFile("cover.jpg", 5000, "image/jpeg");

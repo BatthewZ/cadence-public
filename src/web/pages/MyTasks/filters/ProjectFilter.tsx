@@ -6,7 +6,7 @@ import { SearchInput } from "@/web/components/form/SearchInput";
 import { Badge } from "@/web/components/ui/Badge";
 import { Popover } from "@/web/components/ui/Popover";
 import { Text } from "@/web/components/ui/Text";
-import type { WorkspaceProjectSummary } from "@/web/hooks/use-workspace-projects";
+import type { WorkspaceProject } from "@/web/contexts/WorkspaceContext";
 
 export function ProjectFilter({
   projects,
@@ -14,7 +14,7 @@ export function ProjectFilter({
   onChange,
   loading,
 }: {
-  projects: WorkspaceProjectSummary[];
+  projects: WorkspaceProject[];
   selected: string[];
   onChange: (next: string[]) => void;
   loading?: boolean;

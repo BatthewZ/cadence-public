@@ -1,14 +1,13 @@
 .keyboard-shortcuts-dialog {
-  padding: var(--S-4) var(--S-5);
+  padding: 1rem 1.25rem;
   min-width: min(25rem, calc(100vw - 2rem));
-  max-width: 31.25rem;
 }
 
 .keyboard-shortcuts-dialog__header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: var(--S-5);
+  margin-bottom: 1.25rem;
 }
 
 .keyboard-shortcuts-dialog__close {
@@ -17,7 +16,7 @@
   justify-content: center;
   width: 1.75rem;
   height: 1.75rem;
-  border-radius: var(--R-MD);
+  border-radius: var(--RADIUS-MD);
   border: none;
   background: transparent;
   color: var(--C-TEXT-MUTED);
@@ -34,13 +33,13 @@
 .keyboard-shortcuts-dialog__body {
   display: flex;
   flex-direction: column;
-  gap: var(--S-5);
+  gap: 1.25rem;
 }
 
 .keyboard-shortcuts-dialog__section {
   display: flex;
   flex-direction: column;
-  gap: var(--S-2);
+  gap: 0.5rem;
 }
 
 .keyboard-shortcuts-dialog__section-title {
@@ -52,15 +51,15 @@
 .keyboard-shortcuts-dialog__list {
   display: flex;
   flex-direction: column;
-  gap: var(--S-1);
+  gap: 0.25rem;
 }
 
 .keyboard-shortcuts-dialog__row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: var(--S-1-5) var(--S-2);
-  border-radius: var(--R-MD);
+  padding: 0.375rem 0.5rem;
+  border-radius: var(--RADIUS-MD);
 }
 
 .keyboard-shortcuts-dialog__row:hover {
@@ -68,14 +67,14 @@
 }
 
 .keyboard-shortcuts-dialog__description {
-  font-size: var(--T-BODY-3);
+  font-size: var(--BodyText-3);
   color: var(--C-TEXT-PRIMARY);
 }
 
 .keyboard-shortcuts-dialog__keys {
   display: flex;
   align-items: center;
-  gap: var(--S-1);
+  gap: 0.25rem;
 }
 
 .keyboard-shortcuts-dialog__kbd {
@@ -84,8 +83,8 @@
   justify-content: center;
   min-width: 1.5rem;
   height: 1.5rem;
-  padding: 0 var(--S-1-5);
-  border-radius: var(--R-SM);
+  padding: 0 0.375rem;
+  border-radius: var(--RADIUS-SM);
   border: 1px solid var(--C-BORDER-DEFAULT);
   background-color: var(--C-SURFACE-1);
   color: var(--C-TEXT-MUTED);
@@ -97,5 +96,5 @@
 .keyboard-shortcuts-dialog__separator {
   font-size: 0.6875rem;
   color: var(--C-TEXT-MUTED);
-  padding: 0 var(--S-0-5);
+  padding: 0 0.125rem;
 }

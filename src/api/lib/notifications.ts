@@ -1,6 +1,7 @@
 import type { Database } from "../../db";
 import { notification } from "../../db/schema/notification";
 import type { NotificationType } from "../../shared/types/roles";
+import { insertStatements, runBatches } from "./d1-limits";
 
 interface CreateNotificationOpts {
   userId: string;
@@ -15,12 +16,6 @@ interface CreateNotificationOpts {
   invitationId?: string;
 }
 
-/**
- * Insert an in-app notification for a specific user.
- *
- * Skips creating the notification when the actor is the same as the
- * recipient — users should not be notified about their own actions.
- */
 export async function createNotification(
   db: Database,
   opts: CreateNotificationOpts
@@ -44,23 +39,15 @@ export async function createNotification(
   });
 }
 
-/**
- * Create notifications for multiple recipients at once.
- *
- * Filters out the actor from the recipient list so users are never
- * notified about their own actions.
- */
 export async function createNotifications(
   db: Database,
   recipientIds: string[],
   opts: Omit<CreateNotificationOpts, "userId">
 ): Promise<void> {
-  const validRecipients = recipientIds.filter((id) => id !== opts.actorId);
-  if (validRecipients.length === 0) return;
-
-  const now = new Date();
-  await db.insert(notification).values(
-    validRecipients.map((userId) => ({
+  const createdAt = new Date();
+  const rows = recipientIds
+    .filter((userId) => userId !== opts.actorId)
+    .map((userId) => ({
       id: crypto.randomUUID(),
       userId,
       type: opts.type,
@@ -73,7 +60,8 @@ export async function createNotifications(
       taskId: opts.taskId ?? null,
       commentId: opts.commentId ?? null,
       invitationId: opts.invitationId ?? null,
-      createdAt: now,
-    }))
-  );
+      createdAt,
+    }));
+
+  await runBatches(db, insertStatements(db, notification, rows));
 }

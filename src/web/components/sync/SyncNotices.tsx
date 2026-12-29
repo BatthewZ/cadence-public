@@ -7,7 +7,6 @@ import type { Refusal } from "@/web/lib/offline/outbox";
 
 import { copyMyVersion } from "./copy-my-version";
 
-/** Refusals arriving within this window of the first one share a toast. */
 export const REFUSAL_COLLAPSE_MS = 1_000;
 const REFUSAL_TOAST_MS = 10_000;
 const MAX_LISTED_LABELS = 5;
@@ -32,10 +31,6 @@ function listLabels(refusals: Refusal[]): string {
   return more > 0 ? `${shown.join(", ")} and ${more} more` : shown.join(", ");
 }
 
-/**
- * Reports offline changes the server refused once they replayed. Mount once, inside the toast
- * provider; renders nothing.
- */
 export function SyncNotices() {
   const { toast } = useToast();
   const pending = useRef<Refusal[]>([]);
@@ -73,7 +68,6 @@ export function SyncNotices() {
         {
           variant: "warning",
           title: "Description not saved",
-          // Stays until dismissed: the person's text exists only in this toast's action.
           duration: 0,
           action:
             mine === null

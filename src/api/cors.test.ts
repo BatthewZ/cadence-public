@@ -8,6 +8,7 @@ vi.mock("./lib/password", () => ({
 }));
 
 import {
+  ACCOUNT_HEADER,
   IDEMPOTENCY_KEY_HEADER,
   IDEMPOTENT_REPLAYED_HEADER,
 } from "../shared/constants/offline-sync";
@@ -136,14 +137,14 @@ describe("the worker's CORS configuration", () => {
     passThroughOnException: () => {},
   } as unknown as ExecutionContext;
 
-  it("lets an offline replay send PATCH with an Idempotency-Key", async () => {
+  it("lets an offline replay send PATCH with an Idempotency-Key and the account it is for", async () => {
     const res = await worker.fetch(
       new Request(`${BASE_URL}/api/tasks/t1`, {
         method: "OPTIONS",
         headers: {
           Origin: BASE_URL,
           "Access-Control-Request-Method": "PATCH",
-          "Access-Control-Request-Headers": `content-type,${IDEMPOTENCY_KEY_HEADER.toLowerCase()}`,
+          "Access-Control-Request-Headers": `content-type,${IDEMPOTENCY_KEY_HEADER.toLowerCase()},${ACCOUNT_HEADER.toLowerCase()}`,
         },
       }),
       env,
@@ -153,6 +154,7 @@ describe("the worker's CORS configuration", () => {
     expect(res.status).toBe(204);
     expect(res.headers.get("Access-Control-Allow-Methods")).toContain("PATCH");
     expect(res.headers.get("Access-Control-Allow-Headers")).toContain(IDEMPOTENCY_KEY_HEADER);
+    expect(res.headers.get("Access-Control-Allow-Headers")).toContain(ACCOUNT_HEADER);
   });
 
   it("exposes Idempotent-Replayed to the browser", async () => {

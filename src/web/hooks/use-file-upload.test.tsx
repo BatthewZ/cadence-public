@@ -5,7 +5,6 @@ import { ApiError } from "@/web/lib/api/client";
 
 import { useFileUpload } from "./use-file-upload";
 
-// Mock the api client module
 vi.mock("@/web/lib/api/client", async () => {
   const actual =
     await vi.importActual<typeof import("@/web/lib/api/client")>("@/web/lib/api/client");
@@ -115,7 +114,6 @@ describe("useFileUpload", () => {
       expect(result.current.state).toBe("uploading");
       expect(result.current.error).toBeNull();
 
-      // Resolve and wait for completion
       await act(async () => {
         resolveFn!({ url: "/uploaded.png" });
         await uploadPromise;
@@ -215,7 +213,7 @@ describe("useFileUpload", () => {
 
   describe("cancel", () => {
     it("aborts an in-flight upload and resets state", () => {
-      mockPut.mockReturnValue(new Promise(() => {})); // never resolves
+      mockPut.mockReturnValue(new Promise(() => {}));
 
       const { result } = renderHook(() => useFileUpload());
       const file = createFile("photo.png", 1024, "image/png");

@@ -232,6 +232,20 @@
       "when": 1795312207397,
       "tag": "0039_idempotency_key",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "6",
+      "when": 1798522627687,
+      "tag": "0040_delete_stored_secrets",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "6",
+      "when": 1798524858219,
+      "tag": "0041_end_former_member_credentials",
+      "breakpoints": true
     }
   ]
 }

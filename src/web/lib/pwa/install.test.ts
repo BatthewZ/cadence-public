@@ -20,7 +20,7 @@ describe("install prompt", () => {
     const prompt = vi.fn(() => Promise.resolve());
     const event = installEvent("dismissed", prompt);
     window.dispatchEvent(event);
-    expect(event.defaultPrevented).toBe(true); // no mini-infobar
+    expect(event.defaultPrevented).toBe(true);
     expect(install.installState.get()).toEqual({ canPrompt: true, installed: false });
 
     expect(await install.promptInstall()).toBe("dismissed");
@@ -62,7 +62,7 @@ describe("install prompt", () => {
     const ipad = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.0 Safari/605.1.15";
     expect(isIosSafari(iphone, 5)).toBe(true);
     expect(isIosSafari(ipad, 5)).toBe(true);
-    expect(isIosSafari(ipad, 0)).toBe(false); // a real Mac
+    expect(isIosSafari(ipad, 0)).toBe(false);
     expect(isIosSafari(iphone.replace("Version/18.0", "CriOS/131.0"), 5)).toBe(false);
     expect(isIosSafari(iphone.replace("Version/18.0", "FxiOS/133.0"), 5)).toBe(false);
   });

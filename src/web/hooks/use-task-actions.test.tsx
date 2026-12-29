@@ -1,165 +1,100 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { TaskGroup } from "@/web/contexts/ProjectContext";
-
-const sendWriteMock = vi.hoisted(() => vi.fn());
-const toastMock = vi.hoisted(() => vi.fn());
-
-vi.mock("@/web/lib/offline/send-write", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/web/lib/offline/send-write")>();
-  sendWriteMock.mockImplementation(actual.sendWrite);
-  return { ...actual, sendWrite: sendWriteMock };
-});
-
-vi.mock("@/web/lib/api/client", async () => {
-  const actual =
-    await vi.importActual<typeof import("@/web/lib/api/client")>("@/web/lib/api/client");
-  return {
-    ...actual,
-    api: Object.assign(vi.fn(), {
-      get: vi.fn(),
-      post: vi.fn(),
-      patch: vi.fn(),
-      put: vi.fn(),
-      delete: vi.fn(),
-    }),
-  };
-});
-
-vi.mock("@/web/components/ui/ToastContext", () => ({
-  useToast: () => ({ toast: toastMock }),
-}));
-
-import { api, ApiError } from "@/web/lib/api/client";
+import { ApiError } from "@/web/lib/api/client";
+import { projectTaskGroupsQuery, projectTasksQuery } from "@/web/lib/queries";
+import { taskFixture, taskGroupFixture } from "@/web/test-fixtures";
 
 import { useTaskActions } from "./use-task-actions";
 
-const mockPatch = api.patch as ReturnType<typeof vi.fn>;
-const mockDelete = api.delete as unknown as Mock<(url: string) => Promise<unknown>>;
+const sendWrites = vi.hoisted(() => vi.fn<(requests: unknown[]) => Promise<unknown>[]>());
+const toast = vi.hoisted(() => vi.fn());
 
-const TASK_GROUPS: TaskGroup[] = [
-  { id: "g-todo", name: "To Do", isCompletionGroup: false, position: "a" },
-  { id: "g-done", name: "Done", isCompletionGroup: true, position: "b" },
-];
+vi.mock("@/web/lib/offline/send-write", () => ({ sendWrites }));
+vi.mock("@/web/components/ui/ToastContext", () => ({ useToast: () => ({ toast }) }));
 
-function wrapper({ children }: { children: ReactNode }) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
-  return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
-}
+const TASKS = projectTasksQuery("proj-1").queryKey;
+const task = taskFixture({
+  id: "t-1",
+  title: "Ship it",
+  taskGroupId: "g-done",
+  completed: true,
+  completedAt: "2026-01-02T00:00:00.000Z",
+  position: "a1",
+});
 
-/** A completed task sitting in the completion group — moving it out reopens it. */
+let qc: QueryClient;
+const shown = () => qc.getQueryData(TASKS)?.tasks;
+
 function setup() {
-  const updateTask = vi.fn();
-  const restore = vi.fn();
-  const removeTask = vi.fn(() => restore);
-  const { result } = renderHook(
-    () =>
-      useTaskActions({
-        task: {
-          id: "t-1",
-          title: "Ship it",
-          priority: "none",
-          assigneeId: null,
-          taskGroupId: "g-done",
-          completed: true,
-          dueDate: null,
-          position: "000001",
-        },
-        updateTask,
-        removeTask,
-        taskGroups: TASK_GROUPS,
-        workspaceId: "ws-1",
-      }),
-    { wrapper }
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <QueryClientProvider client={qc}>{children}</QueryClientProvider>
   );
-  return { result, updateTask, removeTask, restore };
+  return renderHook(() => useTaskActions({ task, workspaceId: "ws-1" }), { wrapper }).result;
 }
 
-describe("useTaskActions.handleMoveToGroup", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-  });
-
-  it("drops the next occurrence the server deleted when the move reopens a recurring task", async () => {
-    mockPatch.mockResolvedValue({
-      task: { id: "t-1", taskGroupId: "g-todo", completed: false },
-      removedRecurringTaskId: "t-2",
-    });
-    const { result, removeTask } = setup();
-
-    await result.current.handleMoveToGroup("g-todo");
-
-    await waitFor(() => {
-      expect(removeTask).toHaveBeenCalledWith("t-2");
-    });
-  });
-
-  it("removes nothing when the move reports no deleted occurrence", async () => {
-    mockPatch.mockResolvedValue({
-      task: { id: "t-1", taskGroupId: "g-todo", completed: false },
-      removedRecurringTaskId: null,
-    });
-    const { result, removeTask } = setup();
-
-    await result.current.handleMoveToGroup("g-todo");
-
-    expect(removeTask).not.toHaveBeenCalled();
+beforeEach(() => {
+  qc = new QueryClient();
+  qc.setQueryData(TASKS, { tasks: [task] });
+  qc.setQueryData(projectTaskGroupsQuery("proj-1").queryKey, {
+    taskGroups: [
+      taskGroupFixture({ id: "g-todo", position: "a0" }),
+      taskGroupFixture({ id: "g-done", isCompletionGroup: true, position: "a1" }),
+    ],
   });
 });
 
-describe("useTaskActions offline-capable writes", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
+afterEach(() => {
+  qc.clear();
+  vi.resetAllMocks();
+});
+
+describe("useTaskActions", () => {
+  it("keeps a queued move on screen and says nothing", async () => {
+    sendWrites.mockReturnValue([Promise.resolve({ status: "queued" })]);
+    const actions = setup();
+    await act(() => actions.current.handleMoveToGroup("g-todo"));
+
+    expect(sendWrites).toHaveBeenCalledWith([
+      {
+        method: "PATCH",
+        path: "/api/tasks/t-1/move",
+        body: { taskGroupId: "g-todo", position: "a1" },
+        label: "Move “Ship it”",
+      },
+    ]);
+    expect(shown()).toMatchObject([{ taskGroupId: "g-todo", completed: false, completedAt: null }]);
+    expect(toast).not.toHaveBeenCalled();
   });
 
-  it("keeps the optimistic move and skips reconciliation when the move is queued", async () => {
-    sendWriteMock.mockResolvedValueOnce({ status: "queued" });
-    const { result, updateTask, removeTask } = setup();
-
-    await result.current.handleMoveToGroup("g-todo");
-
-    expect(sendWriteMock).toHaveBeenCalledWith({
-      method: "PATCH",
-      path: "/api/tasks/t-1/move",
-      body: { taskGroupId: "g-todo", position: "000001" },
-      label: "Move “Ship it”",
-    });
-    expect(updateTask).toHaveBeenCalledTimes(1);
-    expect(updateTask).toHaveBeenCalledWith("t-1", { taskGroupId: "g-todo", completed: false });
-    expect(removeTask).not.toHaveBeenCalled();
-    expect(toastMock).not.toHaveBeenCalled();
+  it("sends nothing when the task is already in the chosen column", async () => {
+    const actions = setup();
+    await act(() => actions.current.handleMoveToGroup("g-done"));
+    expect(sendWrites).not.toHaveBeenCalled();
   });
 
-  it("removes the task before the server answers the delete", async () => {
-    mockDelete.mockImplementation(() => new Promise(() => {}));
-    const { result, removeTask } = setup();
+  it("undoes a refused move and says so once", async () => {
+    sendWrites.mockReturnValue([Promise.reject(new ApiError(403, "Forbidden"))]);
+    const actions = setup();
+    await act(() => actions.current.handleMoveToGroup("g-todo"));
 
-    void result.current.handleDeleteConfirm();
-
-    await waitFor(() => expect(removeTask).toHaveBeenCalledWith("t-1"));
-    expect(mockDelete).toHaveBeenCalledWith("/api/tasks/t-1");
+    expect(shown()).toEqual([task]);
+    expect(toast.mock.calls).toEqual([["Failed to move task", { variant: "error" }]]);
   });
 
-  it("puts the task back when the server refuses the delete", async () => {
-    mockDelete.mockRejectedValue(new ApiError(403, "Forbidden"));
-    const { result, restore } = setup();
+  it("removes a deleted task before the answer and puts it back when refused", async () => {
+    let refuse: (error: unknown) => void = () => {};
+    sendWrites.mockReturnValue([new Promise((_, reject) => (refuse = reject))]);
+    const actions = setup();
+    let deleting = Promise.resolve();
+    act(() => void (deleting = actions.current.handleDeleteConfirm()));
+    expect(shown()).toEqual([]);
 
-    await result.current.handleDeleteConfirm();
-
-    expect(restore).toHaveBeenCalledTimes(1);
-    expect(toastMock).toHaveBeenCalledWith("Failed to delete task", { variant: "error" });
-  });
-
-  it("keeps the task deleted when the delete is queued", async () => {
-    sendWriteMock.mockResolvedValueOnce({ status: "queued" });
-    const { result, removeTask, restore } = setup();
-
-    await result.current.handleDeleteConfirm();
-
-    expect(removeTask).toHaveBeenCalledWith("t-1");
-    expect(restore).not.toHaveBeenCalled();
+    refuse(new ApiError(403, "Forbidden"));
+    await act(() => deleting);
+    expect(shown()).toEqual([task]);
+    expect(toast.mock.calls).toEqual([["Failed to delete task", { variant: "error" }]]);
   });
 });

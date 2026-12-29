@@ -6,15 +6,6 @@ import { FILTER_NONE } from "@/web/hooks/use-task-filters";
 
 import { LabelFilter, type LabelFilterProps } from "./LabelFilter";
 
-/**
- * LabelFilter is fully controlled (no router, no query client), which is the
- * point of the FB refactor: these tests pin down the `onChange` contract that
- * BOTH owners (project TaskFilterBar today, workspace My Tasks next wave)
- * rely on. They are also the only automated coverage of the TaskFilterBar
- * cluster's riskiest change — the removal of LabelFilter's old
- * `return null` on zero labels in favor of the empty-state popover.
- */
-
 const OPTIONS: LabelFilterProps["options"] = [
   { id: "lbl-bug", name: "Bug", color: "#ef4444" },
   { id: "lbl-feature", name: "Feature", color: "#3b82f6" },
@@ -32,7 +23,6 @@ function renderFilter(overrides: Partial<LabelFilterProps> = {}) {
   return { onChange };
 }
 
-/** Opens the popover via its trigger (accessible name starts with "Label"). */
 async function openPopover(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: /^Label/ }));
   await screen.findByText("Filter by label");

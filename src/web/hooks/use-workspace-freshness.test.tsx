@@ -1,20 +1,8 @@
-/**
- * Tests for the workspace freshness poller.
- *
- * Why these matter: Dashboard and MyTasks open TaskDetailDialog, which reads the
- * per-task `tasks.detail` cache entry — a different key from the dashboard list
- * queries this hook was invalidating. So a dialog opened from either surface
- * froze on load while the lists around it kept updating, which reads as "live
- * updates stopped the moment I opened the task". The `tasks.all` assertion is
- * the guard for that; the rest pin the cost controls (baseline poll, suppression,
- * the single-member gate) whose loss turns a 3s poll into a 3s refetch loop.
- */
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { freshnessTracker } from "@/web/lib/freshness-tracker";
 import { queryKeys } from "@/web/lib/query-keys";
 
 vi.mock("@/web/lib/api/client", async () => {
@@ -36,7 +24,7 @@ vi.mock("@/web/lib/poll-interval", () => ({
   jitteredInterval: vi.fn(() => () => 1_000_000),
 }));
 
-import { api } from "@/web/lib/api/client";
+import { api, POLL_TIME_LIMIT_MS } from "@/web/lib/api/client";
 import { jitteredInterval } from "@/web/lib/poll-interval";
 
 import { useWorkspaceFreshness } from "./use-workspace-freshness";
@@ -48,15 +36,28 @@ const WORKSPACE_ID = "ws-1";
 const FRESHNESS_KEY = queryKeys.freshness.workspace(WORKSPACE_ID);
 
 let qc: QueryClient;
-let invalidateSpy: ReturnType<typeof vi.fn>;
+
+const LOADED_KEYS = [
+  queryKeys.workspaces.detail(WORKSPACE_ID),
+  queryKeys.workspaces.members(WORKSPACE_ID),
+  queryKeys.workspaces.projects(WORKSPACE_ID),
+  queryKeys.workspaces.dashboard(WORKSPACE_ID),
+  queryKeys.workspaces.dashboardMyTasksPrefix(WORKSPACE_ID),
+  queryKeys.workspaces.dashboardUpcoming(WORKSPACE_ID),
+  queryKeys.tasks.all,
+];
+
+function loadEverything() {
+  for (const key of LOADED_KEYS) qc.setQueryData(key, "loaded");
+}
 
 function wrapper({ children }: { children: ReactNode }) {
   return <QueryClientProvider client={qc}>{children}</QueryClientProvider>;
 }
 
 function invalidatedKeys(): string[] {
-  return invalidateSpy.mock.calls.map((call: unknown[]) =>
-    JSON.stringify((call[0] as { queryKey: unknown } | undefined)?.queryKey)
+  return LOADED_KEYS.filter((key) => qc.getQueryState(key)?.isInvalidated).map((key) =>
+    JSON.stringify(key)
   );
 }
 
@@ -68,7 +69,6 @@ type Payload = {
   taskCount?: number;
 };
 
-/** See use-project-freshness.test.tsx for why this flush is required. */
 async function flush() {
   await act(async () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -96,8 +96,7 @@ beforeEach(() => {
   qc = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
   });
-  invalidateSpy = vi.spyOn(qc, "invalidateQueries");
-  vi.spyOn(freshnessTracker, "shouldInvalidate").mockReturnValue(true);
+  loadEverything();
   mockGet.mockResolvedValue({
     freshness: { workspace: 100, projects: 200, tasks: 300 },
   });
@@ -118,7 +117,9 @@ describe("useWorkspaceFreshness", () => {
 
   it("jitters the poll interval around the documented 3s base", async () => {
     await mountWithBaseline();
-    expect(mockGet).toHaveBeenCalledWith(`/api/workspaces/${WORKSPACE_ID}/freshness`);
+    expect(mockGet).toHaveBeenCalledWith(`/api/workspaces/${WORKSPACE_ID}/freshness`, {
+      timeLimitMs: POLL_TIME_LIMIT_MS,
+    });
     expect(mockJitteredInterval).toHaveBeenCalledWith(3000);
   });
 
@@ -137,7 +138,6 @@ describe("useWorkspaceFreshness", () => {
       JSON.stringify(queryKeys.workspaces.dashboardMyTasksPrefix(WORKSPACE_ID))
     );
     expect(keys).toContain(JSON.stringify(queryKeys.workspaces.dashboardUpcoming(WORKSPACE_ID)));
-    // The regression guard for a dialog opened from Dashboard or MyTasks.
     expect(keys).toContain(JSON.stringify(queryKeys.tasks.all));
   });
 
@@ -157,14 +157,6 @@ describe("useWorkspaceFreshness", () => {
     const keys = invalidatedKeys();
     expect(keys).toContain(JSON.stringify(queryKeys.workspaces.detail(WORKSPACE_ID)));
     expect(keys).toContain(JSON.stringify(queryKeys.workspaces.members(WORKSPACE_ID)));
-  });
-
-  it("respects self-mutation suppression", async () => {
-    await mountWithBaseline();
-    (freshnessTracker.shouldInvalidate as ReturnType<typeof vi.fn>).mockReturnValue(false);
-
-    await nextPoll({ workspace: 999, projects: 999, tasks: 999 });
-    expect(invalidatedKeys()).toEqual([]);
   });
 
   it("invalidates the dashboard lists when the last task is deleted", async () => {

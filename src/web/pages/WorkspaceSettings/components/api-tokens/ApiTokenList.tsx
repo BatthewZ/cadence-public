@@ -5,19 +5,10 @@ import type { OnlineOnly } from "@/web/components/sync/use-online-only";
 import { Badge, Text, Tooltip } from "@/web/components/ui";
 import { DropdownMenu } from "@/web/components/ui/DropdownMenu";
 import { IconButton } from "@/web/components/ui/IconButton";
-import type { WorkspaceProjectSummary } from "@/web/hooks/use-workspace-projects";
+import type { WorkspaceProject } from "@/web/contexts/WorkspaceContext";
 import { formatRelativeFuture, formatRelativeTime } from "@/web/util/activity";
 
-import { type ApiTokenRow, deriveStatus, type TokenStatus } from "./types";
-
-/* ------------------------------------------------------------------ */
-/*  ApiTokenList                                                       */
-/*                                                                     */
-/*  Renders the workspace's API tokens as a vertically stacked card    */
-/*  list. Cards (not a dense table) keep the most security-relevant    */
-/*  metadata — name, scopes, project access, last-used, expiry —       */
-/*  scannable on narrow viewports while remaining keyboard accessible. */
-/* ------------------------------------------------------------------ */
+import type { ApiTokenRow, TokenStatus } from "./types";
 
 const STATUS_VARIANT: Record<TokenStatus, "success" | "warning" | "error" | "info" | "default"> = {
   active: "success",
@@ -37,7 +28,7 @@ const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 interface ApiTokenListProps {
   tokens: ApiTokenRow[];
-  projects: WorkspaceProjectSummary[];
+  projects: WorkspaceProject[];
   canRotate: boolean;
   onRotate: (token: ApiTokenRow) => void;
   onRevoke: (token: ApiTokenRow) => void;
@@ -71,26 +62,15 @@ export function ApiTokenList({
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  ApiTokenCard                                                       */
-/* ------------------------------------------------------------------ */
-
 interface ApiTokenCardProps {
   token: ApiTokenRow;
-  projectsById: Map<string, WorkspaceProjectSummary>;
+  projectsById: Map<string, WorkspaceProject>;
   canRotate: boolean;
   onRotate: () => void;
   onRevoke: () => void;
   onlineOnly: OnlineOnly;
 }
 
-/**
- * Pure helper that turns a token's lifecycle timestamps into the values the
- * card needs to render. Extracted out of the component body so the lint
- * rule (components must be pure) is satisfied — we deliberately accept the
- * "now is a snapshot at render time" tradeoff because the only thing it
- * affects is the visual countdown which re-renders on data refetch.
- */
 function computeLifecycle(token: ApiTokenRow) {
   const now = Date.now();
   const expiresAtMs = token.expiresAt ? new Date(token.expiresAt).getTime() : null;
@@ -112,8 +92,7 @@ function ApiTokenCard({
   onRevoke,
   onlineOnly,
 }: ApiTokenCardProps) {
-  const status = deriveStatus(token);
-  const scopes = token.scopes;
+  const { scopes, status } = token;
   const projectIds = token.projectIds ?? [];
   const projectNames = projectIds
     .map((id) => projectsById.get(id)?.name ?? "Unknown project")
@@ -126,7 +105,6 @@ function ApiTokenCard({
   return (
     <div className="bg-surface-0 rounded-lg border border-border-default/50 shadow-sm p-r3 transition-colors hover:border-border-default">
       <Stack gap="r4">
-        {/* ----- Top row: name + status + actions ----- */}
         <Row justify="between" align="start" className="gap-r5 flex-wrap">
           <Row gap="r5" align="center" className="min-w-0 flex-1">
             <KeyRound size={18} className="text-fg-muted shrink-0" />
@@ -174,10 +152,6 @@ function ApiTokenCard({
                   index={0}
                   icon={<RefreshCw size={14} />}
                   onSelect={onRotate}
-                  // Rotating tokens already have a pending sibling; the backend
-                  // rejects a second rotation with 409. Expired/revoked tokens
-                  // cannot be rotated either. `canRotate` is the role gate —
-                  // rotation mints a fresh secret, so it is owner/admin-only.
                   disabled={!canRotate || isTerminal || status === "rotating"}
                 >
                   Rotate
@@ -197,11 +171,6 @@ function ApiTokenCard({
           </Row>
         </Row>
 
-        {/* ----- Lifecycle row: single-value facts inline ----- */}
-        {/* These three fields are different in kind from scopes: each is a   */}
-        {/* single short value describing where this token can be used and   */}
-        {/* when it lives/dies. Putting them on one wrappable line keeps the */}
-        {/* card scannable and frees the row below for the full scope set.  */}
         <Row gap="r4" align="baseline" wrap>
           <LifecycleField label="Project access">
             <ProjectScopeCell
@@ -228,30 +197,12 @@ function ApiTokenCard({
           </LifecycleField>
         </Row>
 
-        {/* ----- Scopes: full-width, partitioned into Read / Write ----- */}
-        {/* Security-critical capability data: every granted scope is shown */}
-        {/* without truncation so an auditor can see the full surface area  */}
-        {/* in one glance. Read vs Write split makes the read/mutation     */}
-        {/* posture immediately readable; the count beside each caption    */}
-        {/* answers "how broad is this token's authority?" at a glance.    */}
         <ScopeSections scopes={scopes} />
       </Stack>
     </div>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  Sub-components                                                     */
-/* ------------------------------------------------------------------ */
-
-/**
- * Inline label + value pair used by the lifecycle row.
- *
- * The label is rendered uppercase/muted so the value reads as the focal point
- * while still being scannable as a labeled stat. `align="baseline"` ensures the
- * label and a multi-element value (e.g. an icon-prefixed expiry warning) sit on
- * the same text baseline rather than centre-of-line.
- */
 function LifecycleField({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <Row gap="r6" align="baseline">
@@ -263,25 +214,6 @@ function LifecycleField({ label, children }: { label: string; children: React.Re
   );
 }
 
-/**
- * Partition function: separates a token's flat scope list into the two visual
- * sections shown on the card.
- *
- * Categorisation rules:
- *  - Read    -> `read:*` (the aggregate) and any `<resource>:read`
- *  - Write   -> `write:*` (the aggregate) and any `<resource>:write` or
- *               `<resource>:delete`. Delete is folded into Write because it
- *               is a destructive mutation, not a separate axis the user has
- *               asked us to surface; keeping two sections matches the
- *               agreed UX direction.
- *  - Other   -> defensive bucket for unknown / future scope shapes so that
- *               nothing silently disappears from the card during a security
- *               review. Hidden when empty.
- *
- * Within each section the aggregate (`read:*` / `write:*`) is hoisted to the
- * front because it confers broad authority and an auditor should see it
- * first.
- */
 function partitionScopes(scopes: string[]): {
   read: string[];
   write: string[];
@@ -314,16 +246,6 @@ function partitionScopes(scopes: string[]): {
   return { read, write, other };
 }
 
-/**
- * Renders the full scope set as two (occasionally three) labelled chip rows.
- *
- * Why this exists instead of a `+N more` collapse: API tokens are a security
- * surface. Hiding capabilities behind a tooltip means an auditor has to hover
- * each card to know what a token can actually do. The agreed tradeoff is
- * deliberate information density — chip walls are acceptable, and the
- * info-coloured chips intentionally let "how much blue" act as an at-a-glance
- * proxy for "how broad is this token's authority?".
- */
 function ScopeSections({ scopes }: { scopes: string[] }) {
   if (scopes.length === 0) {
     return (
@@ -358,12 +280,6 @@ function ScopeSection({ label, scopes }: { label: string; scopes: string[] }) {
       {scopes.length > 0 ? (
         <Row gap="r6" wrap>
           {scopes.map((scope) => {
-            // Destructive scopes (`*:delete`) are categorically different from
-            // writes: a delete is typically irreversible, so an auditor should
-            // see at a glance that a token can destroy data, not merely mutate
-            // it. Warning-tinted chips create a sparse amber accent inside the
-            // otherwise-uniform blue wall — preserving the "more blue = more
-            // access" volume signal while adding a "what kind" signal on top.
             const isDestructive = scope.endsWith(":delete");
             return (
               <Badge key={scope} variant={isDestructive ? "warning" : "info"} className="font-mono">

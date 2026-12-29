@@ -9,10 +9,6 @@ import {
 
 import { cn } from "@/web/util/style/style";
 
-/* ------------------------------------------------------------------ */
-/*  Context                                                            */
-/* ------------------------------------------------------------------ */
-
 type Density = "dense" | "comfortable" | "spacious";
 
 type TableContextValue = {
@@ -28,19 +24,11 @@ function useTableContext() {
   return ctx;
 }
 
-/* ------------------------------------------------------------------ */
-/*  Density class helper                                               */
-/* ------------------------------------------------------------------ */
-
 const densityClassMap: Record<Density, string> = {
   dense: "table-cell--dense",
   comfortable: "table-cell--comfortable",
   spacious: "table-cell--spacious",
 };
-
-/* ------------------------------------------------------------------ */
-/*  Table (root)                                                       */
-/* ------------------------------------------------------------------ */
 
 type TableProps = {
   density?: Density;
@@ -61,10 +49,6 @@ const TableRoot = forwardRef<HTMLDivElement, TableProps>(function Table(
   );
 });
 
-/* ------------------------------------------------------------------ */
-/*  Table.Head                                                         */
-/* ------------------------------------------------------------------ */
-
 type TableHeadProps = ComponentPropsWithRef<"thead">;
 
 const TableHead = forwardRef<HTMLTableSectionElement, TableHeadProps>(function TableHead(
@@ -75,10 +59,6 @@ const TableHead = forwardRef<HTMLTableSectionElement, TableHeadProps>(function T
   return <thead ref={ref} className={cn("table-head", className)} {...props} />;
 });
 
-/* ------------------------------------------------------------------ */
-/*  Table.Body                                                         */
-/* ------------------------------------------------------------------ */
-
 type TableBodyProps = ComponentPropsWithRef<"tbody">;
 
 const TableBody = forwardRef<HTMLTableSectionElement, TableBodyProps>(function TableBody(
@@ -88,10 +68,6 @@ const TableBody = forwardRef<HTMLTableSectionElement, TableBodyProps>(function T
   useTableContext();
   return <tbody ref={ref} className={cn("table-body", className)} {...props} />;
 });
-
-/* ------------------------------------------------------------------ */
-/*  Table.Row                                                          */
-/* ------------------------------------------------------------------ */
 
 type TableRowProps = {
   selected?: boolean;
@@ -115,10 +91,6 @@ const TableRow = forwardRef<HTMLTableRowElement, TableRowProps>(function TableRo
     />
   );
 });
-
-/* ------------------------------------------------------------------ */
-/*  Table.HeaderCell                                                   */
-/* ------------------------------------------------------------------ */
 
 type TableHeaderCellProps = {
   sortDirection?: "asc" | "desc" | false;
@@ -181,10 +153,6 @@ const TableHeaderCell = forwardRef<HTMLTableCellElement, TableHeaderCellProps>(
   }
 );
 
-/* ------------------------------------------------------------------ */
-/*  Table.Cell                                                         */
-/* ------------------------------------------------------------------ */
-
 type TableCellProps = ComponentPropsWithRef<"td">;
 
 const TableCell = forwardRef<HTMLTableCellElement, TableCellProps>(function TableCell(
@@ -196,10 +164,6 @@ const TableCell = forwardRef<HTMLTableCellElement, TableCellProps>(function Tabl
     <td ref={ref} className={cn("table-cell", densityClassMap[density], className)} {...props} />
   );
 });
-
-/* ------------------------------------------------------------------ */
-/*  Compound export                                                    */
-/* ------------------------------------------------------------------ */
 
 export const Table = Object.assign(TableRoot, {
   Head: TableHead,

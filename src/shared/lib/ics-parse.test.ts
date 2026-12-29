@@ -4,26 +4,9 @@ import type { ICSEvent } from "./ics";
 import { generateICS } from "./ics";
 import { parseICS } from "./ics-parse";
 
-/**
- * Why these tests matter: the parser is the entry point of the one-shot
- * `.ics` import — it ingests files we do not control (Google Calendar,
- * Outlook, hand-edited). Each fixture below pins a real-world shape or an
- * RFC 5545 corner that, if regressed, either silently corrupts every
- * imported date (DTEND exclusivity, UTC math, truncation) or kills an entire
- * import because of one bad block (skip-with-warning contract). The
- * round-trip suite at the bottom pins the import side and the export side
- * (`ics.ts`) to ONE shared definition of DTEND exclusivity — the classic
- * failure is applying the +1/−1 in both directions or neither.
- */
-
-/** Helper: join lines with CRLF (the RFC 5545 wire format). */
 function crlf(lines: string[]): string {
   return lines.join("\r\n") + "\r\n";
 }
-
-// ---------------------------------------------------------------------------
-// Real-world fixture: Google Calendar export shape
-// ---------------------------------------------------------------------------
 
 const GOOGLE_FIXTURE = crlf([
   "BEGIN:VCALENDAR",
@@ -80,7 +63,6 @@ describe("parseICS — Google Calendar export shape", () => {
 
   it("reverses DTEND exclusivity: multi-day all-day event ends DTEND − 1", () => {
     const { events } = parseICS(GOOGLE_FIXTURE);
-    // DTEND 2026-04-04 exclusive → last included day is 2026-04-03
     expect(events[1]).toMatchObject({
       summary: "Conference trip",
       startDate: "2026-04-01",
@@ -98,10 +80,6 @@ describe("parseICS — Google Calendar export shape", () => {
     expect(events[0].description).not.toContain("alarm text");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Real-world fixture: Outlook export shape (CRLF, TZID date-times, VTIMEZONE)
-// ---------------------------------------------------------------------------
 
 const OUTLOOK_FIXTURE = crlf([
   "BEGIN:VCALENDAR",
@@ -148,15 +126,10 @@ describe("parseICS — Outlook export shape", () => {
 
   it("ignores VTIMEZONE blocks entirely — their DTSTART lines never leak into events", () => {
     const { events } = parseICS(OUTLOOK_FIXTURE);
-    // If VTIMEZONE leaked, startDate would be 1601-01-01 or extra events would appear.
     expect(events).toHaveLength(1);
     expect(events[0].startDate).toBe("2026-04-15");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Line unfolding
-// ---------------------------------------------------------------------------
 
 describe("parseICS — line unfolding", () => {
   it("unfolds CRLF + space continuations in long lines", () => {
@@ -189,10 +162,6 @@ describe("parseICS — line unfolding", () => {
   });
 
   it("unfolds a fold between the two backslashes of an escaped backslash (\\\\)", () => {
-    // Physical line 1 ends with the first "\" of an escaped backslash; the
-    // continuation starts with the second "\" followed by an escaped comma.
-    // Unfolding rejoins "...here\" + "\, and..." into "...here\\, and..."
-    // which unescapes (single pass) to a literal backslash + comma.
     const text = crlf([
       "BEGIN:VEVENT",
       "DTSTART;VALUE=DATE:20260601",
@@ -219,14 +188,9 @@ describe("parseICS — line unfolding", () => {
     ]);
     const { events, warnings } = parseICS(text);
     expect(warnings).toEqual([]);
-    // Unfold rejoins "\" + "," into the escape "\,", which unescapes to ","
     expect(events[0].description).toBe("before,after");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Text unescaping
-// ---------------------------------------------------------------------------
 
 describe("parseICS — TEXT unescaping", () => {
   it("unescapes \\\\, \\;, \\,, \\n and \\N", () => {
@@ -254,10 +218,6 @@ describe("parseICS — TEXT unescaping", () => {
     expect(events[0].summary).not.toContain("\n");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Date forms, truncation, and DTEND handling
-// ---------------------------------------------------------------------------
 
 describe("parseICS — date handling", () => {
   it("accepts bare YYYYMMDD dates without a VALUE=DATE parameter", () => {
@@ -380,10 +340,6 @@ describe("parseICS — date handling", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Defaults and lenient parsing
-// ---------------------------------------------------------------------------
-
 describe("parseICS — defaults and leniency", () => {
   it('missing SUMMARY → "(untitled event)"', () => {
     const text = crlf(["BEGIN:VEVENT", "DTSTART;VALUE=DATE:20260310", "END:VEVENT"]);
@@ -494,10 +450,6 @@ describe("parseICS — defaults and leniency", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Malformed input: skip + warn, never throw
-// ---------------------------------------------------------------------------
-
 describe("parseICS — malformed input", () => {
   it("skips a VEVENT with an invalid DTSTART, warns, and parses the rest", () => {
     const text = crlf([
@@ -583,10 +535,6 @@ describe("parseICS — malformed input", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Empty / event-less files (pinned decision: warning, not silent empty)
-// ---------------------------------------------------------------------------
-
 describe("parseICS — empty and event-less files", () => {
   it('empty string → { events: [], warnings: ["File is empty."] }', () => {
     expect(parseICS("")).toEqual({ events: [], warnings: ["File is empty."] });
@@ -608,15 +556,6 @@ describe("parseICS — empty and event-less files", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// generateICS ↔ parseICS round-trip (plan risk 2)
-//
-// Pins both sides of the DTEND exclusivity contract to one definition. The
-// classic bug is applying the ±1 day in BOTH directions (events shrink on
-// every export→import cycle) or NEITHER (events grow). If either module
-// drifts, these tests fail with an off-by-one date.
-// ---------------------------------------------------------------------------
-
 describe("generateICS → parseICS round-trip", () => {
   const dtstamp = new Date(Date.UTC(2026, 5, 1, 12, 0, 0));
 
@@ -625,17 +564,15 @@ describe("generateICS → parseICS round-trip", () => {
       uid: "task-1@cadence",
       summary: "Single day task",
       startDate: "2026-03-10",
-      endDateExclusive: "2026-03-11", // caller-computed exclusive end (due + 1)
+      endDateExclusive: "2026-03-11",
       dtstamp,
     };
     const ics = generateICS({ calendarName: "Cadence", events: [event] });
-    // Sanity-check the wire format actually contains the exclusive DTEND...
     expect(ics).toContain("20260311");
 
     const { events, warnings } = parseICS(ics);
     expect(warnings).toEqual([]);
     expect(events).toHaveLength(1);
-    // ...and that the parser reverses it back to the original calendar day.
     expect(events[0]).toMatchObject({
       uid: "task-1@cadence",
       summary: "Single day task",
@@ -649,7 +586,7 @@ describe("generateICS → parseICS round-trip", () => {
       uid: "task-2@cadence",
       summary: "Multi day span",
       startDate: "2026-03-10",
-      endDateExclusive: "2026-03-15", // due 2026-03-14 → exclusive end +1
+      endDateExclusive: "2026-03-15",
       dtstamp,
     };
     const ics = generateICS({ calendarName: "Cadence", events: [event] });
@@ -666,7 +603,7 @@ describe("generateICS → parseICS round-trip", () => {
       uid: "task-3@cadence",
       summary: "Month crosser",
       startDate: "2026-01-30",
-      endDateExclusive: "2026-02-03", // due 2026-02-02
+      endDateExclusive: "2026-02-03",
       dtstamp,
     };
     const ics = generateICS({ calendarName: "Cadence", events: [event] });

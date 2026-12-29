@@ -7,44 +7,18 @@ Low-level table primitive with compound sub-components for semantic table markup
 
 ## Compound API
 
-| Component          | Element    | Purpose                                                        |
-| ------------------ | ---------- | -------------------------------------------------------------- |
+| Component          | Element             | Purpose                                                                                                    |
+| ------------------ | ------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `Table`            | `<div>` + `<table>` | Root wrapper. Provides density/striped context to children. Wraps a `<table>` inside a scrollable `<div>`. |
-| `Table.Head`       | `<thead>`  | Table head section.                                            |
-| `Table.Body`       | `<tbody>`  | Table body section.                                            |
-| `Table.Row`        | `<tr>`     | Table row with optional `selected` and striped styling.        |
-| `Table.HeaderCell` | `<th>`     | Header cell with optional sort indicator and keyboard support. |
-| `Table.Cell`       | `<td>`     | Data cell. Density padding applied via context.                |
+| `Table.Head`       | `<thead>`           | Table head section.                                                                                        |
+| `Table.Body`       | `<tbody>`           | Table body section.                                                                                        |
+| `Table.Row`        | `<tr>`              | Table row with optional `selected` and striped styling.                                                    |
+| `Table.HeaderCell` | `<th>`              | Header cell with optional sort indicator and keyboard support.                                             |
+| `Table.Cell`       | `<td>`              | Data cell. Density padding applied via context.                                                            |
 
 All sub-components must be used within a `<Table>` root (enforced via context).
 
-## Props
-
-### Table (root)
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `density` | `"dense" \| "comfortable" \| "spacious"` | `"comfortable"` | Controls cell padding and font size. |
-| `striped` | `boolean` | `false` | Alternates even row backgrounds. |
-| `stickyHeader` | `boolean` | `false` | Makes the header row stick to the top on scroll. |
-| `className` | `string` | -- | Additional CSS classes on the outer wrapper `<div>`. |
-
-### Table.Row
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `selected` | `boolean` | `false` | Applies accent-tinted background to indicate selection. |
-| `className` | `string` | -- | Additional CSS classes on the `<tr>`. |
-
-### Table.HeaderCell
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `sortDirection` | `"asc" \| "desc" \| false` | -- | Current sort state. Shows `ArrowUp`, `ArrowDown`, or `ArrowUpDown` icon. Omit for non-sortable columns. |
-| `onSort` | `() => void` | -- | Sort callback. When provided, the cell becomes clickable and keyboard-activatable. |
-| `className` | `string` | -- | Additional CSS classes on the `<th>`. |
-
-### Table.Head / Table.Body / Table.Cell
+## Behavior
 
 Standard `ComponentPropsWithRef` for their respective HTML elements (`<thead>`, `<tbody>`, `<td>`). Accept `className` for overrides.
 
@@ -52,11 +26,11 @@ Standard `ComponentPropsWithRef` for their respective HTML elements (`<thead>`, 
 
 Density controls padding and font size on both `Table.HeaderCell` and `Table.Cell`:
 
-| Density | Padding | Font Size |
-| --- | --- | --- |
-| `dense` | `4px 12px` | `--BodyText-2` |
+| Density       | Padding     | Font Size      |
+| ------------- | ----------- | -------------- |
+| `dense`       | `4px 12px`  | `--BodyText-2` |
 | `comfortable` | `10px 16px` | `--BodyText-1` |
-| `spacious` | `16px 16px` | `--BodyText-1` |
+| `spacious`    | `16px 16px` | `--BodyText-1` |
 
 ## Sorting
 
@@ -96,7 +70,7 @@ import { Table } from "@/web/components/ui/Table";
       <Table.Cell>alice@example.com</Table.Cell>
     </Table.Row>
   </Table.Body>
-</Table>
+</Table>;
 ```
 
 ### Dense + Striped
@@ -110,9 +84,18 @@ import { Table } from "@/web/components/ui/Table";
     </Table.Row>
   </Table.Head>
   <Table.Body>
-    <Table.Row><Table.Cell>1</Table.Cell><Table.Cell>100</Table.Cell></Table.Row>
-    <Table.Row><Table.Cell>2</Table.Cell><Table.Cell>200</Table.Cell></Table.Row>
-    <Table.Row><Table.Cell>3</Table.Cell><Table.Cell>300</Table.Cell></Table.Row>
+    <Table.Row>
+      <Table.Cell>1</Table.Cell>
+      <Table.Cell>100</Table.Cell>
+    </Table.Row>
+    <Table.Row>
+      <Table.Cell>2</Table.Cell>
+      <Table.Cell>200</Table.Cell>
+    </Table.Row>
+    <Table.Row>
+      <Table.Cell>3</Table.Cell>
+      <Table.Cell>300</Table.Cell>
+    </Table.Row>
   </Table.Body>
 </Table>
 ```
@@ -135,13 +118,11 @@ const [sort, setSort] = useState<{ key: string; dir: "asc" | "desc" } | null>(nu
     </Table.Row>
   </Table.Head>
   {/* ... */}
-</Table>
+</Table>;
 ```
 
 ### Sticky Header
 
 ```tsx
-<Table stickyHeader>
-  {/* Long scrollable table content */}
-</Table>
+<Table stickyHeader>{/* Long scrollable table content */}</Table>
 ```

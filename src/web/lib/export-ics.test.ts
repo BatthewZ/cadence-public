@@ -1,17 +1,7 @@
-/**
- * Tests for the client-side project calendar export.
- *
- * Why these matter: the export shares its generator (and these tests share a
- * parser) with the subscription feed, so a regression here usually means a
- * malformed calendar that desktop clients reject WHOLESALE — and the date
- * mapping (`.slice(0, 10)` + exclusive DTEND = due + 1 day) is exactly the
- * UTC off-by-one bug class this repo treats as highest-risk. The round-trip
- * suite pins generator and parser against each other: if either side's
- * exclusivity handling drifts by a day, the inclusive dates stop matching.
- */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { parseICS } from "@/shared/lib/ics-parse";
+import { taskFixture } from "@/web/test-fixtures";
 
 import {
   buildProjectICS,
@@ -24,11 +14,7 @@ import {
 const DTSTAMP = new Date("2026-06-12T08:00:00.000Z");
 
 function makeTask(overrides: Partial<ExportableTask> & { id: string }): ExportableTask {
-  return {
-    title: "Task",
-    completed: false,
-    ...overrides,
-  };
+  return taskFixture({ title: "Task", ...overrides });
 }
 
 describe("projectTasksToICSEvents", () => {
@@ -65,8 +51,6 @@ describe("projectTasksToICSEvents", () => {
   });
 
   it("maps a start-only task (no due date) to a single all-day event on the start day", () => {
-    // A task that begins on a day with no deadline is still scheduled work, so
-    // it lands on the calendar on its start date rather than being dropped.
     const events = projectTasksToICSEvents(
       [makeTask({ id: "t-start-only", startDate: "2026-03-10T00:00:00.000Z", dueDate: null })],
       DTSTAMP
@@ -163,8 +147,6 @@ describe("buildProjectICS round-trip through the shared parser", () => {
     expect(warnings).toHaveLength(0);
     expect(events).toHaveLength(2);
 
-    // The parser reverses the generator's exclusive DTEND, so inclusive
-    // bounds must come back EXACTLY — any drift is the classic ±1-day bug.
     expect(events[0]).toEqual({
       uid: "task-t1@cadence",
       summary: "Span task",
@@ -213,7 +195,6 @@ describe("downloadProjectICS", () => {
   function stubDownloadApis() {
     const createObjectURL = vi.fn<(blob: Blob) => string>(() => "blob:cadence-test");
     const revokeObjectURL = vi.fn<(url: string) => void>();
-    // jsdom has no object-URL implementation; define them on the URL global.
     Object.defineProperty(URL, "createObjectURL", {
       value: createObjectURL,
       writable: true,
@@ -224,7 +205,6 @@ describe("downloadProjectICS", () => {
       writable: true,
       configurable: true,
     });
-    // Block jsdom's "not implemented: navigation" on anchor click.
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
     return { createObjectURL, revokeObjectURL, click };
   }
@@ -251,7 +231,6 @@ describe("downloadProjectICS", () => {
     expect(text).toContain("BEGIN:VCALENDAR");
     expect(text).toContain("UID:task-t1@cadence");
 
-    // The object URL must be released — exports can be re-triggered freely.
     expect(revokeObjectURL).toHaveBeenCalledWith("blob:cadence-test");
   });
 

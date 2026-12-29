@@ -1,12 +1,3 @@
-/**
- * Renderer tests. These lock the two properties that matter most:
- *  1. The AST → React mapping produces the correct prose elements inside the
- *     `.md` container (so the typography scale in markdown.css applies).
- *  2. Link safety is enforced *by construction* — a disallowed protocol yields
- *     NO anchor at all, which is the XSS guarantee the whole pipeline rests on
- *     (swarm/plans/markdown.md §2). A regression here is a security regression,
- *     not a cosmetic one, which is why it is asserted explicitly.
- */
 import { render } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
@@ -24,7 +15,6 @@ describe("Markdown", () => {
     const heading = container.querySelector("h1");
     expect(heading).not.toBeNull();
     expect(heading?.textContent).toBe("Hello");
-    // The heading must live inside the prose container so the scoped scale wins.
     expect(root?.contains(heading)).toBe(true);
   });
 
@@ -73,9 +63,7 @@ describe("Markdown", () => {
 
   it("renders a javascript: link as plain text with NO anchor", () => {
     const { container } = render(<Markdown>{"[click](javascript:alert(1))"}</Markdown>);
-    // The dangerous protocol must produce nothing clickable.
     expect(container.querySelector("a")).toBeNull();
-    // ...but the label text is preserved as inline content.
     expect(container.textContent).toContain("click");
   });
 
@@ -101,7 +89,6 @@ describe("Markdown", () => {
     const code = pre?.querySelector("code");
     expect(pre).not.toBeNull();
     expect(code).not.toBeNull();
-    // The literal source survives: no <strong>, no inline <code> children.
     expect(code?.textContent).toBe(raw);
     expect(pre?.querySelector("strong")).toBeNull();
   });
@@ -110,7 +97,6 @@ describe("Markdown", () => {
     const { container } = render(<Markdown>{"a **bold** and _italic_ and `mono`"}</Markdown>);
     expect(container.querySelector("strong")?.textContent).toBe("bold");
     expect(container.querySelector("em")?.textContent).toBe("italic");
-    // Inline code is an inline <code>, distinct from a fenced <pre><code>.
     const inlineCode = container.querySelector("code");
     expect(inlineCode?.textContent).toBe("mono");
     expect(container.querySelector("pre")).toBeNull();
@@ -136,7 +122,6 @@ describe("Markdown", () => {
     const { container } = render(<Markdown>{"   \n  "}</Markdown>);
     const root = container.querySelector("div.md");
     expect(root).not.toBeNull();
-    // No block children were produced from blank input.
     expect(root?.children.length).toBe(0);
   });
 });

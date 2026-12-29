@@ -11,7 +11,6 @@ Animation and transition tuning knobs that control the **feel** of all motion ac
 | `--MOTION-DURATION-ENTER` | `300ms`       | `duration-motion-enter` | Mount/entrance animations       |
 | `--MOTION-DURATION-EXIT`  | `200ms`       | `duration-motion-exit`  | Unmount/exit animations         |
 | `--MOTION-DURATION-SHIFT` | `400ms`       | `duration-motion-shift` | Layout shift / morph animations |
-| `--MOTION-DURATION-PAGE`  | `350ms`       | `duration-motion-page`  | Cross-page transitions          |
 
 ### Easing
 
@@ -22,14 +21,8 @@ Animation and transition tuning knobs that control the **feel** of all motion ac
 | `--MOTION-EASE-SHIFT`   | `cubic-bezier(0.33, 1, 0.68, 1)`    | Layout shift easing          |
 | `--MOTION-EASE-BOUNCE`  | `cubic-bezier(0.34, 1.56, 0.64, 1)` | Playful overshoot            |
 
-### Distances and Scale
+### Distance
 
 | CSS Variable               | Default Value | Purpose                           |
 | -------------------------- | ------------- | --------------------------------- |
 | `--MOTION-DISTANCE-SM`     | `0.5rem`      | Small translate offset            |
-| `--MOTION-DISTANCE-MD`     | `1.25rem`     | Medium translate offset           |
-| `--MOTION-DISTANCE-LG`     | `2.5rem`      | Large translate offset            |
-| `--MOTION-STAGGER-DELAY`   | `50ms`        | Per-item delay in staggered lists |
-| `--MOTION-PARALLAX-RATE`   | `0.3`         | Default parallax speed ratio      |
-| `--MOTION-SCALE-HOVER`     | `1.05`        | Hover scale-up factor             |
-| `--MOTION-SCALE-PRESS`     | `0.97`        | Press scale-down factor           |

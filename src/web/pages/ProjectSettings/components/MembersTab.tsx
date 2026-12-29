@@ -2,10 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { UserCog, UserMinus } from "lucide-react";
 import { type FormEvent, useState } from "react";
 
+import type { ProjectMember } from "@/shared/types/api";
 import { type ProjectRole, ROLE_LABELS } from "@/shared/types/roles";
 import { Field, Label, Select } from "@/web/components/form";
 import { Row, Stack } from "@/web/components/layout";
-import { useOnlineOnly } from "@/web/components/sync/use-online-only";
+import { ListNotice } from "@/web/components/shell/LoadNotice";
+import { loadStatus, useOnlineOnly } from "@/web/components/sync/use-online-only";
 import {
   Alert,
   Avatar,
@@ -18,9 +20,10 @@ import {
   Text,
 } from "@/web/components/ui";
 import type { useToast } from "@/web/components/ui/ToastContext";
-import { type ProjectMember, type useProject } from "@/web/contexts/ProjectContext";
+import { type useProject } from "@/web/contexts/ProjectContext";
 import { api } from "@/web/lib/api/client";
 import { useSession } from "@/web/lib/auth/auth-client";
+import { projectMembersQuery, workspaceMembersQuery } from "@/web/lib/queries";
 import { queryKeys } from "@/web/lib/query-keys";
 import { getRoleBadgeVariant } from "@/web/util/role-display";
 
@@ -46,51 +49,26 @@ export function MembersTab({
   const [newRole, setNewRole] = useState<ProjectRole>("member");
   const onlineOnly = useOnlineOnly();
 
-  // Used only to hide "Change Role" on the viewer's own row, mirroring the
-  // server's refusal to let anyone re-role themselves (see `updateMemberRole`
-  // in `projects.handlers.ts` for why that refusal exists). An affordance, not
-  // an authority: the endpoint enforces it regardless of what this renders.
   const { data: session } = useSession();
   const currentUserId = session?.user?.id;
 
   const workspaceId = project?.workspaceId ?? "";
-  const { data: workspaceMembersData } = useQuery({
-    queryKey: queryKeys.workspaces.members(workspaceId),
-    queryFn: () =>
-      api.get<{ members: { userId: string; user: { name: string; email: string } }[] }>(
-        `/api/workspaces/${workspaceId}/members`
-      ),
+  const workspaceMembersList = useQuery({
+    ...workspaceMembersQuery(workspaceId),
     enabled: !!workspaceId,
   });
-  const workspaceMembers = (workspaceMembersData?.members ?? []).map((m) => ({
+  const workspaceMembers = (workspaceMembersList.data?.members ?? []).map((m) => ({
     userId: m.userId,
     name: m.user.name,
     email: m.user.email,
   }));
 
-  // Fetch project members from the dedicated endpoint
-  interface ProjectMemberApiResponse {
-    id: string;
-    userId: string;
-    role: string;
-    addedAt: string;
-    user: { id: string; name: string; email: string; image?: string | null };
-  }
-  const { data: projectMembersData } = useQuery({
-    queryKey: queryKeys.projects.members(projectId),
-    queryFn: () =>
-      api.get<{ members: ProjectMemberApiResponse[] }>(`/api/projects/${projectId}/members`),
+  const projectMembersList = useQuery({
+    ...projectMembersQuery(projectId),
     enabled: !!projectId,
   });
-  const members: ProjectMember[] = (projectMembersData?.members ?? []).map((m) => ({
-    id: m.id,
-    userId: m.userId,
-    name: m.user.name,
-    email: m.user.email,
-    image: m.user.image,
-    role: m.role as ProjectMember["role"],
-    joinedAt: m.addedAt,
-  }));
+  const members = projectMembersList.data?.members ?? [];
+  const membersStatus = loadStatus(projectMembersList);
 
   const qc = useQueryClient();
   const {
@@ -118,11 +96,6 @@ export function MembersTab({
       void qc.invalidateQueries({ queryKey: queryKeys.projects.members(projectId) });
     },
   });
-  // Surfaced in the dialog rather than as a toast, because every way this can
-  // fail is a statement about the choice still on screen — a 403 for re-roling
-  // yourself, a 404 for a member removed underneath you, or the 409 the server
-  // raises when the row moved while the dialog was open. A toast would dismiss
-  // the reason while leaving the stale form up.
   const roleError = roleErrorObj?.message ?? null;
 
   const columns: ColumnDef<ProjectMember>[] = [
@@ -131,9 +104,9 @@ export function MembersTab({
       header: "Member",
       render: (row) => (
         <Row gap="r5" align="center">
-          <Avatar src={row.image} name={row.name} size="sm" />
+          <Avatar src={row.user.image} name={row.user.name} size="sm" />
           <Text variant="body-2" weight="semibold">
-            {row.name}
+            {row.user.name}
           </Text>
         </Row>
       ),
@@ -143,7 +116,7 @@ export function MembersTab({
       header: "Email",
       render: (row) => (
         <Text variant="body-2" color="secondary">
-          {row.email}
+          {row.user.email}
         </Text>
       ),
     },
@@ -155,11 +128,11 @@ export function MembersTab({
       ),
     },
     {
-      key: "joinedAt",
+      key: "addedAt",
       header: "Joined",
       render: (row) => (
         <Text variant="body-3" color="muted">
-          {new Date(row.joinedAt).toLocaleDateString()}
+          {new Date(row.addedAt).toLocaleDateString()}
         </Text>
       ),
     },
@@ -169,18 +142,8 @@ export function MembersTab({
       width: 48,
       align: "right",
       render: (row) => {
-        // Hidden on your own row only. Every other project member is
-        // re-rollable by any project admin — projects have no rank hierarchy,
-        // deliberately, so this is the whole of the client-side rule (see
-        // `updateMemberRole` in `projects.handlers.ts`).
         const showChangeRole = row.userId !== currentUserId;
 
-        // `DropdownMenu.Item.index` is the item's slot in this menu's
-        // `listRef`, which drives arrow-key roving focus and typeahead, so it
-        // must be 0-based and gapless per menu. Counting only the items
-        // actually rendered keeps that true now that "Change Role" can be
-        // absent — a hardcoded `1` would leave a hole at slot 0 on the
-        // viewer's own row and open keyboard navigation onto a null element.
         const removeIndex = showChangeRole ? 1 : 0;
 
         return (
@@ -189,7 +152,7 @@ export function MembersTab({
               <Button
                 variant="ghost"
                 size="sm"
-                aria-label={`Actions for ${row.name}`}
+                aria-label={`Actions for ${row.user.name}`}
                 disabled={onlineOnly.disabled}
                 title={onlineOnly.title}
               >
@@ -233,21 +196,10 @@ export function MembersTab({
       setAddRole("member");
       refetch();
     } catch {
-      // error is captured by the mutation state
+      // the mutation holds the error, and the form shows it.
     }
   }
 
-  /**
-   * Open the role dialog on `member`, pre-selected to the role they already
-   * hold.
-   *
-   * Pre-selecting the current role is what makes the picker readable — it shows
-   * where the member is now, so the admin is choosing a destination rather than
-   * re-stating the whole assignment from a blank field. `resetRoleError` clears
-   * any error left by a previous attempt; without it, a failed change on one
-   * member greets the next member's dialog with a stale red alert about someone
-   * else.
-   */
   function openRoleDialog(member: ProjectMember) {
     resetRoleError();
     setRoleMember(member);
@@ -259,16 +211,12 @@ export function MembersTab({
 
     try {
       await updateMemberRole({ userId: roleMember.userId, role: newRole });
-      // "…'s role is now Viewer", not "…is now viewer": the possessive avoids
-      // the a/an article problem across "admin" and the other two, and keeping
-      // the label's own casing matches the badge the row now shows.
-      toast(`${roleMember.name}'s role is now ${ROLE_LABELS[newRole]}.`, {
+      toast(`${roleMember.user.name}'s role is now ${ROLE_LABELS[newRole]}.`, {
         variant: "success",
       });
       setRoleMember(null);
     } catch {
-      // Left open on purpose: `roleError` renders the server's reason inside
-      // the dialog, next to the selection that has to change.
+      // the mutation holds the error, and the form shows it.
     }
   }
 
@@ -282,7 +230,6 @@ export function MembersTab({
     }
   }
 
-  // Filter out members already in the project
   const existingUserIds = new Set(members.map((m) => m.userId));
   const availableMembers = workspaceMembers.filter((m) => !existingUserIds.has(m.userId));
 
@@ -290,7 +237,8 @@ export function MembersTab({
     <>
       <Row justify="between" align="center">
         <Text variant="body-2" color="secondary">
-          {members.length} {members.length === 1 ? "member" : "members"}
+          {membersStatus === "ready" &&
+            `${members.length} ${members.length === 1 ? "member" : "members"}`}
         </Text>
         <Button
           variant="primary"
@@ -303,7 +251,19 @@ export function MembersTab({
         </Button>
       </Row>
 
-      <DataTable data={members} columns={columns} rowKey={(row) => row.id} loading={!project} />
+      <ListNotice
+        what="Members"
+        status={membersStatus}
+        retry={() => void projectMembersList.refetch()}
+      />
+      {(membersStatus === "ready" || membersStatus === "loading") && (
+        <DataTable
+          data={members}
+          columns={columns}
+          rowKey={(row) => row.id}
+          loading={membersStatus === "loading"}
+        />
+      )}
 
       <ChangeRoleDialog
         open={roleMember !== null}
@@ -335,6 +295,11 @@ export function MembersTab({
                   </option>
                 ))}
               </Select>
+              <ListNotice
+                what="Workspace members"
+                status={loadStatus(workspaceMembersList)}
+                retry={() => void workspaceMembersList.refetch()}
+              />
             </Field>
 
             <ProjectRoleField id="add-proj-role" value={addRole} onChange={setAddRole} />

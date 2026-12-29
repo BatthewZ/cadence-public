@@ -3,10 +3,6 @@ import { type ComponentPropsWithRef, forwardRef } from "react";
 import { usePrefersReducedMotion } from "@/web/hooks/use-reduced-motion";
 import { cn } from "@/web/util/style/style";
 
-/* ------------------------------------------------------------------ */
-/*  ProgressBar (root)                                                 */
-/* ------------------------------------------------------------------ */
-
 type ProgressBarRootProps = {
   value: number;
   max?: number;
@@ -79,10 +75,6 @@ const ProgressBarRoot = forwardRef<HTMLDivElement, ProgressBarRootProps>(functio
   );
 });
 
-/* ------------------------------------------------------------------ */
-/*  ProgressBar.Label                                                  */
-/* ------------------------------------------------------------------ */
-
 type ProgressBarLabelProps = ComponentPropsWithRef<"span">;
 
 const ProgressBarLabel = forwardRef<HTMLSpanElement, ProgressBarLabelProps>(
@@ -91,10 +83,6 @@ const ProgressBarLabel = forwardRef<HTMLSpanElement, ProgressBarLabelProps>(
   }
 );
 
-/* ------------------------------------------------------------------ */
-/*  ProgressBar.Value                                                  */
-/* ------------------------------------------------------------------ */
-
 type ProgressBarValueProps = ComponentPropsWithRef<"span">;
 
 const ProgressBarValue = forwardRef<HTMLSpanElement, ProgressBarValueProps>(
@@ -102,10 +90,6 @@ const ProgressBarValue = forwardRef<HTMLSpanElement, ProgressBarValueProps>(
     return <span ref={ref} className={cn("progress-bar__value", className)} {...props} />;
   }
 );
-
-/* ------------------------------------------------------------------ */
-/*  Compound export                                                    */
-/* ------------------------------------------------------------------ */
 
 export const ProgressBar = Object.assign(ProgressBarRoot, {
   Label: ProgressBarLabel,

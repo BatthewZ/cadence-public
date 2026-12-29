@@ -1,25 +1,9 @@
-/**
- * Component tests for the .ics import dialog.
- *
- * Why these matter: this dialog is the ONLY place the client-side parse →
- * preview → POST mapping is wired together, and the mapping carries the
- * date-model contract the import schema enforces server-side — single-day
- * events must send `dueDate` ONLY (startDate exists solely to open a range),
- * multi-day events send both inclusive bounds, and the ICS `UID` becomes
- * `sourceUid` (the re-import dedupe key). A drift here would either 400 the
- * whole batch or quietly import every event a day long/short. The 500-item
- * cap test pins the client-side mirror of `importTasksSchema.max(500)`:
- * without it the endpoint rejects the entire request instead of truncating.
- */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeAll, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 
-import type { TaskGroup } from "@/web/contexts/ProjectContext";
-
-// ---------------------------------------------------------------------------
-// Mocks — declared before the dynamic import of the component under test
-// ---------------------------------------------------------------------------
+import type { TaskGroup } from "@/shared/types/api";
+import { taskGroupFixture } from "@/web/test-fixtures";
 
 const mockToast = vi.fn();
 
@@ -29,11 +13,6 @@ vi.mock("@/web/components/ui/ToastContext", () => ({
 
 const mockRefetchTasks = vi.fn();
 
-/**
- * Deliberately OUT of position order: the dialog must default its group
- * select to the first group by fractional-index position (the left-most
- * board column), not to array order.
- */
 let mockTaskGroups: TaskGroup[] = [];
 
 vi.mock("@/web/contexts/ProjectContext", () => ({
@@ -47,45 +26,19 @@ vi.mock("@/web/contexts/ProjectContext", () => ({
     refetchTasks: mockRefetchTasks,
     refetchTaskGroups: vi.fn(),
     refetch: vi.fn(),
-    updateProject: vi.fn(),
-    updateTask: vi.fn(),
     removeTask: vi.fn(),
     addTask: vi.fn(),
-    updateTaskGroup: vi.fn(),
-    removeTaskGroup: vi.fn(),
-    addTaskGroup: vi.fn(),
   }),
 }));
 
-vi.mock("@/web/lib/api/client", () => {
-  class ApiError extends Error {
-    constructor(
-      public status: number,
-      message: string
-    ) {
-      super(message);
-      this.name = "ApiError";
-    }
-  }
-  return {
-    ApiError,
-    api: Object.assign(vi.fn(), {
-      get: vi.fn(),
-      post: vi.fn(),
-      put: vi.fn(),
-      patch: vi.fn(),
-      delete: vi.fn(),
-    }),
-  };
-});
+vi.mock("@/web/lib/api/client", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/web/lib/api/client")>()),
+  api: Object.assign(vi.fn(), { post: vi.fn() }),
+}));
 
 import { api, ApiError } from "@/web/lib/api/client";
 
 const mockPost = api.post as Mock<(path: string, body: unknown) => Promise<unknown>>;
-
-// ---------------------------------------------------------------------------
-// jsdom polyfill: HTMLDialogElement.showModal / close (same as Dialog tests)
-// ---------------------------------------------------------------------------
 
 beforeAll(() => {
   if (!HTMLDialogElement.prototype.showModal) {
@@ -100,29 +53,16 @@ beforeAll(() => {
   }
 });
 
-// ---------------------------------------------------------------------------
-// Dynamic import so mocks are established first
-// ---------------------------------------------------------------------------
-
 const { ImportIcsDialog, MAX_IMPORT_FILE_BYTES } = await import("./ImportIcsDialog");
 
-// ---------------------------------------------------------------------------
-// Fixtures
-// ---------------------------------------------------------------------------
-
 function makeGroup(overrides: Partial<TaskGroup> & { id: string; position: string }): TaskGroup {
-  return { name: overrides.id, isCompletionGroup: false, ...overrides };
+  return taskGroupFixture({ name: overrides.id, ...overrides });
 }
 
 function makeIcs(body: string): string {
   return `BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//Test//EN\n${body}END:VCALENDAR\n`;
 }
 
-/**
- * One single-day event (with UID), one multi-day span (no UID, with
- * description), one date-less event (with UID) — together they cover every
- * branch of the event → import-item mapping.
- */
 const SAMPLE_ICS = makeIcs(
   [
     "BEGIN:VEVENT",
@@ -148,7 +88,6 @@ const SAMPLE_ICS = makeIcs(
   ].join("\n")
 );
 
-/** SAMPLE_ICS plus one VEVENT with an impossible DTSTART → 1 parser warning. */
 const ICS_WITH_BROKEN_EVENT = makeIcs(
   [
     "BEGIN:VEVENT",
@@ -169,12 +108,6 @@ function icsFile(content: string, name = "calendar.ics"): File {
   return new File([content], name, { type: "text/calendar" });
 }
 
-/**
- * Selects a file through the hidden input with `fireEvent.change` rather
- * than `userEvent.upload`: upload() clicks the input, the click bubbles to
- * FileUpload's wrapper (whose onClick re-clicks the input), and jsdom has no
- * user-activation gate to break that recursion.
- */
 function selectFile(file: File) {
   const input = document.querySelector('input[type="file"]') as HTMLInputElement;
   fireEvent.change(input, { target: { files: [file] } });
@@ -195,10 +128,6 @@ beforeEach(() => {
   mockPost.mockResolvedValue({ created: 3, skipped: 0, total: 3 });
 });
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 describe("ImportIcsDialog", () => {
   it("previews a valid file: count, rows with date ranges, dedupe helper copy", async () => {
     renderDialog();
@@ -207,7 +136,6 @@ describe("ImportIcsDialog", () => {
     expect(await screen.findByText(/3 events found in/)).toBeInTheDocument();
     expect(screen.getByText("calendar.ics")).toBeInTheDocument();
 
-    // Rows: title + UTC-safe date range (single day, span, no date).
     expect(screen.getByText("Single day event")).toBeInTheDocument();
     expect(screen.getByText("Mar 10, 2026")).toBeInTheDocument();
     expect(screen.getByText("Multi day event")).toBeInTheDocument();
@@ -215,10 +143,8 @@ describe("ImportIcsDialog", () => {
     expect(screen.getByText("Undated event")).toBeInTheDocument();
     expect(screen.getByText("No date")).toBeInTheDocument();
 
-    // The no-UID dedupe caveat is stated up front.
     expect(screen.getByText(/Events without an ID are\s+always created again/)).toBeInTheDocument();
 
-    // No warnings → no "couldn't be read" alert.
     expect(screen.queryByText(/couldn't\s+be read/)).not.toBeInTheDocument();
   });
 
@@ -226,14 +152,8 @@ describe("ImportIcsDialog", () => {
     renderDialog();
     selectFile(icsFile(SAMPLE_ICS));
 
-    // Matcher-based assertions (repo precedent: Select.test.tsx) sidestep the
-    // tests project's conflicting DOM typings — a non-lib.dom HTMLElement is
-    // in scope there, so neither `as HTMLSelectElement` nor the
-    // testing-library generic typechecks. jest-dom's toHaveValue reads the
-    // select's value without any type narrowing.
     const select = await screen.findByLabelText("Add tasks to");
     expect(select).toHaveValue("g-todo");
-    // All groups offered, in position order.
     const options = Array.from(select.querySelectorAll("option")).map((o) => o.value);
     expect(options).toEqual(["g-todo", "g-doing", "g-done"]);
   });
@@ -309,11 +229,9 @@ describe("ImportIcsDialog", () => {
     expect(
       await screen.findByText(/This file doesn't contain any readable events/)
     ).toBeInTheDocument();
-    // Not a dead end: the dropzone is still there and no Import button appeared.
     expect(screen.getByRole("button", { name: "Upload file" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Import/ })).not.toBeInTheDocument();
 
-    // Recover by picking a valid file.
     selectFile(icsFile(SAMPLE_ICS));
     expect(await screen.findByText(/3 events found in/)).toBeInTheDocument();
   });
@@ -380,7 +298,6 @@ describe("ImportIcsDialog", () => {
     await waitFor(() => {
       expect(mockToast).toHaveBeenCalledWith("Forbidden", { variant: "error" });
     });
-    // Preview still mounted for retry; nothing refetched or closed.
     expect(screen.getByText(/3 events found in/)).toBeInTheDocument();
     expect(mockRefetchTasks).not.toHaveBeenCalled();
     expect(onClose).not.toHaveBeenCalled();

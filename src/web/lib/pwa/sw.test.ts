@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 type Listener = () => void;
 
 const fake = vi.hoisted(() => ({
-  /** What `register()` resolves with; null = it rejects (a private window). */
   registration: null as ServiceWorkerRegistration | null,
   instances: [] as {
     listeners: Map<string, Listener[]>;
@@ -56,7 +55,6 @@ afterEach(() => {
   Reflect.deleteProperty(navigator, "serviceWorker");
 });
 
-/** A registration whose deploys are driven by hand: `deploy()` installs a worker that waits. */
 class FakeRegistration extends EventTarget {
   active: object | null = {};
   installing: (EventTarget & { state: string }) | null = null;
@@ -81,7 +79,6 @@ describe("service worker update", () => {
     sw.registerServiceWorker();
     await vi.waitFor(() => expect(sw.updateReady.get()).toBe(false));
     await Promise.resolve();
-    // Workbox reports the first deploy, then stops listening for `updatefound`.
     await reg.deploy();
     fake.instances[0].emit("waiting");
     expect(sw.updateReady.get()).toBe(true);
@@ -127,7 +124,7 @@ describe("service worker update", () => {
     sw.registerServiceWorker();
     const wb = fake.instances[0];
     wb.emit("waiting");
-    wb.emit("controlling"); // the other tab's skipWaiting handed this page over
+    wb.emit("controlling");
     sw.applyUpdate();
     expect(reload).toHaveBeenCalledTimes(1);
     expect(wb.messageSkipWaiting).not.toHaveBeenCalled();
@@ -137,8 +134,8 @@ describe("service worker update", () => {
     const sw = await import("./sw");
     sw.registerServiceWorker();
     const wb = fake.instances[0];
-    wb.emit("controlling"); // first visit: clientsClaim takes the page
-    wb.emit("waiting"); // later, a new version waits
+    wb.emit("controlling");
+    wb.emit("waiting");
     sw.applyUpdate();
     expect(wb.messageSkipWaiting).toHaveBeenCalledTimes(1);
     expect(reload).not.toHaveBeenCalled();

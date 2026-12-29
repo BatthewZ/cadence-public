@@ -1,19 +1,6 @@
 import type { QueryKey } from "@tanstack/react-query";
 
-/**
- * Which cached server reads are saved to this device for offline use: what the board, list,
- * timeline, calendar, task detail and dashboards need to render. Left out on purpose: search,
- * activity feeds, notifications, webhooks, API tokens, invitations and the calendar-feed status
- * (a capability's metadata) — those are online-only screens, or data a device shouldn't keep.
- */
-const WORKSPACE_CHILDREN = new Set([
-  "members",
-  "projects",
-  "labels",
-  "task-groups",
-  "dashboard",
-  "teams",
-]);
+const WORKSPACE_CHILDREN = new Set(["members", "projects", "labels", "task-groups", "dashboard"]);
 const PROJECT_CHILDREN = new Set([
   "members",
   "task-groups",
@@ -47,5 +34,4 @@ export function isOfflineQueryKey(key: QueryKey): boolean {
   }
 }
 
-/** Query-key prefixes whose entries may be saved; they get a long `gcTime` so restored entries outlive a session. */
 export const OFFLINE_QUERY_ROOTS = ["workspaces", "projects", "tasks", "legal", "config"] as const;

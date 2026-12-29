@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import type { LoggablePath } from "../log-path";
 import { NoopSink } from "./noop";
 import type {
   CronRunEvent,
@@ -10,16 +11,12 @@ import type {
 } from "./types";
 
 describe("NoopSink", () => {
-  // ---------------------------------------------------------------------------
-  // track() — must silently accept every event variant without throwing
-  // ---------------------------------------------------------------------------
-
   it("accepts an http_request event without throwing", () => {
     const sink = new NoopSink();
     const event: HttpRequestEvent = {
       type: "http_request",
       method: "GET",
-      path: "/api/projects",
+      path: "/api/projects" as LoggablePath,
       status: 200,
       durationMs: 42,
       requestId: "req-1",
@@ -34,7 +31,7 @@ describe("NoopSink", () => {
     const event: HttpRequestEvent = {
       type: "http_request",
       method: "POST",
-      path: "/api/tasks",
+      path: "/api/tasks" as LoggablePath,
       status: 401,
       durationMs: 5,
       requestId: "req-2",
@@ -99,25 +96,17 @@ describe("NoopSink", () => {
     expect(() => sink.track(event)).not.toThrow();
   });
 
-  // ---------------------------------------------------------------------------
-  // flush() — must resolve without error
-  // ---------------------------------------------------------------------------
-
   it("flush() resolves without error", async () => {
     const sink = new NoopSink();
     await expect(sink.flush()).resolves.toBeUndefined();
   });
-
-  // ---------------------------------------------------------------------------
-  // General contract
-  // ---------------------------------------------------------------------------
 
   it("returns undefined from track()", () => {
     const sink = new NoopSink();
     const result = sink.track({
       type: "http_request",
       method: "GET",
-      path: "/",
+      path: "/" as LoggablePath,
       status: 200,
       durationMs: 1,
       requestId: "req-0",

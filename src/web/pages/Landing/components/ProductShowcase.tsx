@@ -83,7 +83,6 @@ function ProductShowcase() {
               <div className="landing-showcase-glow" />
 
               <div className="landing-showcase-board rounded-xl border border-border-default bg-surface-0 shadow-lg">
-                {/* Mock toolbar */}
                 <div className="flex items-center justify-between border-b border-border-default px-4 py-3">
                   <div className="flex items-center gap-3">
                     <span className="text-sm font-semibold text-fg-primary">Website Redesign</span>
@@ -106,7 +105,6 @@ function ProductShowcase() {
                   </div>
                 </div>
 
-                {/* Mock columns */}
                 <div className="grid grid-cols-1 gap-4 p-4 sm:grid-cols-3">
                   {MOCK_COLUMNS.map((col) => (
                     <div key={col.title} className="min-w-0">

@@ -1,19 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for API-token attribution on the dashboard activity
- * feeds (project + workspace) and for what token deletion does to them.
- *
- * The activity feed UI renders "<User> (via <TokenName>)" purely from the
- * `tokenName` field returned by these handlers' JOINs. A regression that
- * drops the JOIN or selects the wrong column breaks the integration-
- * attribution affordance silently — the UI just shows the plain user name
- * with no error.
- *
- * The "(via deleted token)" branch — where `apiTokenId` is set but the
- * token row is gone — is covered by the pure UI-helper test in
- * `src/web/util/activity.test.ts`, because SQLite enforces the FK on
- * insert and won't let us seed an orphan row from the integration layer.
- */
 
 import { eq } from "drizzle-orm";
 import { Hono } from "hono";
@@ -87,9 +72,6 @@ beforeAll(async () => {
     createdAt: new Date(),
   });
 
-  // Two FK-valid activity rows:
-  //   - tok-attributed (token exists)  → tokenName = "My Slackbot"
-  //   - cookie-auth (no apiTokenId)    → tokenName = null, apiTokenId = null
   await db.insert(taskActivity).values([
     {
       id: "act-via-token",

@@ -1,14 +1,6 @@
-/**
- * Unit tests for the Unsplash service helpers.
- *
- * These tests intentionally exercise the pure pieces (URL normalisation,
- * payload shape) and the critical swallowing guarantee of `trackDownload`.
- * Integration behaviour (auth, rate limit, route plumbing) is covered in
- * `src/api/routes/unsplash/unsplash.test.ts`.
- */
-
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { unsplashCoverPayloadSchema } from "../../shared/schemas/unsplash";
 import type { AppBindings } from "../env";
 import {
   appendUtm,
@@ -50,7 +42,6 @@ describe("appendUtm", () => {
     const result = appendUtm("https://unsplash.com/@alice", "cadence");
     expect(result).toContain("utm_source=cadence");
     expect(result).toContain("utm_medium=referral");
-    // Must use `?` when there are no existing params.
     expect(result.startsWith("https://unsplash.com/@alice?")).toBe(true);
   });
 
@@ -59,7 +50,6 @@ describe("appendUtm", () => {
     expect(result).toContain("ixid=deadbeef");
     expect(result).toContain("utm_source=cadence");
     expect(result).toContain("utm_medium=referral");
-    // There must be exactly one `?` separator.
     expect(result.match(/\?/g)?.length).toBe(1);
   });
 
@@ -101,6 +91,13 @@ describe("toCoverPayload", () => {
     };
     const payload = toCoverPayload(photo, "cadence");
     expect(payload.description).toBe("alt text");
+  });
+
+  it("shortens a long description to one the cover endpoints accept", () => {
+    const photo = { ...rawPhoto, description: "a".repeat(498) + "🌄 and more" };
+    const payload = toCoverPayload(photo, "cadence");
+
+    expect(unsplashCoverPayloadSchema.parse(payload).description).toBe("a".repeat(498) + "…");
   });
 
   it("preserves nulls for missing optional fields", () => {

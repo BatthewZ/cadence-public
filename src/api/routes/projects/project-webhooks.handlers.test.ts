@@ -1,17 +1,9 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for project-scoped webhook handlers.
- *
- * These tests verify that webhooks can be managed through project-scoped
- * endpoints (POST/GET/PATCH/DELETE /projects/:projectId/webhooks), ensuring
- * project admins can manage webhooks without workspace-level permissions.
- */
 import { Hono } from "hono";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { createWebhookSchema, updateWebhookSchema } from "../../../shared/schemas/webhook";
 import type { AppEnv } from "../../env";
-import { validateBody } from "../../middleware/validate";
+import { MAX_WEBHOOKS_PER_WORKSPACE } from "../../lib/webhooks";
 import {
   createTestD1,
   fakeAuth,
@@ -21,15 +13,11 @@ import {
   seedUser,
   seedWebhook,
   seedWorkspace,
+  seedWorkspaceMember,
   TEST_USER,
+  TEST_USER_2,
 } from "../../test-utils";
-import {
-  createProjectWebhook,
-  deleteProjectWebhook,
-  getProjectWebhook,
-  listProjectWebhooks,
-  updateProjectWebhook,
-} from "./project-webhooks.handlers";
+import projectRoutes from "./projects.routes";
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -43,56 +31,24 @@ beforeAll(async () => {
   await seedUser(d1);
   workspaceId = await seedWorkspace(d1, TEST_USER.id);
   projectId = await seedProject(d1, workspaceId, { name: "Webhook Test Project" });
-  await seedProjectMember(d1, projectId, TEST_USER.id, "admin");
+  await seedUser(d1, TEST_USER_2);
+  await seedWorkspaceMember(d1, workspaceId, TEST_USER_2.id, "member");
+  await seedProjectMember(d1, projectId, TEST_USER_2.id, "admin");
 });
 
 afterAll(async () => {
   await dispose();
 });
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
 function buildApp() {
   const app = new Hono<AppEnv>();
-  app.use(
-    "/*",
-    fakeAuth(d1, TEST_USER, {
-      workspaceMembership: { id: "wm-proj-wh", role: "owner" },
-    })
-  );
-  // Simulates requireProjectRole middleware by setting currentProject
-  app.use("/*", async (c, next) => {
-    c.set("currentProject", { id: projectId, workspaceId });
-    c.set("projectAccess", { role: "admin", source: "project" });
-    await next();
-  });
-
-  app.get("/projects/:projectId/webhooks", listProjectWebhooks);
-  app.post(
-    "/projects/:projectId/webhooks",
-    validateBody(createWebhookSchema),
-    createProjectWebhook
-  );
-  app.get("/projects/:projectId/webhooks/:webhookId", getProjectWebhook);
-  app.patch(
-    "/projects/:projectId/webhooks/:webhookId",
-    validateBody(updateWebhookSchema),
-    updateProjectWebhook
-  );
-  app.delete("/projects/:projectId/webhooks/:webhookId", deleteProjectWebhook);
-
+  app.use("/*", fakeAuth(d1, TEST_USER_2));
+  app.route("/", projectRoutes);
   return app;
 }
 
-// ---------------------------------------------------------------------------
-// listProjectWebhooks
-// ---------------------------------------------------------------------------
-
 describe("listProjectWebhooks", () => {
   it("returns only webhooks scoped to the project", async () => {
-    // Seed a project-scoped webhook and a workspace-scoped one
     await seedWebhook(d1, workspaceId, {
       id: "proj-wh-list-1",
       name: "Project Hook",
@@ -131,10 +87,6 @@ describe("listProjectWebhooks", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// createProjectWebhook
-// ---------------------------------------------------------------------------
-
 describe("createProjectWebhook", () => {
   it("creates a webhook scoped to the project and returns 201 with secret", async () => {
     const app = buildApp();
@@ -167,10 +119,6 @@ describe("createProjectWebhook", () => {
     expect(res.status).toBe(400);
   });
 });
-
-// ---------------------------------------------------------------------------
-// getProjectWebhook
-// ---------------------------------------------------------------------------
 
 describe("getProjectWebhook", () => {
   it("returns webhook detail with deliveries", async () => {
@@ -210,10 +158,6 @@ describe("getProjectWebhook", () => {
     expect(res.status).toBe(404);
   });
 });
-
-// ---------------------------------------------------------------------------
-// updateProjectWebhook
-// ---------------------------------------------------------------------------
 
 describe("updateProjectWebhook", () => {
   it("updates webhook fields", async () => {
@@ -257,10 +201,6 @@ describe("updateProjectWebhook", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// deleteProjectWebhook
-// ---------------------------------------------------------------------------
-
 describe("deleteProjectWebhook", () => {
   it("deletes the webhook and returns 204", async () => {
     const hook = await seedWebhook(d1, workspaceId, {
@@ -277,7 +217,6 @@ describe("deleteProjectWebhook", () => {
 
     expect(res.status).toBe(204);
 
-    // Verify it's gone
     const check = await d1.prepare("SELECT id FROM webhook WHERE id = ?").bind(hook.id).first();
     expect(check).toBeNull();
   });
@@ -297,5 +236,150 @@ describe("deleteProjectWebhook", () => {
     );
 
     expect(res.status).toBe(404);
+  });
+});
+
+describe("testProjectWebhook", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it("sends the project in the test payload", async () => {
+    const hook = await seedWebhook(d1, workspaceId, { name: "Test Hook", projectId });
+    const send = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response("OK", { status: 200 }));
+
+    const res = await buildApp().request(
+      jsonRequest("POST", `/projects/${projectId}/webhooks/${hook.id}/test`)
+    );
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      delivery: { success: true, statusCode: 200, response: "OK" },
+    });
+    expect(JSON.parse(send.mock.calls[0][1]!.body as string)).toMatchObject({
+      event: "webhook.test",
+      workspace: { id: workspaceId },
+      project: { id: projectId },
+    });
+  });
+});
+
+describe("what a project admin can reach", () => {
+  const readRow = (id: string) =>
+    d1.prepare("SELECT * FROM webhook WHERE id = ?").bind(id).first<Record<string, unknown>>();
+
+  const requests = [
+    ["GET", "", undefined],
+    ["PATCH", "", { name: "Taken over", regenerateSecret: true }],
+    ["DELETE", "", undefined],
+    ["POST", "/test", undefined],
+  ] as const;
+
+  it.each(requests)(
+    "answers 404 to %s%s on a sibling project's or a workspace-wide webhook and leaves it alone",
+    async (method, suffix, body) => {
+      const sibling = await seedProject(d1, workspaceId, { name: "Sibling" });
+      const outside = [
+        await seedWebhook(d1, workspaceId, { name: "Sibling hook", projectId: sibling }),
+        await seedWebhook(d1, workspaceId, { name: "Workspace hook" }),
+      ];
+      const send = vi.spyOn(globalThis, "fetch");
+
+      for (const { id } of outside) {
+        const before = await readRow(id);
+        const res = await buildApp().request(
+          jsonRequest(method, `/projects/${projectId}/webhooks/${id}${suffix}`, body)
+        );
+        expect(res.status).toBe(404);
+        expect(await res.json()).toMatchObject({ error: "Webhook not found" });
+        expect(await readRow(id)).toEqual(before);
+        await d1.prepare("DELETE FROM webhook WHERE id = ?").bind(id).run();
+      }
+
+      expect(send).not.toHaveBeenCalled();
+      send.mockRestore();
+    }
+  );
+
+  it("keeps a webhook in the project whatever projectId the body names", async () => {
+    const sibling = crypto.randomUUID();
+    await seedProject(d1, workspaceId, { id: sibling, name: "Named in the body" });
+
+    const createdRes = await buildApp().request(
+      jsonRequest("POST", `/projects/${projectId}/webhooks`, {
+        name: "Stays here",
+        url: "https://example.com/hook",
+        events: ["task.created"],
+        projectId: sibling,
+      })
+    );
+    expect(createdRes.status).toBe(201);
+    const { webhook } = await createdRes.json<{ webhook: { id: string; projectId: string } }>();
+    expect(webhook.projectId).toBe(projectId);
+
+    for (const target of [sibling, null]) {
+      const res = await buildApp().request(
+        jsonRequest("PATCH", `/projects/${projectId}/webhooks/${webhook.id}`, { projectId: target })
+      );
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({ webhook: { projectId } });
+    }
+  });
+});
+
+describe("rules shared with workspace webhooks", () => {
+  it("refuses a private address on create and on update", async () => {
+    const hook = await seedWebhook(d1, workspaceId, { name: "Safe URL", projectId });
+    const url = "https://192.168.1.1/webhook";
+
+    const created = await buildApp().request(
+      jsonRequest("POST", `/projects/${projectId}/webhooks`, {
+        name: "Private",
+        url,
+        events: ["task.created"],
+      })
+    );
+    const updated = await buildApp().request(
+      jsonRequest("PATCH", `/projects/${projectId}/webhooks/${hook.id}`, { url })
+    );
+
+    for (const res of [created, updated]) {
+      expect(res.status).toBe(400);
+      expect((await res.json<{ error: string }>()).error).toContain("private");
+    }
+  });
+
+  it("shows a regenerated secret once, uncached", async () => {
+    const hook = await seedWebhook(d1, workspaceId, { name: "Rotate", projectId });
+    const path = `/projects/${projectId}/webhooks/${hook.id}`;
+
+    const rotated = await buildApp().request(
+      jsonRequest("PATCH", path, { regenerateSecret: true })
+    );
+    expect(rotated.headers.get("Cache-Control")).toBe("no-store");
+    const { webhook } = await rotated.json<{ webhook: { secret: string } }>();
+    expect(webhook.secret).toMatch(/^[0-9a-f]{64}$/);
+
+    const read = await buildApp().request(jsonRequest("GET", path));
+    expect((await read.json<{ webhook: object }>()).webhook).not.toHaveProperty("secret");
+  });
+
+  it("counts every webhook in the workspace towards the limit", async () => {
+    const fullWorkspace = await seedWorkspace(d1, TEST_USER_2.id, { name: "Full" });
+    const fullProject = await seedProject(d1, fullWorkspace, { name: "Full project" });
+    for (let i = 0; i < MAX_WEBHOOKS_PER_WORKSPACE; i++) {
+      await seedWebhook(d1, fullWorkspace, { name: `Hook ${i}` });
+    }
+
+    const res = await buildApp().request(
+      jsonRequest("POST", `/projects/${fullProject}/webhooks`, {
+        name: "One too many",
+        url: "https://example.com/hook",
+        events: ["task.created"],
+      })
+    );
+    expect(res.status).toBe(409);
   });
 });

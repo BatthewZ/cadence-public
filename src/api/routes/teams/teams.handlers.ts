@@ -14,10 +14,6 @@ import { errorResponse } from "../../lib/error-response";
 import { requireParam, requireParams } from "../../lib/params";
 import { validJson } from "../../lib/validated";
 
-// ---------------------------------------------------------------------------
-// createTeam
-// ---------------------------------------------------------------------------
-
 export async function createTeam(c: Context<AppEnv>) {
   const db = c.get("db");
   const workspaceId = requireParam(c, "workspaceId");
@@ -41,10 +37,6 @@ export async function createTeam(c: Context<AppEnv>) {
   return c.json({ team: created }, 201);
 }
 
-// ---------------------------------------------------------------------------
-// listTeams
-// ---------------------------------------------------------------------------
-
 export async function listTeams(c: Context<AppEnv>) {
   const db = c.get("db");
   const workspaceId = requireParam(c, "workspaceId");
@@ -66,10 +58,6 @@ export async function listTeams(c: Context<AppEnv>) {
 
   return c.json({ teams });
 }
-
-// ---------------------------------------------------------------------------
-// getTeamDetail
-// ---------------------------------------------------------------------------
 
 export async function getTeamDetail(c: Context<AppEnv>) {
   const db = c.get("db");
@@ -105,10 +93,6 @@ export async function getTeamDetail(c: Context<AppEnv>) {
   return c.json({ ...existing, members });
 }
 
-// ---------------------------------------------------------------------------
-// updateTeam
-// ---------------------------------------------------------------------------
-
 export async function updateTeam(c: Context<AppEnv>) {
   const db = c.get("db");
   const { workspaceId, teamId } = requireParams(c, "workspaceId", "teamId");
@@ -139,10 +123,6 @@ export async function updateTeam(c: Context<AppEnv>) {
   return c.json({ team: updated });
 }
 
-// ---------------------------------------------------------------------------
-// deleteTeam
-// ---------------------------------------------------------------------------
-
 export async function deleteTeam(c: Context<AppEnv>) {
   const db = c.get("db");
   const { workspaceId, teamId } = requireParams(c, "workspaceId", "teamId");
@@ -162,17 +142,12 @@ export async function deleteTeam(c: Context<AppEnv>) {
   return c.json({ ok: true });
 }
 
-// ---------------------------------------------------------------------------
-// addTeamMember
-// ---------------------------------------------------------------------------
-
 export async function addTeamMember(c: Context<AppEnv>) {
   const db = c.get("db");
   const { workspaceId, teamId } = requireParams(c, "workspaceId", "teamId");
   const body = validJson(c, addTeamMemberSchema);
   const { userId, role } = body;
 
-  // Batch all 3 validation queries in a single round-trip
   const [teamResult, wsMemberResult, existingResult] = await db.batch([
     db
       .select()
@@ -218,15 +193,10 @@ export async function addTeamMember(c: Context<AppEnv>) {
   return c.json({ member }, 201);
 }
 
-// ---------------------------------------------------------------------------
-// removeTeamMember
-// ---------------------------------------------------------------------------
-
 export async function removeTeamMember(c: Context<AppEnv>) {
   const db = c.get("db");
   const { workspaceId, teamId, userId } = requireParams(c, "workspaceId", "teamId", "userId");
 
-  // Batch both verification queries in a single round-trip (both are independent)
   const [teamResult, memberResult] = await db.batch([
     db
       .select()

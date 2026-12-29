@@ -39,9 +39,6 @@ function wrapper({ children }: { children: ReactNode }) {
 
 function renderCard(allowMemberProjectCreation = true) {
   const workspace = makeWorkspace(allowMemberProjectCreation);
-  // Seed the cache the way the real detail query would, so the optimistic
-  // write has something to update — without this the rollback assertions
-  // would pass vacuously against an empty cache.
   queryClient.setQueryData(queryKeys.workspaces.detail(workspace.id), { workspace });
   render(<MemberPermissionsCard workspace={workspace} />, { wrapper });
   return workspace;
@@ -53,19 +50,6 @@ function cachedPolicy(workspaceId: string) {
   )?.workspace.policy;
 }
 
-/**
- * The card is the only place a workspace's governance policy can be changed
- * through the UI, and it applies each change immediately rather than behind a
- * Save button.
- *
- * That choice is what these tests defend. A switch that applies on release
- * must be honest in both directions: it moves at once (or it reads as broken
- * and invites the double-click that sends a contradictory second request), and
- * it moves BACK when the server refuses (or it sits in a position the backend
- * never accepted, quietly telling an admin that members are locked out when
- * they are not). Optimism without rollback is the worst of the three possible
- * designs, and it is also the easiest one to end up with by accident.
- */
 describe("MemberPermissionsCard", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -98,9 +82,6 @@ describe("MemberPermissionsCard", () => {
 
     await userEvent.click(screen.getByRole("switch", { name: /members can create projects/i }));
 
-    // A patch, not a whole-policy write. The server merges it, so sending only
-    // what changed is what keeps two admins editing different toggles from
-    // clobbering each other.
     await waitFor(() => {
       expect(mockPatch).toHaveBeenCalledWith(`/api/workspaces/${workspace.id}`, {
         policy: { allowMemberProjectCreation: false },
@@ -115,9 +96,6 @@ describe("MemberPermissionsCard", () => {
 
     await userEvent.click(screen.getByRole("switch", { name: /members can create projects/i }));
 
-    // Asserted while the request is still in flight — this is the whole point
-    // of the optimistic write, and it would pass trivially if checked after
-    // the response landed.
     await waitFor(() => {
       expect(cachedPolicy(workspace.id)?.allowMemberProjectCreation).toBe(false);
     });
@@ -136,15 +114,30 @@ describe("MemberPermissionsCard", () => {
     });
   });
 
+  it("undoes only the switch when refused, not a rename that arrived meanwhile", async () => {
+    let refuse: (error: Error) => void = () => {};
+    mockPatch.mockImplementation(() => new Promise((_, reject) => (refuse = reject)));
+    const workspace = renderCard(true);
+    const key = queryKeys.workspaces.detail(workspace.id);
+
+    await userEvent.click(screen.getByRole("switch", { name: /members can create projects/i }));
+    await waitFor(() => expect(mockPatch).toHaveBeenCalled());
+    queryClient.setQueryData<{ workspace: WorkspaceDetail }>(
+      key,
+      (old) => old && { workspace: { ...old.workspace, name: "Renamed" } }
+    );
+    refuse(new Error("nope"));
+
+    await waitFor(() => expect(cachedPolicy(workspace.id)?.allowMemberProjectCreation).toBe(true));
+    expect(queryClient.getQueryData(key)).toMatchObject({ workspace: { name: "Renamed" } });
+  });
+
   it("tells the admin when the change did not stick", async () => {
     mockPatch.mockRejectedValue(new Error("nope"));
     renderCard(true);
 
     await userEvent.click(screen.getByRole("switch", { name: /members can create projects/i }));
 
-    // A silent rollback is arguably worse than no rollback: the switch flicks
-    // back on its own and the admin has no idea whether they mis-clicked or
-    // the save failed.
     await waitFor(() => {
       expect(mockToast).toHaveBeenCalledWith(expect.stringMatching(/could not update/i), {
         variant: "error",
@@ -168,10 +161,6 @@ describe("MemberPermissionsCard", () => {
   it("explains what turning the toggle off actually does", () => {
     renderCard(true);
 
-    // The copy has to name the duplicate path too. A member who holds
-    // project-admin on a project they created would otherwise read "cannot
-    // create projects" and be surprised that Duplicate stops working — the
-    // server refuses both, so the description must cover both.
     expect(screen.getByText(/duplicate/i)).toBeInTheDocument();
   });
 });

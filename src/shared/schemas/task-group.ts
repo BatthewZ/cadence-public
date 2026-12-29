@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { MAX_FILTER_IDS } from "../constants/limits";
 import { clientIdSchema } from "./client-id";
 
 export const createTaskGroupSchema = z.object({
@@ -25,15 +26,6 @@ export const reorderTaskGroupSchema = z.object({
   position: z.string().min(1, "Position is required"),
 });
 
-/**
- * Query schema for the workspace-scoped task-groups endpoint.
- *
- * `projectIds` is a required comma-separated list of project ids. The
- * handler verifies the caller has access to each and returns the groups
- * belonging to those projects. Required (rather than optional) because
- * an unbounded "all groups across all workspace projects" query would be
- * a non-trivial cost and has no current UI consumer.
- */
 export const workspaceTaskGroupsQuerySchema = z.object({
   projectIds: z
     .string()
@@ -44,7 +36,7 @@ export const workspaceTaskGroupsQuerySchema = z.object({
         .map((s) => s.trim())
         .filter(Boolean)
     )
-    .pipe(z.array(z.string().min(1)).min(1).max(100)),
+    .pipe(z.array(z.string().min(1)).min(1).max(MAX_FILTER_IDS)),
 });
 
 export type CreateTaskGroupInput = z.infer<typeof createTaskGroupSchema>;

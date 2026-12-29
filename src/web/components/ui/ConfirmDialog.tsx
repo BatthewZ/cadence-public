@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 import { Row, Stack } from "@/web/components/layout";
 
+import { Alert } from "./Alert";
 import { Button } from "./Button";
 import { Dialog } from "./Dialog";
 import { Text } from "./Text";
@@ -15,6 +16,7 @@ type ConfirmDialogProps = {
   confirmLabel?: string;
   confirmingLabel?: string;
   confirming?: boolean;
+  error?: string | null;
 };
 
 export function ConfirmDialog({
@@ -26,6 +28,7 @@ export function ConfirmDialog({
   confirmLabel = "Delete",
   confirmingLabel = "Deleting...",
   confirming = false,
+  error = null,
 }: ConfirmDialogProps) {
   return (
     <Dialog open={open} onClose={onClose}>
@@ -36,6 +39,7 @@ export function ConfirmDialog({
         <Text variant="body-2" color="secondary">
           {children}
         </Text>
+        {error && <Alert variant="error">{error}</Alert>}
         <Row gap="r4" justify="end" className="pt-r3">
           <Button variant="ghost" size="md" disabled={confirming} onClick={onClose}>
             Cancel

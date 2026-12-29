@@ -24,13 +24,6 @@ describe("createEmailService", () => {
   });
 
   it("warns when EMAIL_FROM is set to whitespace only", () => {
-    // `resolveEmailFrom` treats "   " as unset and falls back, but "   " is
-    // truthy — so a `!env.EMAIL_FROM` guard stayed silent on it. That made the
-    // single hardest misconfiguration to spot by eye (an EMAIL_FROM that looks
-    // populated in a secrets UI) the one case that produced no warning at all,
-    // while every message went out from the placeholder address and was
-    // rejected by Resend. The warning has to fire on exactly the inputs the
-    // fallback fires on, or it is worse than no warning.
     const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => {});
     createEmailService({ RESEND_API_KEY: "re_test_123", EMAIL_FROM: "   " });
     expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("EMAIL_FROM is not configured"));
@@ -48,12 +41,6 @@ describe("createEmailService", () => {
   });
 
   it("hands the Resend transport the resolved sender, making the warning true", async () => {
-    // The warning above promised that emails "will use noreply@example.com"
-    // when EMAIL_FROM is unset. Nothing supplied it: `ResendEmailService`
-    // forwarded `message.from` verbatim, so a message with no sender reached
-    // the Resend API as `from: undefined` and was rejected. The warning was a
-    // false claim standing next to a real bug, which is why this asserts the
-    // outbound request rather than the warning text.
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ id: "msg_1" }), {

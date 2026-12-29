@@ -2,14 +2,6 @@ import { describe, expect, it } from "vitest";
 
 import { toggleArrayValue } from "./array";
 
-/**
- * `toggleArrayValue` is the shared XOR-toggle behind every multi-select filter
- * (filter popovers, click-to-filter task-card chips, list-view cells). These
- * tests pin the two properties those call sites depend on: a second toggle
- * *removes* (so click-to-filter is reversible and never produces `u1,u1` in the
- * URL), and the rest of the array is preserved (so toggles from one surface
- * compose with selections made elsewhere in the same dimension).
- */
 describe("toggleArrayValue", () => {
   it("appends a value that is absent", () => {
     expect(toggleArrayValue(["a", "b"], "c")).toEqual(["a", "b", "c"]);

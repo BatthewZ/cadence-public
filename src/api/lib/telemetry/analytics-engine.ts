@@ -1,20 +1,6 @@
+import { logError } from "../log-path";
 import type { TelemetryEvent, TelemetrySink } from "./types";
 
-/**
- * Telemetry sink that writes data points to Cloudflare Analytics Engine.
- *
- * Analytics Engine stores each data point as a fixed set of blobs (strings)
- * and doubles (numbers). The `track()` method maps every `TelemetryEvent`
- * variant to the corresponding blob/double layout so downstream SQL queries
- * can filter and aggregate efficiently.
- *
- * `writeDataPoint` is fire-and-forget — it never returns a promise and
- * Cloudflare batches the writes internally — so `flush()` is a no-op.
- *
- * The entire `track()` body is wrapped in try/catch because telemetry must
- * **never** crash the request path.  A failed data point is logged and
- * silently dropped.
- */
 export class AnalyticsEngineSink implements TelemetrySink {
   private readonly dataset: AnalyticsEngineDataset;
 
@@ -87,12 +73,11 @@ export class AnalyticsEngineSink implements TelemetrySink {
         }
       }
     } catch (error) {
-      console.error("[telemetry] Failed to write data point:", error);
+      logError("[telemetry] Failed to write data point", { event: event.type }, error);
     }
   }
 
   flush(): Promise<void> {
-    // writeDataPoint is fire-and-forget — nothing to flush.
     return Promise.resolve();
   }
 }

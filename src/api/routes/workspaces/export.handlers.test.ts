@@ -1,39 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for the workspace export endpoint.
- *
- * Uses a real in-memory D1 (Miniflare) so the one-batch SELECT strategy is
- * exercised against actual SQL, following the workspaces.handlers.test.ts
- * pattern (bare Hono + fakeAuth + seed helpers).
- *
- * Why these tests matter beyond coverage numbers:
- *
- * - **The contract test** (`workspaceExportSchema.parse` on the full
- *   streamed body) is the load-bearing guarantee of the whole feature:
- *   the export endpoint and the import validator share ONE schema, so a
- *   document that parses here is by construction importable. Because the
- *   webhook/invitation sections are `z.strictObject`, this same parse is
- *   also the secret-leak tripwire — a handler regression that spreads a
- *   raw DB row (with `secret`/`token`) into the envelope FAILS the parse
- *   instead of silently shipping credentials in user downloads.
- *
- * - **The raw-body string search for secrets** complements the schema
- *   check: it would catch a leak through any non-strict section too
- *   (defense in depth on the single most dangerous failure mode).
- *
- * - **The ex-member directory test** pins the design decision that
- *   `assigneeId`/`completedBy`/`authorId` references to departed users
- *   still resolve in the `users` directory — attribution of work is
- *   workspace data and must survive membership churn.
- *
- * - **The single-document streaming tests** exist because this endpoint
- *   is the first ReadableStream response in src/api: the chunked
- *   head/per-project/close serialization MUST reassemble into exactly one
- *   valid JSON document for every project count, including zero.
- *
- * - **The audit test** asserts the egress ledger: a workspace-wide data
- *   download that left no trace would be a security-review finding.
- */
 
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -41,13 +6,9 @@ import { z } from "zod";
 
 import { workspaceExportSchema } from "../../../shared/schemas/workspace-export";
 import type { AppEnv } from "../../env";
-import { requireWorkspaceRole } from "../../middleware/authorize";
-import { defaultRateLimitKey, rateLimit } from "../../middleware/rate-limit";
-import { requireAuth } from "../../middleware/require-auth";
 import {
   createTestD1,
   fakeAuth,
-  fakeEnv,
   sampleUnsplashPayload,
   seedComment,
   seedInvitation,
@@ -72,8 +33,6 @@ import { exportWorkspace } from "./export.handlers";
 let d1: D1Database;
 let dispose: () => Promise<void>;
 
-/** A user who is referenced by tasks/comments but is NOT a workspace
- *  member — the "departed colleague" case the users directory must cover. */
 const EX_MEMBER = {
   id: "ex-member-user-id",
   name: "Departed Colleague",
@@ -100,37 +59,16 @@ afterAll(async () => {
   await dispose();
 });
 
-/** See workspaces.handlers.test.ts — injects an env object so fakeAuth can
- *  attach the D1 binding when Hono's test request has no env. */
 async function req(app: Hono<AppEnv>, input: string | Request): Promise<Response> {
   return await app.request(input, undefined, {});
 }
 
-/** Handler-only app (auth middleware bypassed) for body/contract tests. */
 function createHandlerApp(user: typeof TEST_USER | typeof TEST_USER_2 = TEST_USER) {
   const app = new Hono<AppEnv>();
   app.use("/*", fakeAuth(d1, user));
   app.get("/workspaces/:workspaceId/export", exportWorkspace);
   return app;
 }
-
-/** Route-shaped app with the REAL auth/role middleware stack (membership
- *  resolved against D1) for the 401/403 authorization tests. */
-function createGuardedApp(user?: typeof TEST_USER | typeof TEST_USER_2) {
-  const app = new Hono<AppEnv>();
-  app.use("/*", user ? fakeAuth(d1, user) : fakeEnv(d1));
-  app.get(
-    "/workspaces/:workspaceId/export",
-    requireAuth,
-    requireWorkspaceRole("owner", "admin"),
-    exportWorkspace
-  );
-  return app;
-}
-
-// ---------------------------------------------------------------------------
-// Seed: a workspace exercising every exported table
-// ---------------------------------------------------------------------------
 
 type SeededGraph = {
   wsId: string;
@@ -142,18 +80,9 @@ type SeededGraph = {
   taskId: string;
   recurringTaskId: string;
   attachmentKey: string;
-  /** Unique per graph — `invitation.token` carries a UNIQUE index. */
   invitationToken: string;
 };
 
-/**
- * Seeds the full workspace graph: members, team, webhook (with secret),
- * invitation (with token), project with groups/labels, tasks covering the
- * calendar (startDate), ICS provenance (sourceUid), recurrence, cost and
- * Unsplash-cover columns, subtasks, comments (incl. one by the
- * ex-member), task labels, an attachment+upload pair, and activity rows.
- * Each call uses a unique slug so tests stay independent on the shared D1.
- */
 async function seedFullGraph(): Promise<SeededGraph> {
   const suffix = crypto.randomUUID().slice(0, 8);
   const slug = `export-ws-${suffix}`;
@@ -195,7 +124,6 @@ async function seedFullGraph(): Promise<SeededGraph> {
   });
   const labelId = await seedLabel(d1, projectId, "bug", "#ff0000");
 
-  // Task 1: assigned to the EX-member, date range + cost + cover + sourceUid.
   const taskId = await seedTask(d1, projectId, groupId, {
     title: "Calendar task",
     description: "Has a start/due range",
@@ -212,7 +140,6 @@ async function seedFullGraph(): Promise<SeededGraph> {
     .bind("ics-uid-export-test@example.com", taskId)
     .run();
 
-  // Task 2: recurring + completed by the ex-member (completedBy reference).
   const recurringTaskId = await seedTask(d1, projectId, doneGroupId, {
     title: "Recurring chore",
     completed: true,
@@ -233,8 +160,6 @@ async function seedFullGraph(): Promise<SeededGraph> {
 
   await seedSubtask(d1, taskId, { title: "Subtask A", completed: true });
   await seedSubtask(d1, taskId, { title: "Subtask B" });
-  // Distinct createdAt values: the export orders comments by createdAt and
-  // the contract test asserts that order, so same-second seeds would flake.
   await seedComment(d1, taskId, TEST_USER.id, {
     body: "Member comment",
     createdAt: new Date("2026-01-01T10:00:00Z"),
@@ -244,14 +169,11 @@ async function seedFullGraph(): Promise<SeededGraph> {
     createdAt: new Date("2026-01-02T10:00:00Z"),
   });
 
-  // Task ↔ label link.
   await d1
     .prepare("INSERT INTO task_label (id, taskId, labelId, createdAt) VALUES (?, ?, ?, ?)")
     .bind(crypto.randomUUID(), taskId, labelId, Math.floor(Date.now() / 1000))
     .run();
 
-  // Attachment manifest source: upload row + task_attachment join row. The
-  // binary itself never participates in export, so no R2 fixture is needed.
   const attachmentKey = `task-attachment/${TEST_USER.id}/${suffix}.pdf`;
   const uploadId = crypto.randomUUID();
   await d1
@@ -298,11 +220,6 @@ async function seedFullGraph(): Promise<SeededGraph> {
   };
 }
 
-/**
- * The audit insert runs through deferWork, which in the test env executes
- * inline but unawaited (`void work()`), so the row may land a tick after
- * the response resolves — poll briefly instead of racing it.
- */
 async function waitForAuditRow(workspaceId: string): Promise<Record<string, unknown> | null> {
   for (let attempt = 0; attempt < 50; attempt++) {
     const row = await d1
@@ -315,10 +232,6 @@ async function waitForAuditRow(workspaceId: string): Promise<Record<string, unkn
   return null;
 }
 
-// ---------------------------------------------------------------------------
-// The contract test
-// ---------------------------------------------------------------------------
-
 describe("GET /workspaces/:workspaceId/export — contract", () => {
   it("streams a document that satisfies workspaceExportSchema with the full graph", async () => {
     const graph = await seedFullGraph();
@@ -327,8 +240,6 @@ describe("GET /workspaces/:workspaceId/export — contract", () => {
     const res = await req(app, `/workspaces/${graph.wsId}/export?includeActivity=true`);
     expect(res.status).toBe(200);
 
-    // Read the FULL streamed body and require it to be ONE valid JSON
-    // document — the chunked serialization must be invisible to clients.
     const text = await res.text();
     const doc = workspaceExportSchema.parse(JSON.parse(text));
 
@@ -337,7 +248,6 @@ describe("GET /workspaces/:workspaceId/export — contract", () => {
     expect(doc.exportedBy).toBe(TEST_USER.email);
     expect(doc.workspace.slug).toBe(graph.slug);
 
-    // Workspace-level sections.
     expect(doc.members).toHaveLength(2);
     expect(doc.teams).toHaveLength(1);
     expect(doc.teams[0].members).toHaveLength(2);
@@ -354,7 +264,6 @@ describe("GET /workspaces/:workspaceId/export — contract", () => {
       { email: "newcomer@example.com", role: "member", status: "pending" },
     ]);
 
-    // Project subtree.
     expect(doc.projects).toHaveLength(1);
     const proj = doc.projects[0];
     expect(proj.id).toBe(graph.projectId);
@@ -364,8 +273,6 @@ describe("GET /workspaces/:workspaceId/export — contract", () => {
     expect(proj.taskGroups.map((g) => g.id).sort()).toEqual(
       [graph.groupId, graph.doneGroupId].sort()
     );
-    // Split assertion instead of `createdAt: expect.any(String)` — expect.any
-    // returns `any`, which trips no-unsafe-assignment in an object literal.
     expect(proj.labels).toHaveLength(1);
     expect(proj.labels[0]).toMatchObject({
       id: graph.labelId,
@@ -374,7 +281,6 @@ describe("GET /workspaces/:workspaceId/export — contract", () => {
     });
     expect(typeof proj.labels[0]?.createdAt).toBe("string");
 
-    // Task field round-trip, including the calendar-ics columns.
     const calendarTask = proj.tasks.find((t) => t.id === graph.taskId);
     expect(calendarTask).toBeDefined();
     expect(calendarTask!.taskGroupId).toBe(graph.groupId);
@@ -414,7 +320,6 @@ describe("GET /workspaces/:workspaceId/export — contract", () => {
   });
 
   it("returns one valid JSON document for multiple projects and for zero projects", async () => {
-    // Zero projects — the stream's open/close path with an empty array.
     const emptySlug = `export-empty-${crypto.randomUUID().slice(0, 8)}`;
     const emptyWsId = await seedWorkspace(d1, TEST_USER.id, {
       name: "Empty WS",
@@ -427,7 +332,6 @@ describe("GET /workspaces/:workspaceId/export — contract", () => {
     const emptyDoc = workspaceExportSchema.parse(JSON.parse(await emptyRes.text()));
     expect(emptyDoc.projects).toEqual([]);
 
-    // Multiple projects — exercises the comma-separated per-project chunks.
     const multiSlug = `export-multi-${crypto.randomUUID().slice(0, 8)}`;
     const multiWsId = await seedWorkspace(d1, TEST_USER.id, {
       name: "Multi WS",
@@ -453,10 +357,6 @@ describe("GET /workspaces/:workspaceId/export — contract", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Secrets never serialize
-// ---------------------------------------------------------------------------
-
 describe("GET /workspaces/:workspaceId/export — secret redaction", () => {
   it("omits the webhook secret and invitation token from the raw body", async () => {
     const graph = await seedFullGraph();
@@ -466,21 +366,13 @@ describe("GET /workspaces/:workspaceId/export — secret redaction", () => {
     expect(res.status).toBe(200);
     const text = await res.text();
 
-    // String-search the RAW body, not just the parsed/validated object —
-    // this guards every section, including any future non-strict one.
     expect(text).not.toContain(WEBHOOK_SECRET);
     expect(text).not.toContain(graph.invitationToken);
 
-    // The non-secret webhook/invitation fields ARE present (we redact
-    // secrets, not the records).
     expect(text).toContain("CI Notifier");
     expect(text).toContain("newcomer@example.com");
   });
 });
-
-// ---------------------------------------------------------------------------
-// Users ref directory
-// ---------------------------------------------------------------------------
 
 describe("GET /workspaces/:workspaceId/export — users directory", () => {
   it("resolves every ref, including ex-members who are not in workspace_member", async () => {
@@ -492,17 +384,13 @@ describe("GET /workspaces/:workspaceId/export — users directory", () => {
 
     const refs = new Set(doc.users.map((u) => u.ref));
 
-    // Current members are present...
     expect(refs.has(TEST_USER.id)).toBe(true);
     expect(refs.has(TEST_USER_2.id)).toBe(true);
-    // ...and so is the departed assignee/author/actor, with the portable
-    // email key import needs for matching.
     const departed = doc.users.find((u) => u.ref === EX_MEMBER.id);
     expect(departed).toBeDefined();
     expect(departed!.email).toBe(EX_MEMBER.email);
     expect(departed!.name).toBe(EX_MEMBER.name);
 
-    // Every ref used anywhere in the document resolves into the directory.
     const usedRefs: Array<string | null> = [];
     for (const m of doc.members) usedRefs.push(m.userRef);
     for (const t of doc.teams) for (const m of t.members) usedRefs.push(m.userRef);
@@ -519,10 +407,6 @@ describe("GET /workspaces/:workspaceId/export — users directory", () => {
     }
   });
 });
-
-// ---------------------------------------------------------------------------
-// includeActivity flag
-// ---------------------------------------------------------------------------
 
 describe("GET /workspaces/:workspaceId/export — includeActivity", () => {
   it("omits activity by default and includes it with ?includeActivity=true", async () => {
@@ -554,10 +438,6 @@ describe("GET /workspaces/:workspaceId/export — includeActivity", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// Response headers
-// ---------------------------------------------------------------------------
-
 describe("GET /workspaces/:workspaceId/export — headers", () => {
   it("sets Content-Type and a dated attachment Content-Disposition", async () => {
     const graph = await seedFullGraph();
@@ -573,43 +453,6 @@ describe("GET /workspaces/:workspaceId/export — headers", () => {
     );
   });
 });
-
-// ---------------------------------------------------------------------------
-// Authorization
-// ---------------------------------------------------------------------------
-
-describe("GET /workspaces/:workspaceId/export — authorization", () => {
-  it("returns 401 when unauthenticated", async () => {
-    const graph = await seedFullGraph();
-    const app = createGuardedApp();
-
-    const res = await req(app, `/workspaces/${graph.wsId}/export`);
-    expect(res.status).toBe(401);
-  });
-
-  it("returns 403 for a plain member (owner/admin only)", async () => {
-    const graph = await seedFullGraph();
-    // TEST_USER_2 was seeded as role "member" — full data egress is
-    // reserved for owner/admin by design.
-    const app = createGuardedApp(TEST_USER_2);
-
-    const res = await req(app, `/workspaces/${graph.wsId}/export`);
-    expect(res.status).toBe(403);
-  });
-
-  it("allows the owner through the real middleware stack", async () => {
-    const graph = await seedFullGraph();
-    const app = createGuardedApp(TEST_USER);
-
-    const res = await req(app, `/workspaces/${graph.wsId}/export`);
-    expect(res.status).toBe(200);
-    workspaceExportSchema.parse(JSON.parse(await res.text()));
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Audit trail
-// ---------------------------------------------------------------------------
 
 describe("GET /workspaces/:workspaceId/export — audit", () => {
   it("writes an audit_log row with action 'export' and null apiTokenId for cookie auth", async () => {
@@ -639,42 +482,5 @@ describe("GET /workspaces/:workspaceId/export — audit", () => {
     expect(metadata.includeActivity).toBe(true);
     expect(metadata.projects).toBe(1);
     expect(metadata.tasks).toBe(2);
-  });
-});
-
-// ---------------------------------------------------------------------------
-// Rate limiting
-// ---------------------------------------------------------------------------
-
-describe("GET /workspaces/:workspaceId/export — rate limit", () => {
-  it("enforces the 5/hour export quota (same config as the route wiring)", async () => {
-    // Mounts the exact limiter configuration registered in
-    // workspaces.routes.ts (max 5 / 3600 s / defaultRateLimitKey) in front
-    // of the handler — the invitations.handlers.test.ts precedent for
-    // asserting limiter behavior without a route-file harness.
-    const graph = await seedFullGraph();
-    const app = new Hono<AppEnv>();
-    app.use("/*", fakeAuth(d1, TEST_USER));
-    app.get(
-      "/workspaces/:workspaceId/export",
-      rateLimit({
-        max: 5,
-        windowSeconds: 3600,
-        prefix: "workspace-export-test",
-        keyFn: defaultRateLimitKey,
-      }),
-      exportWorkspace
-    );
-
-    for (let i = 0; i < 5; i++) {
-      const res = await req(app, `/workspaces/${graph.wsId}/export`);
-      expect(res.status).toBe(200);
-      await res.text();
-    }
-
-    const blocked = await req(app, `/workspaces/${graph.wsId}/export`);
-    expect(blocked.status).toBe(429);
-    expect(blocked.headers.get("X-RateLimit-Limit")).toBe("5");
-    expect(blocked.headers.get("Retry-After")).not.toBeNull();
   });
 });

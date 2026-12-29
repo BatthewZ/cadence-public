@@ -4,31 +4,6 @@ Inline status or label indicator rendered as a `<span>`. Useful for tagging item
 
 **Source:** `src/web/components/ui/Badge.tsx`
 
-## Props
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `variant` | `"default" \| "success" \| "warning" \| "error" \| "info"` | `"default"` | Visual style indicating status or category. |
-| `className` | `string` | -- | Additional CSS classes merged via `cn()`. |
-| `ref` | `Ref<HTMLSpanElement>` | -- | Forwarded ref to the root `<span>`. |
-| `...rest` | -- | -- | All remaining `<span>` props are spread onto the root element. |
-
-### Base Classes
-
-```
-inline-flex items-center rounded-sm px-r5 py-r6 text-body-3 font-semibold
-```
-
-### Variant Classes
-
-| Variant | Classes Applied |
-| --- | --- |
-| `default` | `bg-surface-2 text-fg-secondary` |
-| `success` | `bg-status-success-bg text-status-success` |
-| `warning` | `bg-status-warning-bg text-status-warning` |
-| `error` | `bg-status-error-bg text-status-error` |
-| `info` | `bg-status-info-bg text-status-info` |
-
 ## Usage
 
 ### All Variants
@@ -56,7 +31,7 @@ import { Badge } from "@/web/components/ui/Badge";
     <Text variant="h6">Subscription Plan</Text>
     <Badge variant="success">Active</Badge>
   </Row>
-</Card>
+</Card>;
 ```
 
 ### Badge in a Table Row
@@ -64,7 +39,9 @@ import { Badge } from "@/web/components/ui/Badge";
 ```tsx
 <tr>
   <td>Deployment #42</td>
-  <td><Badge variant="warning">In Progress</Badge></td>
+  <td>
+    <Badge variant="warning">In Progress</Badge>
+  </td>
 </tr>
 ```
 

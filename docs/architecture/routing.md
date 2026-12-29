@@ -39,71 +39,76 @@ All four guards show a loading spinner while their data is being fetched (`isPen
 
 #### Guest Routes (GuestGuard)
 
-| Path | Page | Notes |
-|---|---|---|
-| `/login` | Login | |
-| `/register` | Register | |
-| `/forgot-password` | ForgotPassword | |
-| `/reset-password` | ResetPassword | |
+| Path               | Page           | Notes |
+| ------------------ | -------------- | ----- |
+| `/login`           | Login          |       |
+| `/register`        | Register       |       |
+| `/forgot-password` | ForgotPassword |       |
+| `/reset-password`  | ResetPassword  |       |
 
 #### Authenticated Routes (AuthGuard)
 
-| Path | Layout | Page | Notes |
-|---|---|---|---|
-| `/` | -- | HomeRedirect | Redirects to `/w/:lastSlug/dashboard` if a workspace slug is stored in `localStorage`, otherwise to `/workspaces` |
-| `/workspaces` | -- | Workspaces | Workspace picker / create workspace (TosGuard) |
-| `/settings` | -- | Settings | User-level settings (TosGuard) |
-| `/notifications` | -- | Notifications | Standalone notifications (TosGuard) |
-| `/accept-terms` | -- | AcceptTerms | ToS acceptance prompt for existing users (no TosGuard) |
+| Path             | Layout | Page          | Notes                                                                                                             |
+| ---------------- | ------ | ------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `/`              | --     | HomeRedirect  | Redirects to `/w/:lastSlug/dashboard` if a workspace slug is stored in `localStorage`, otherwise to `/workspaces` |
+| `/workspaces`    | --     | Workspaces    | Workspace picker / create workspace (TosGuard)                                                                    |
+| `/settings`      | --     | Settings      | User-level settings (TosGuard)                                                                                    |
+| `/notifications` | --     | Notifications | Standalone notifications (TosGuard)                                                                               |
+| `/accept-terms`  | --     | AcceptTerms   | ToS acceptance prompt for existing users (no TosGuard)                                                            |
 
 #### Public Routes (no guard)
 
-| Path | Page | Notes |
-|---|---|---|
-| `/terms` | Terms | Public Terms of Service page |
-| `/privacy` | Privacy | Public Privacy Policy page |
+| Path       | Page    | Notes                        |
+| ---------- | ------- | ---------------------------- |
+| `/terms`   | Terms   | Public Terms of Service page |
+| `/privacy` | Privacy | Public Privacy Policy page   |
 
 #### Workspace Routes (AuthGuard + TosGuard + WorkspaceGuard + WorkspaceLayout)
 
 All routes below are nested under `/w/:workspaceSlug` and rendered inside `WorkspaceLayout` (sidebar + navbar).
 
-| Path | Page | Notes |
-|---|---|---|
-| `/w/:workspaceSlug` | -- | Redirects to `dashboard` |
-| `/w/:workspaceSlug/dashboard` | Dashboard | |
-| `/w/:workspaceSlug/my-tasks` | MyTasks | |
-| `/w/:workspaceSlug/projects` | ProjectList | |
-| `/w/:workspaceSlug/settings` | WorkspaceSettings | |
-| `/w/:workspaceSlug/settings/members` | WorkspaceMembers | |
-| `/w/:workspaceSlug/notifications` | Notifications | Workspace-scoped notifications view with breadcrumbs |
+| Path                                    | Page               | Notes                                                |
+| --------------------------------------- | ------------------ | ---------------------------------------------------- |
+| `/w/:workspaceSlug`                     | --                 | Redirects to `dashboard`                             |
+| `/w/:workspaceSlug/dashboard`           | Dashboard          |                                                      |
+| `/w/:workspaceSlug/my-tasks`            | MyTasks            |                                                      |
+| `/w/:workspaceSlug/projects`            | ProjectList        |                                                      |
+| `/w/:workspaceSlug/settings`            | WorkspaceSettings  |                                                      |
+| `/w/:workspaceSlug/settings/members`    | WorkspaceMembers   |                                                      |
+| `/w/:workspaceSlug/settings/webhooks`   | WorkspaceWebhooks  |                                                      |
+| `/w/:workspaceSlug/settings/api-tokens` | WorkspaceApiTokens |                                                      |
+| `/w/:workspaceSlug/settings/data`       | WorkspaceData      | Export and import                                    |
+| `/w/:workspaceSlug/account`             | Settings           | The same page as `/settings`, inside the workspace   |
+| `/w/:workspaceSlug/notifications`       | Notifications      | Workspace-scoped notifications view with breadcrumbs |
 
 #### Project Routes (AuthGuard + TosGuard + WorkspaceGuard + WorkspaceLayout + ProjectLayout)
 
 Project routes are nested under `/w/:workspaceSlug/projects/:projectId` and additionally wrapped in `ProjectLayout`, which provides breadcrumbs, tab navigation, `ProjectProvider`, and — for project admins — inline editing of the project name (click-to-edit) and icon (popover picker).
 
-| Path | Page | Notes |
-|---|---|---|
-| `/w/:workspaceSlug/projects/:projectId` | -- | Redirects to `board` |
-| `/w/:workspaceSlug/projects/:projectId/board` | ProjectBoard | |
-| `/w/:workspaceSlug/projects/:projectId/list` | ProjectListView | |
-| `/w/:workspaceSlug/projects/:projectId/timeline` | ProjectTimeline | |
+| Path                                              | Page             | Notes                                                   |
+| ------------------------------------------------- | ---------------- | ------------------------------------------------------- |
+| `/w/:workspaceSlug/projects/:projectId`           | --               | Redirects to `board`                                    |
+| `/w/:workspaceSlug/projects/:projectId/board`     | ProjectBoard     |                                                         |
+| `/w/:workspaceSlug/projects/:projectId/list`      | ProjectListView  |                                                         |
+| `/w/:workspaceSlug/projects/:projectId/timeline`  | ProjectTimeline  |                                                         |
+| `/w/:workspaceSlug/projects/:projectId/calendar`  | ProjectCalendar  |                                                         |
 | `/w/:workspaceSlug/projects/:projectId/dashboard` | ProjectDashboard | Stats, overdue tasks, priority breakdown, activity feed |
-| `/w/:workspaceSlug/projects/:projectId/settings` | ProjectSettings | |
+| `/w/:workspaceSlug/projects/:projectId/settings`  | ProjectSettings  |                                                         |
 
 #### Invitation Routes
 
-| Path | Guard | Page | Notes |
-|---|---|---|---|
-| `/invite/:token` | None | InviteAccept | Works for both authenticated and unauthenticated users |
+| Path             | Guard | Page         | Notes                                                  |
+| ---------------- | ----- | ------------ | ------------------------------------------------------ |
+| `/invite/:token` | None  | InviteAccept | Works for both authenticated and unauthenticated users |
 
 #### Unguarded Routes
 
-| Path | Page | Notes |
-|---|---|---|
-| `/terms` | Terms | Public Terms of Service |
-| `/privacy` | Privacy | Public Privacy Policy |
-| `/theme-editor` | ThemeEditor | |
-| `*` | NotFound | Catch-all 404 page |
+| Path            | Page        | Notes                   |
+| --------------- | ----------- | ----------------------- |
+| `/terms`        | Terms       | Public Terms of Service |
+| `/privacy`      | Privacy     | Public Privacy Policy   |
+| `/theme-editor` | ThemeEditor |                         |
+| `*`             | NotFound    | Catch-all 404 page      |
 
 ### Unauthorized Redirect
 

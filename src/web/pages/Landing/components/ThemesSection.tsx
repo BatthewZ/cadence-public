@@ -29,7 +29,6 @@ function ThemesSection() {
           {THEMES.map((theme, i) => (
             <ScrollReveal key={theme.name} animation="fade-up" delay={i * 60}>
               <div className="landing-theme-card overflow-hidden rounded-xl border border-white/10 bg-white/5 backdrop-blur-sm">
-                {/* Color strip */}
                 <div className="flex h-16">
                   {theme.colors.map((color, ci) => (
                     <div key={ci} className="flex-1" style={{ backgroundColor: color }} />

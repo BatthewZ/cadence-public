@@ -4,7 +4,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { ErrorBoundary } from "./ErrorBoundary";
 
-// A component that throws on demand
 function ThrowingComponent({ shouldThrow }: { shouldThrow: boolean }) {
   if (shouldThrow) {
     throw new Error("Test error");
@@ -12,7 +11,6 @@ function ThrowingComponent({ shouldThrow }: { shouldThrow: boolean }) {
   return <div>Normal content</div>;
 }
 
-// Suppress console.error for expected error boundary triggers
 function suppressConsoleError() {
   const original = console.error;
   console.error = vi.fn();
@@ -89,7 +87,6 @@ describe("ErrorBoundary", () => {
     const restore = suppressConsoleError();
     const user = userEvent.setup();
 
-    // We need a stateful wrapper to control throw behavior
     let shouldThrow = true;
 
     function Wrapper() {
@@ -107,7 +104,6 @@ describe("ErrorBoundary", () => {
 
     expect(screen.getByText("Something went wrong")).toBeInTheDocument();
 
-    // Stop throwing before retrying
     shouldThrow = false;
     await user.click(screen.getByRole("button", { name: "Try again" }));
 

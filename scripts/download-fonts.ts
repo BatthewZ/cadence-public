@@ -1,13 +1,3 @@
-/**
- * Downloads Google Fonts for self-hosting.
- *
- * For each font URL, fetches the CSS from Google Fonts (with woff2 User-Agent),
- * filters to latin-only @font-face blocks, downloads the woff2 files,
- * and generates a local fonts.css with rewritten paths.
- *
- * Usage: bun run scripts/download-fonts.ts
- */
-
 import { mkdirSync, writeFileSync } from "fs";
 import { join } from "path";
 
@@ -124,24 +114,16 @@ const FONT_GROUPS: FontGroup[] = [
   },
 ];
 
-/**
- * Parse Google Fonts CSS response into individual @font-face blocks.
- * Only keeps blocks for the "latin" unicode range subset.
- */
 function parseLatinFontFaces(css: string): string[] {
   const blocks: string[] = [];
-  // Google Fonts CSS has comments like /* latin */ before each block
-  // Split on @font-face and check the preceding comment
   const parts = css.split("@font-face");
 
   for (let i = 1; i < parts.length; i++) {
     const preceding = parts[i - 1];
     const block = parts[i];
 
-    // Check if the preceding text ends with /* latin */
     const isLatin = /\/\*\s*latin\s*\*\/\s*$/.test(preceding);
     if (isLatin) {
-      // Extract the block content between { and }
       const braceStart = block.indexOf("{");
       const braceEnd = block.lastIndexOf("}");
       if (braceStart !== -1 && braceEnd !== -1) {
@@ -152,9 +134,6 @@ function parseLatinFontFaces(css: string): string[] {
   return blocks;
 }
 
-/**
- * Extract font-family, weight, style, and woff2 URL from an @font-face block.
- */
 function parseFontFace(block: string) {
   const familyMatch = block.match(/font-family:\s*'([^']+)'/);
   const weightMatch = block.match(/font-weight:\s*(\d+(?:\s+\d+)?)/);
@@ -210,8 +189,6 @@ async function main() {
         const dir = join(FONTS_DIR, dirName);
         mkdirSync(dir, { recursive: true });
 
-        // Build filename: family-weight-style.woff2
-        // For variable fonts with weight ranges like "100 900", use "variable"
         const weightPart = info.weight.includes(" ") ? "variable" : info.weight;
         const fileName = `${dirName}-${weightPart}-${info.style}.woff2`;
         const filePath = join(dir, fileName);
@@ -220,12 +197,10 @@ async function main() {
         await downloadFont(info.url, filePath);
         totalFiles++;
 
-        // Rewrite the @font-face block with local path
         const localBlock = block.replace(
           /url\(https:\/\/[^)]+\.woff2\)/,
           `url('../fonts/${dirName}/${fileName}')`
         );
-        // Remove unicode-range since we're only serving latin
         const cleanBlock = localBlock
           .replace(/\s*unicode-range:[^;]+;/, "")
           .replace(/font-display:\s*swap;/, "font-display: swap;");

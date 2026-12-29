@@ -67,12 +67,10 @@ describe("useFocusTrap", () => {
 
     const { unmount } = render(<TrapComponent enabled={true} />);
 
-    // Focus should have moved into the trap
     expect(document.activeElement).toBe(screen.getByTestId("first"));
 
     unmount();
 
-    // Focus should be restored to the external button
     expect(document.activeElement).toBe(externalButton);
 
     document.body.removeChild(externalButton);

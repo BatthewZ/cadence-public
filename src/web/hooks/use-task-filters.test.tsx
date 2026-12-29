@@ -3,7 +3,8 @@ import { type ReactNode, useEffect } from "react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { describe, expect, it } from "vitest";
 
-import type { Task } from "@/web/contexts/ProjectContext";
+import type { Task } from "@/shared/types/api";
+import { taskFixture } from "@/web/test-fixtures";
 
 import {
   FILTER_NONE,
@@ -12,32 +13,10 @@ import {
   useTaskFilters,
 } from "./use-task-filters";
 
-/**
- * These tests pin down the URL contract of the task filter hooks:
- *
- * - The `"none"` sentinel (FILTER_NONE) lives ONLY inside ID-list params
- *   (`assignee`, `label`) and composes with real IDs as an OR within the
- *   dimension ("assigned to u1 OR unassigned"). Real IDs are nanoids, so the
- *   sentinel cannot collide — but `priority` legitimately has a "none" value,
- *   which is exactly why the sentinel must never leak into name-based params.
- * - Due-date absence uses the dedicated `noDueDate=true` boolean param, and
- *   the due-date trio (`dueDateFrom`/`dueDateTo`/`noDueDate`) counts as a
- *   single dimension in the active-filter badge.
- * - `useTaskFilterControls` is the lightweight URL read/write hook consumed
- *   per-card (e.g. TaskCard click-to-filter) where re-filtering the whole
- *   task list would be wasteful. It is exercised directly here so it is
- *   provably live API surface, not dead code, even before all consumers land.
- */
-
-/** Captures the router's current search string so tests can assert on the
- * serialized URL (the actual single source of truth), not just parsed state. */
 function createWrapper(initialEntry = "/") {
   const search = { current: "" };
   function LocationProbe() {
     const location = useLocation();
-    // Written in an effect (not during render) so the probe stays
-    // side-effect-free under React's render rules; renderHook/act flush
-    // effects before assertions run.
     useEffect(() => {
       search.current = location.search;
     }, [location.search]);
@@ -55,14 +34,13 @@ function createWrapper(initialEntry = "/") {
 }
 
 function makeTask(overrides: Partial<Task> & { id: string }): Task {
-  return {
+  return taskFixture({
     title: `Task ${overrides.id}`,
     taskGroupId: "tg-1",
     priority: "medium",
-    completed: false,
     position: "a0",
     ...overrides,
-  };
+  });
 }
 
 const ids = (tasks: Task[]) => tasks.map((t) => t.id);
@@ -90,13 +68,6 @@ describe("useTaskFilterControls", () => {
   });
 
   describe("setFilters batches multiple keys into one URL update", () => {
-    // react-router's functional setSearchParams updater closes over the
-    // render-time params, so two single-key setFilter calls in one handler
-    // both start from the SAME stale URL and the last write wins (the earlier
-    // key is silently dropped). setFilters writes every key in one update so
-    // the due-date quick-picks (from+to) and "Clear dates" (from+to+noDueDate)
-    // cannot lose a key. Pinning this guards against a regression back to
-    // per-key setFilter calls.
     it("sets dueDateFrom and dueDateTo together (quick-pick range)", () => {
       const { wrapper, search } = createWrapper("/");
       const { result } = renderHook(() => useTaskFilterControls(), { wrapper });
@@ -152,10 +123,6 @@ describe("useTaskFilterControls", () => {
   });
 
   describe("URL trust boundary (regression: gate-found calendar-date bug)", () => {
-    // The URL is hand-editable, so date params must be validated down to real
-    // calendar dates — `applyFilters` compares them lexically, where a
-    // shape-valid-but-impossible date or arbitrary text silently mis-filters.
-    // Mirrors the server-side z.iso.date() fix on the My Tasks API.
     it("drops a date-shaped but calendar-invalid dueDateFrom (2030-02-30)", () => {
       const { wrapper } = createWrapper("/?dueDateFrom=2030-02-30");
       const { result } = renderHook(() => useTaskFilterControls(), { wrapper });

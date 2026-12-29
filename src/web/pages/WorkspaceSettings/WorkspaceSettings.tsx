@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { Palette } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -7,34 +7,27 @@ import type { Theme } from "@/shared/types/theme";
 import { Field, Input, Label, Textarea } from "@/web/components/form";
 import { Container, Row, Stack } from "@/web/components/layout";
 import { useOnlineOnly } from "@/web/components/sync/use-online-only";
+import { ThemeGrid } from "@/web/components/theme/ThemeGrid";
 import { Alert, Button, Card, Dialog, Text } from "@/web/components/ui";
 import { Breadcrumbs } from "@/web/components/ui/Breadcrumbs";
-import { ThemeGrid } from "@/web/components/ui/ThemeGrid";
 import { useToast } from "@/web/components/ui/ToastContext";
-import { useWorkspace, type WorkspaceDetail } from "@/web/contexts/WorkspaceContext";
+import { useWorkspace } from "@/web/contexts/WorkspaceContext";
 import { useDocumentTitle } from "@/web/hooks/use-document-title";
 import { useWorkspacePermissions } from "@/web/hooks/use-permissions";
-import { api } from "@/web/lib/api/client";
-import { useSession } from "@/web/lib/auth/auth-client";
-import { sendWrite } from "@/web/lib/offline/send-write";
-import { queryKeys } from "@/web/lib/query-keys";
+import { apiErrorMessage } from "@/web/lib/api/client";
+import { useWrite } from "@/web/lib/writes/use-write";
+import { editWorkspace } from "@/web/lib/writes/workspaces";
+import { deleteWorkspace } from "@/web/lib/writes/workspaces-online";
 
 import { MemberPermissionsCard } from "./components/MemberPermissionsCard";
 import { SettingsNav } from "./SettingsNav";
 
-interface UpdateWorkspaceInput {
-  name: string;
-  slug: string;
-  description: string;
-}
-
 export default function WorkspaceSettings() {
-  const { workspace, members, refetch } = useWorkspace();
+  const { workspace } = useWorkspace();
   useDocumentTitle(`${workspace.name} — Settings`);
   const { toast } = useToast();
   const navigate = useNavigate();
   const { canManageWorkspace, canDeleteWorkspace } = useWorkspacePermissions();
-  const { data: session } = useSession();
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -43,7 +36,6 @@ export default function WorkspaceSettings() {
   const [confirmText, setConfirmText] = useState("");
   const onlineOnly = useOnlineOnly();
 
-  // Sync form fields when workspace data arrives or changes
   const [prevWorkspaceId, setPrevWorkspaceId] = useState<string | null>(null);
   if (workspace && workspace.id !== prevWorkspaceId) {
     setPrevWorkspaceId(workspace.id);
@@ -54,114 +46,47 @@ export default function WorkspaceSettings() {
 
   const qc = useQueryClient();
 
-  // Determine if current user is owner or admin
-  const currentUserId = session?.user?.id;
-  const currentMember = members.find((m) => m.userId === currentUserId);
-  const canEditTheme = currentMember?.role === "owner" || currentMember?.role === "admin";
+  const edit = useWrite(editWorkspace);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [themeSaving, setThemeSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
-  const {
-    mutateAsync: updateWorkspace,
-    isPending: saving,
-    error: saveErrorObj,
-  } = useMutation({
-    mutationFn: (input: UpdateWorkspaceInput) =>
-      api.patch<unknown>(`/api/workspaces/${workspace?.id ?? ""}`, input),
-    onMutate: async (input) => {
-      const key = queryKeys.workspaces.detail(workspace?.id ?? "");
-      await qc.cancelQueries({ queryKey: key });
-      const previousData = qc.getQueryData(key);
-      qc.setQueryData(key, (old: { workspace: WorkspaceDetail } | undefined) =>
-        old
-          ? {
-              workspace: {
-                ...old.workspace,
-                name: input.name,
-                slug: input.slug,
-                description: input.description,
-              },
-            }
-          : old
-      );
-      return { previousData };
-    },
-    onError: (_err, _input, context) => {
-      if (context?.previousData) {
-        qc.setQueryData(queryKeys.workspaces.detail(workspace?.id ?? ""), context.previousData);
-      }
-    },
-    onSettled: () => {
-      void qc.invalidateQueries({ queryKey: queryKeys.workspaces.detail(workspace?.id ?? "") });
-      void qc.invalidateQueries({ queryKey: queryKeys.workspaces.all });
-    },
-  });
-  const saveError = saveErrorObj?.message ?? null;
-
-  const { mutate: updateTheme, isPending: themeSaving } = useMutation({
-    mutationFn: (theme: Theme | null) =>
-      sendWrite({
-        method: "PATCH",
-        path: `/api/workspaces/${workspace.id}`,
-        body: { theme },
-        label: "Change workspace theme",
-      }),
-    networkMode: "always",
-    onMutate: async (newTheme) => {
-      await qc.cancelQueries({ queryKey: queryKeys.workspaces.detail(workspace.id) });
-      const previousData = qc.getQueryData(queryKeys.workspaces.detail(workspace.id));
-      qc.setQueryData(
-        queryKeys.workspaces.detail(workspace.id),
-        (old: { workspace: WorkspaceDetail } | undefined) =>
-          old ? { workspace: { ...old.workspace, theme: newTheme } } : old
-      );
-      return { previousData };
-    },
-    onError: (_err, _newTheme, context) => {
-      if (context?.previousData) {
-        qc.setQueryData(queryKeys.workspaces.detail(workspace.id), context.previousData);
-      }
-      toast("Failed to update theme.", { variant: "error" });
-    },
-    onSuccess: (result) => {
-      if (result.status === "queued") return;
-      void qc.invalidateQueries({ queryKey: queryKeys.workspaces.detail(workspace.id) });
-      void qc.invalidateQueries({ queryKey: queryKeys.workspaces.all });
-      toast("Workspace theme updated.", { variant: "success" });
-      refetch();
-    },
-  });
-
-  const {
-    mutateAsync: deleteWorkspace,
-    isPending: deleting,
-    error: deleteErrorObj,
-  } = useMutation({
-    mutationFn: () => api.delete<unknown>(`/api/workspaces/${workspace?.id ?? ""}`),
-  });
-  const deleteError = deleteErrorObj?.message ?? null;
+  async function updateTheme(theme: Theme | null) {
+    setThemeSaving(true);
+    const { status } = await edit({ workspaceId: workspace.id, fields: { theme } });
+    setThemeSaving(false);
+    if (status !== "refused") toast("Workspace theme updated.", { variant: "success" });
+  }
 
   async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     if (!name.trim()) return;
 
-    try {
-      await updateWorkspace({ name: name.trim(), slug, description: description.trim() });
-      toast("Workspace settings updated.", { variant: "success" });
-      refetch();
-    } catch {
-      // error is captured by the mutation state
-    }
+    setSaving(true);
+    setSaveError(null);
+    const fields = { name: name.trim(), slug, description: description.trim() };
+    const { status } = await edit({ workspaceId: workspace.id, fields }, (error) =>
+      setSaveError(editWorkspace.refusalMessage(error))
+    );
+    setSaving(false);
+    if (status !== "refused") toast("Workspace settings updated.", { variant: "success" });
   }
 
   async function handleDelete() {
     if (confirmText !== "DELETE") return;
 
+    setDeleting(true);
+    setDeleteError(null);
     try {
-      await deleteWorkspace();
+      await deleteWorkspace(qc, workspace.id);
       toast("Workspace deleted.", { variant: "success" });
-      void qc.invalidateQueries({ queryKey: queryKeys.workspaces.all });
       void navigate("/workspaces");
-    } catch {
-      // error is captured by the mutation state
+    } catch (error) {
+      setDeleteError(apiErrorMessage(error, "Failed to delete workspace"));
+    } finally {
+      setDeleting(false);
     }
   }
 
@@ -249,7 +174,7 @@ export default function WorkspaceSettings() {
           </form>
         </Card>
 
-        {canEditTheme && (
+        {canManageWorkspace && (
           <Card>
             <Stack gap="r4">
               <Row gap="r5" align="center">
@@ -262,7 +187,7 @@ export default function WorkspaceSettings() {
               </Text>
               <ThemeGrid
                 activeTheme={activeTheme}
-                onSelect={(t) => updateTheme(t === "default" ? null : t)}
+                onSelect={(t) => void updateTheme(t === "default" ? null : t)}
                 disabled={themeSaving}
               />
             </Stack>

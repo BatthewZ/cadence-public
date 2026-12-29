@@ -60,10 +60,6 @@ describe("ConsoleEmailService", () => {
   });
 
   it("echoes the sender so a misconfigured EMAIL_FROM is visible in dev", async () => {
-    // The dev transport sends nothing, so this line is purely diagnostic —
-    // but it is the diagnostic that matters. An operator debugging why real
-    // mail never arrives can see which sender the same call would have used
-    // against Resend without having to configure Resend to find out.
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
     await new ConsoleEmailService().send({
       to: "test@example.com",

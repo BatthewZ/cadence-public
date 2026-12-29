@@ -4,26 +4,17 @@ import type { RecurrenceRule } from "@/shared/types/recurrence";
 
 import { computeNextDueDate, computeNextStartDate, formatRecurrenceRule } from "./recurrence";
 
-/** Helper: create a UTC date from "YYYY-MM-DD" */
 function utc(iso: string): Date {
   const [y, m, d] = iso.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d));
 }
 
-/** Helper: format a Date to "YYYY-MM-DD" for readable assertions */
 function fmt(date: Date | null): string | null {
   if (!date) return null;
   return date.toISOString().slice(0, 10);
 }
 
-// ---------------------------------------------------------------------------
-// computeNextDueDate
-// ---------------------------------------------------------------------------
-
 describe("computeNextDueDate", () => {
-  // -------------------------------------------------------------------------
-  // Daily
-  // -------------------------------------------------------------------------
   describe("daily frequency", () => {
     it("interval=1 advances by one day", () => {
       const rule: RecurrenceRule = { frequency: "daily", interval: 1 };
@@ -39,7 +30,6 @@ describe("computeNextDueDate", () => {
 
     it("late completion uses completionDate as anchor", () => {
       const rule: RecurrenceRule = { frequency: "daily", interval: 1 };
-      // Due Mon, completed Wed → next is Thu
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-12"), rule);
       expect(fmt(result)).toBe("2025-03-13");
     });
@@ -57,9 +47,6 @@ describe("computeNextDueDate", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Weekly (no daysOfWeek)
-  // -------------------------------------------------------------------------
   describe("weekly frequency (no daysOfWeek)", () => {
     it("interval=1 advances by 7 days", () => {
       const rule: RecurrenceRule = { frequency: "weekly", interval: 1 };
@@ -75,74 +62,63 @@ describe("computeNextDueDate", () => {
 
     it("late completion uses completionDate", () => {
       const rule: RecurrenceRule = { frequency: "weekly", interval: 1 };
-      // Due Mon 3/10, completed Wed 3/12 → anchor is 3/12, next is 3/19
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-12"), rule);
       expect(fmt(result)).toBe("2025-03-19");
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Weekly (with daysOfWeek)
-  // -------------------------------------------------------------------------
   describe("weekly frequency (with daysOfWeek)", () => {
     it("single day: finds next occurrence in next week", () => {
-      // 2025-03-10 is Monday (day 1). Rule: every week on Monday.
       const rule: RecurrenceRule = {
         frequency: "weekly",
         interval: 1,
-        daysOfWeek: [1], // Monday
+        daysOfWeek: [1],
       };
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-10"), rule);
-      expect(fmt(result)).toBe("2025-03-17"); // next Monday
+      expect(fmt(result)).toBe("2025-03-17");
     });
 
     it("single day later in same week", () => {
-      // 2025-03-10 is Monday (day 1). Rule: every week on Friday (5).
       const rule: RecurrenceRule = {
         frequency: "weekly",
         interval: 1,
-        daysOfWeek: [5], // Friday
+        daysOfWeek: [5],
       };
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-10"), rule);
-      expect(fmt(result)).toBe("2025-03-14"); // this Friday
+      expect(fmt(result)).toBe("2025-03-14");
     });
 
     it("multiple days: picks next matching day", () => {
-      // 2025-03-10 is Monday. Rule: Mon, Wed, Fri.
       const rule: RecurrenceRule = {
         frequency: "weekly",
         interval: 1,
         daysOfWeek: [1, 3, 5],
       };
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-10"), rule);
-      expect(fmt(result)).toBe("2025-03-12"); // Wednesday
+      expect(fmt(result)).toBe("2025-03-12");
     });
 
     it("multiple days: wraps to next week when past all days", () => {
-      // 2025-03-14 is Friday. Rule: every week on Mon, Wed.
       const rule: RecurrenceRule = {
         frequency: "weekly",
         interval: 1,
         daysOfWeek: [1, 3],
       };
       const result = computeNextDueDate(utc("2025-03-14"), utc("2025-03-14"), rule);
-      expect(fmt(result)).toBe("2025-03-17"); // next Monday
+      expect(fmt(result)).toBe("2025-03-17");
     });
 
     it("interval=2: skips a week", () => {
-      // 2025-03-10 is Monday. Rule: every 2 weeks on Mon.
       const rule: RecurrenceRule = {
         frequency: "weekly",
         interval: 2,
         daysOfWeek: [1],
       };
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-10"), rule);
-      expect(fmt(result)).toBe("2025-03-24"); // Monday two weeks later
+      expect(fmt(result)).toBe("2025-03-24");
     });
 
     it("late completion finds next matching day after anchor", () => {
-      // Due Mon 3/10, completed Wed 3/12. Rule: every week on Mon.
-      // Anchor is Wed 3/12. Next Mon after that is 3/17.
       const rule: RecurrenceRule = {
         frequency: "weekly",
         interval: 1,
@@ -153,8 +129,6 @@ describe("computeNextDueDate", () => {
     });
 
     it("late completion with multiple days picks first valid after anchor", () => {
-      // Due Mon 3/10, completed Wed 3/12. Rule: every week on Mon, Fri.
-      // Anchor is Wed 3/12. Next matching day after Wed is Fri 3/14.
       const rule: RecurrenceRule = {
         frequency: "weekly",
         interval: 1,
@@ -165,20 +139,16 @@ describe("computeNextDueDate", () => {
     });
 
     it("weekend days: Saturday and Sunday", () => {
-      // 2025-03-10 is Monday. Rule: every week on Sat (6) and Sun (0).
       const rule: RecurrenceRule = {
         frequency: "weekly",
         interval: 1,
         daysOfWeek: [0, 6],
       };
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-10"), rule);
-      expect(fmt(result)).toBe("2025-03-15"); // Saturday
+      expect(fmt(result)).toBe("2025-03-15");
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Monthly (dayOfMonth)
-  // -------------------------------------------------------------------------
   describe("monthly frequency (dayOfMonth)", () => {
     it("normal month advance", () => {
       const rule: RecurrenceRule = {
@@ -251,13 +221,8 @@ describe("computeNextDueDate", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Monthly (nthWeekday)
-  // -------------------------------------------------------------------------
   describe("monthly frequency (nthWeekday)", () => {
     it("1st Monday of the month", () => {
-      // 2025-03-03 is the 1st Monday of March.
-      // Next: 1st Monday of April = 2025-04-07
       const rule: RecurrenceRule = {
         frequency: "monthly",
         interval: 1,
@@ -268,8 +233,6 @@ describe("computeNextDueDate", () => {
     });
 
     it("2nd Tuesday of the month", () => {
-      // 2025-03-11 is the 2nd Tuesday of March.
-      // Next: 2nd Tuesday of April = 2025-04-08
       const rule: RecurrenceRule = {
         frequency: "monthly",
         interval: 1,
@@ -280,8 +243,6 @@ describe("computeNextDueDate", () => {
     });
 
     it("3rd Friday of the month", () => {
-      // 2025-03-21 is the 3rd Friday of March.
-      // Next: 3rd Friday of April = 2025-04-18
       const rule: RecurrenceRule = {
         frequency: "monthly",
         interval: 1,
@@ -292,8 +253,6 @@ describe("computeNextDueDate", () => {
     });
 
     it("5th Monday falls back to last Monday when 5th doesn't exist", () => {
-      // Rule: 5th Monday. In April 2025, Mondays are 7, 14, 21, 28 (only 4).
-      // Should fall back to the 4th Monday = April 28.
       const rule: RecurrenceRule = {
         frequency: "monthly",
         interval: 1,
@@ -304,9 +263,6 @@ describe("computeNextDueDate", () => {
     });
 
     it("5th Monday exists in a month that has 5 Mondays", () => {
-      // March 2025 has Mondays: 3, 10, 17, 24, 31 → 5th Monday is March 31.
-      // Anchor: Feb 2025. Rule: 5th Monday, interval 1.
-      // Feb → March. March 31 is the 5th Monday.
       const rule: RecurrenceRule = {
         frequency: "monthly",
         interval: 1,
@@ -317,8 +273,6 @@ describe("computeNextDueDate", () => {
     });
 
     it("interval=2 advances by 2 months", () => {
-      // 1st Monday of Jan 2025 = Jan 6.
-      // Skip 2 months → 1st Monday of March 2025 = March 3.
       const rule: RecurrenceRule = {
         frequency: "monthly",
         interval: 2,
@@ -329,8 +283,6 @@ describe("computeNextDueDate", () => {
     });
 
     it("4th Thursday (Thanksgiving-style)", () => {
-      // 4th Thursday of November 2025.
-      // Nov 2025 Thursdays: 6, 13, 20, 27 → 4th is Nov 27.
       const rule: RecurrenceRule = {
         frequency: "monthly",
         interval: 1,
@@ -341,9 +293,6 @@ describe("computeNextDueDate", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Monthly (neither dayOfMonth nor nthWeekday)
-  // -------------------------------------------------------------------------
   describe("monthly frequency (plain - no dayOfMonth, no nthWeekday)", () => {
     it("advances by interval months keeping same day", () => {
       const rule: RecurrenceRule = { frequency: "monthly", interval: 1 };
@@ -353,7 +302,6 @@ describe("computeNextDueDate", () => {
 
     it("clamps day to end-of-month when target month is shorter", () => {
       const rule: RecurrenceRule = { frequency: "monthly", interval: 1 };
-      // March 31 → April has 30 days
       const result = computeNextDueDate(utc("2025-03-31"), utc("2025-03-31"), rule);
       expect(fmt(result)).toBe("2025-04-30");
     });
@@ -365,9 +313,6 @@ describe("computeNextDueDate", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Yearly
-  // -------------------------------------------------------------------------
   describe("yearly frequency", () => {
     it("interval=1 advances by one year", () => {
       const rule: RecurrenceRule = { frequency: "yearly", interval: 1 };
@@ -400,9 +345,6 @@ describe("computeNextDueDate", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // End date
-  // -------------------------------------------------------------------------
   describe("end date", () => {
     it("returns the date when computed date is before endDate", () => {
       const rule: RecurrenceRule = {
@@ -421,7 +363,6 @@ describe("computeNextDueDate", () => {
         endDate: "2025-03-11",
       };
       const result = computeNextDueDate(utc("2025-03-11"), utc("2025-03-11"), rule);
-      // Next would be 2025-03-12, which is after endDate 2025-03-11
       expect(result).toBeNull();
     });
 
@@ -432,7 +373,6 @@ describe("computeNextDueDate", () => {
         endDate: "2025-03-12",
       };
       const result = computeNextDueDate(utc("2025-03-11"), utc("2025-03-11"), rule);
-      // Next would be 2025-03-12, which equals endDate → null (exclusive)
       expect(result).toBeNull();
     });
 
@@ -443,7 +383,7 @@ describe("computeNextDueDate", () => {
         endDate: "2025-03-20",
       };
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-10"), rule);
-      expect(fmt(result)).toBe("2025-03-17"); // within range
+      expect(fmt(result)).toBe("2025-03-17");
     });
 
     it("weekly frequency returns null when next occurrence exceeds endDate", () => {
@@ -453,7 +393,6 @@ describe("computeNextDueDate", () => {
         endDate: "2025-03-15",
       };
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-10"), rule);
-      // Next would be 2025-03-17, which exceeds endDate 2025-03-15
       expect(result).toBeNull();
     });
 
@@ -465,7 +404,6 @@ describe("computeNextDueDate", () => {
         endDate: "2025-04-14",
       };
       const result = computeNextDueDate(utc("2025-03-15"), utc("2025-03-15"), rule);
-      // Next would be 2025-04-15, which exceeds endDate 2025-04-14
       expect(result).toBeNull();
     });
 
@@ -476,25 +414,19 @@ describe("computeNextDueDate", () => {
         endDate: "2026-01-01",
       };
       const result = computeNextDueDate(utc("2025-06-15"), utc("2025-06-15"), rule);
-      // Next would be 2026-06-15, which exceeds endDate
       expect(result).toBeNull();
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Late completion (anchor uses completionDate)
-  // -------------------------------------------------------------------------
   describe("late completion anchoring", () => {
     it("daily: late completion skips forward", () => {
       const rule: RecurrenceRule = { frequency: "daily", interval: 1 };
-      // Due March 10, completed March 15 → next is March 16
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-15"), rule);
       expect(fmt(result)).toBe("2025-03-16");
     });
 
     it("weekly: late completion skips forward past missed week", () => {
       const rule: RecurrenceRule = { frequency: "weekly", interval: 1 };
-      // Due Monday 3/10, completed Wednesday 3/19 → anchor 3/19, next 3/26
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-19"), rule);
       expect(fmt(result)).toBe("2025-03-26");
     });
@@ -503,10 +435,8 @@ describe("computeNextDueDate", () => {
       const rule: RecurrenceRule = {
         frequency: "weekly",
         interval: 1,
-        daysOfWeek: [1], // Monday
+        daysOfWeek: [1],
       };
-      // Due Monday 3/10, completed Wednesday 3/12. Anchor = 3/12.
-      // Next Monday after 3/12 is 3/17.
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-12"), rule);
       expect(fmt(result)).toBe("2025-03-17");
     });
@@ -517,42 +447,31 @@ describe("computeNextDueDate", () => {
         interval: 1,
         dayOfMonth: 1,
       };
-      // Due March 1, completed March 20 → anchor is March 20.
-      // Advance 1 month from anchor → April, set day to 1 → April 1.
-      // April 1 is after March 20, so it's the correct result.
       const result = computeNextDueDate(utc("2025-03-01"), utc("2025-03-20"), rule);
       expect(fmt(result)).toBe("2025-04-01");
     });
 
     it("yearly: very late completion", () => {
       const rule: RecurrenceRule = { frequency: "yearly", interval: 1 };
-      // Due Jan 1 2025, completed June 15 2025 → anchor June 15 → next June 15 2026
       const result = computeNextDueDate(utc("2025-01-01"), utc("2025-06-15"), rule);
       expect(fmt(result)).toBe("2026-06-15");
     });
 
     it("on-time completion uses dueDate as anchor", () => {
       const rule: RecurrenceRule = { frequency: "daily", interval: 1 };
-      // Due March 10, completed March 10 (on time) → anchor is March 10 → next March 11
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-10"), rule);
       expect(fmt(result)).toBe("2025-03-11");
     });
 
     it("early completion still uses dueDate as anchor", () => {
       const rule: RecurrenceRule = { frequency: "daily", interval: 1 };
-      // Due March 10, completed March 8 (early) → anchor is March 10 → next March 11
       const result = computeNextDueDate(utc("2025-03-10"), utc("2025-03-08"), rule);
       expect(fmt(result)).toBe("2025-03-11");
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Edge: result must be strictly after anchor
-  // -------------------------------------------------------------------------
   describe("result is strictly after anchor", () => {
     it("weekly daysOfWeek: anchor day matches rule day but result is in the future", () => {
-      // 2025-03-10 is Monday. Rule: every week on Monday.
-      // Computed from anchor Monday → must land on a FUTURE Monday (3/17), not 3/10.
       const rule: RecurrenceRule = {
         frequency: "weekly",
         interval: 1,
@@ -564,9 +483,6 @@ describe("computeNextDueDate", () => {
     });
 
     it("monthly nthWeekday: computed date in target month is before anchor", () => {
-      // Anchor: March 28. Rule: 1st Monday, interval 1.
-      // April 1st Monday is April 7. Anchor is March 28.
-      // April 7 > March 28, so it should be fine.
       const rule: RecurrenceRule = {
         frequency: "monthly",
         interval: 1,
@@ -579,20 +495,8 @@ describe("computeNextDueDate", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// computeNextStartDate
-// ---------------------------------------------------------------------------
-
-/**
- * computeNextStartDate derives the spawned instance's startDate from the next
- * due date by preserving the previous start→due whole-day span. These tests
- * matter because recurrence is anchored exclusively on due dates — if the
- * derived offset drifted (month boundaries, DST), recurring date-range tasks
- * would silently shrink or grow their planned duration on every completion.
- */
 describe("computeNextStartDate", () => {
   it("3-day span with weekly recurrence: next start = next due − 3 days", () => {
-    // Previous instance spans Fri 3/7 → Mon 3/10 (3 whole days).
     const prevStart = utc("2025-03-07");
     const prevDue = utc("2025-03-10");
     const rule: RecurrenceRule = { frequency: "weekly", interval: 1 };
@@ -600,7 +504,7 @@ describe("computeNextStartDate", () => {
     expect(fmt(nextDue)).toBe("2025-03-17");
 
     const nextStart = computeNextStartDate(nextDue!, prevStart, prevDue);
-    expect(fmt(nextStart)).toBe("2025-03-14"); // 3 days before next due
+    expect(fmt(nextStart)).toBe("2025-03-14");
   });
 
   it("zero-duration span (start === due): next start equals next due", () => {
@@ -615,28 +519,21 @@ describe("computeNextStartDate", () => {
   it("month-boundary span: start Jan 30 → due Feb 2 keeps a 3-day span", () => {
     const prevStart = utc("2025-01-30");
     const prevDue = utc("2025-02-02");
-    // Monthly on the 2nd: next due is March 2.
     const rule: RecurrenceRule = { frequency: "monthly", interval: 1, dayOfMonth: 2 };
     const nextDue = computeNextDueDate(prevDue, prevDue, rule);
     expect(fmt(nextDue)).toBe("2025-03-02");
 
-    // Subtracting 3 days from March 2 must roll back across the month
-    // boundary into February (non-leap 2025 → Feb 27).
     const nextStart = computeNextStartDate(nextDue!, prevStart, prevDue);
     expect(fmt(nextStart)).toBe("2025-02-27");
   });
 
   it("year-boundary subtraction: next start rolls back into the previous year", () => {
-    // 5-day span ending Jan 2 → start must land in the previous December.
     const nextStart = computeNextStartDate(utc("2026-01-02"), utc("2025-12-22"), utc("2025-12-27"));
     expect(fmt(nextStart)).toBe("2025-12-28");
   });
 
   describe("DST windows (UTC math is drift-free)", () => {
     it("span straddling US spring-forward (2025-03-09) stays exactly 3 days", () => {
-      // US DST starts Sun 2025-03-09 (local clocks lose an hour). In local
-      // time the start→due delta would be 71h ≠ 3 days; in UTC-midnight
-      // timestamps it is exactly 72h, so the span is recovered losslessly.
       const prevStart = utc("2025-03-08");
       const prevDue = utc("2025-03-11");
       expect(prevDue.getTime() - prevStart.getTime()).toBe(3 * 86_400_000);
@@ -646,7 +543,6 @@ describe("computeNextStartDate", () => {
     });
 
     it("span straddling US fall-back (2025-11-02) stays exactly 3 days", () => {
-      // US DST ends Sun 2025-11-02 (local clocks gain an hour → 73h locally).
       const prevStart = utc("2025-11-01");
       const prevDue = utc("2025-11-04");
       expect(prevDue.getTime() - prevStart.getTime()).toBe(3 * 86_400_000);
@@ -656,8 +552,6 @@ describe("computeNextStartDate", () => {
     });
 
     it("next due itself inside a DST window subtracts whole UTC days", () => {
-      // EU DST starts Sun 2025-03-30. Next due Mon 3/31 with a 2-day span
-      // must give Sat 3/29 — crossing the transition without drift.
       const nextStart = computeNextStartDate(
         utc("2025-03-31"),
         utc("2025-03-24"),
@@ -668,14 +562,7 @@ describe("computeNextStartDate", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// formatRecurrenceRule
-// ---------------------------------------------------------------------------
-
 describe("formatRecurrenceRule", () => {
-  // -------------------------------------------------------------------------
-  // Daily
-  // -------------------------------------------------------------------------
   describe("daily", () => {
     it('formats interval=1 as "Every day"', () => {
       expect(formatRecurrenceRule({ frequency: "daily", interval: 1 })).toBe("Every day");
@@ -690,9 +577,6 @@ describe("formatRecurrenceRule", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Weekly
-  // -------------------------------------------------------------------------
   describe("weekly", () => {
     it('formats interval=1 with no days as "Every week"', () => {
       expect(formatRecurrenceRule({ frequency: "weekly", interval: 1 })).toBe("Every week");
@@ -763,9 +647,6 @@ describe("formatRecurrenceRule", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Monthly
-  // -------------------------------------------------------------------------
   describe("monthly", () => {
     it('formats plain monthly as "Every month"', () => {
       expect(formatRecurrenceRule({ frequency: "monthly", interval: 1 })).toBe("Every month");
@@ -926,9 +807,6 @@ describe("formatRecurrenceRule", () => {
     });
   });
 
-  // -------------------------------------------------------------------------
-  // Yearly
-  // -------------------------------------------------------------------------
   describe("yearly", () => {
     it('formats interval=1 as "Every year"', () => {
       expect(formatRecurrenceRule({ frequency: "yearly", interval: 1 })).toBe("Every year");

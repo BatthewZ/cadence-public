@@ -13,7 +13,6 @@ const install = vi.hoisted(() => ({
 
 vi.mock("@/web/lib/pwa", () => ({ useInstall: () => install.state }));
 
-// jsdom implements neither showModal nor close; toggle `open` as they do.
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = function (this: HTMLDialogElement) {
     this.setAttribute("open", "");

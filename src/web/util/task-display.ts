@@ -1,4 +1,4 @@
-import type { TaskPriority } from "@/shared/types/roles";
+import { TASK_PRIORITIES, type TaskPriority } from "@/shared/types/roles";
 
 type BadgeVariant = "default" | "info" | "success" | "warning" | "error";
 
@@ -18,13 +18,9 @@ export const PRIORITY_LABEL: Record<TaskPriority, string> = {
   none: "None",
 };
 
-export const PRIORITY_SORT_ORDER: Record<TaskPriority, number> = {
-  urgent: 0,
-  high: 1,
-  medium: 2,
-  low: 3,
-  none: 4,
-};
+export function priorityRank(priority: TaskPriority): number | null {
+  return priority === "none" ? null : TASK_PRIORITIES.indexOf(priority);
+}
 
 export function getPriorityBadgeVariant(priority: string): BadgeVariant {
   return PRIORITY_BADGE_VARIANT[priority as TaskPriority] ?? "default";
@@ -34,13 +30,10 @@ export function getPriorityLabel(priority: string): string {
   return PRIORITY_LABEL[priority as TaskPriority] ?? priority;
 }
 
-export const PRIORITY_OPTIONS: Array<{ value: TaskPriority; label: string }> = [
-  { value: "urgent", label: "Urgent" },
-  { value: "high", label: "High" },
-  { value: "medium", label: "Medium" },
-  { value: "low", label: "Low" },
-  { value: "none", label: "None" },
-];
+export const PRIORITY_OPTIONS = TASK_PRIORITIES.map((value) => ({
+  value,
+  label: PRIORITY_LABEL[value],
+}));
 
 export const PRIORITY_DOT_CLASS: Record<string, string> = {
   urgent: "bg-status-error",

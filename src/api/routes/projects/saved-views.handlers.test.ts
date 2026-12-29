@@ -1,12 +1,13 @@
 import { Hono } from "hono";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { SavedView, SavedViewState } from "../../../shared/schemas/saved-view";
+import type { SavedViewState } from "../../../shared/schemas/saved-view";
 import {
   createSavedViewSchema,
   MAX_SAVED_VIEWS_PER_PROJECT_USER,
   updateSavedViewSchema,
 } from "../../../shared/schemas/saved-view";
+import type { SavedView } from "../../../shared/types/api";
 import type { AppEnv } from "../../env";
 import { validateBody } from "../../middleware/validate";
 import {
@@ -27,27 +28,6 @@ import {
   listSavedViews,
   updateSavedView,
 } from "./saved-views.handlers";
-
-/**
- * Saved-view handler tests.
- *
- * These run against a real in-memory D1 (not mocks) because the behaviors
- * that matter are SQL-level: the `LOWER(name)` duplicate probe, the
- * creator-scoped WHERE clauses, the json-mode round-trip of `state`, and the
- * fractional-index ordering. The two contracts most worth defending:
- *
- * 1. **Cross-user 404, never 403** — a teammate's view id must be
- *    indistinguishable from a missing one. Two apps authed as different
- *    users hit the SAME project to prove it.
- * 2. **Unknown `state.params` keys round-trip verbatim** — the
- *    forward-compatibility contract that lets newer clients save params this
- *    server has never heard of without an older deployment corrupting them.
- *
- * Also pinned here (so a future refactor cannot silently regress it): saved
- * view mutations must NOT bump `project.updatedAt` — they are private
- * bookmarks, and bumping it would invalidate freshness polling for the whole
- * team.
- */
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -71,8 +51,6 @@ beforeAll(async () => {
   await seedProjectMember(d1, projectId, TEST_USER.id, "admin");
   await seedProjectMember(d1, projectId, TEST_USER_2.id, "member");
 
-  // A second project both users can access — used to prove a valid view id
-  // 404s when addressed through the WRONG project's path.
   otherProjectId = await seedProject(d1, workspaceId, { name: "Other Project" });
   await seedProjectMember(d1, otherProjectId, TEST_USER.id, "admin");
 });
@@ -81,12 +59,6 @@ afterAll(async () => {
   await dispose();
 });
 
-/**
- * Build a test app authed as the given user. Route middleware
- * (requireProjectAccess) is exercised by its own test suite; here fakeAuth
- * supplies the user/projectAccess context so the handlers' creator-scoping
- * is what carries the isolation guarantees under test.
- */
 function createApp(user: TestUser) {
   const app = new Hono<AppEnv>();
   const auth = fakeAuth(d1, user, {
@@ -138,12 +110,6 @@ async function listViews(app: Hono<AppEnv>, pid: string): Promise<SavedView[]> {
   return body.views;
 }
 
-/**
- * Seed a saved view directly via SQL — used by the cap test, where creating
- * 20 rows through the HTTP handler (3 batched reads + 1 insert each) would
- * be needlessly slow. Timestamps are Unix SECONDS to match Drizzle's
- * integer-timestamp convention (see seed.ts's toSec rationale).
- */
 async function seedSavedViewRow(
   pid: string,
   creatorId: string,
@@ -166,8 +132,6 @@ describe("createSavedView", () => {
     const pid = await seedProject(d1, workspaceId, { name: "Create RT" });
     const app = createApp(TEST_USER);
 
-    // "sort" is NOT a param this server knows about — the forward-compat
-    // contract says it must survive storage verbatim anyway.
     const state: SavedViewState = {
       tab: "timeline",
       params: { assignee: "u1,u2", groupBy: "assignee", sort: "manual" },
@@ -180,13 +144,10 @@ describe("createSavedView", () => {
     expect(created.creatorId).toBe(TEST_USER.id);
     expect(created.name).toBe("My Urgent");
     expect(created.position).toBeTruthy();
-    // API contract: ISO date strings, not epoch numbers.
     expect(typeof created.createdAt).toBe("string");
     expect(new Date(created.createdAt).getTime()).not.toBeNaN();
     expect(created.updatedAt).toBe(created.createdAt);
 
-    // Assert against a fresh GET, not the POST echo — this proves the JSON
-    // column stored and re-hydrated the snapshot, unknown key included.
     const [fetched] = await listViews(app, pid);
     expect(fetched.state).toEqual(state);
     expect(fetched.state.params.sort).toBe("manual");
@@ -212,8 +173,6 @@ describe("createSavedView", () => {
     const pid = await seedProject(d1, workspaceId, { name: "Create Per-User" });
 
     const created1 = await createView(createApp(TEST_USER), pid, "My Urgent");
-    // Views are private: uniqueness is per (project, creator), so user2
-    // reusing user1's name must succeed.
     const created2 = await createView(createApp(TEST_USER_2), pid, "My Urgent");
 
     expect(created1.creatorId).toBe(TEST_USER.id);
@@ -238,7 +197,6 @@ describe("createSavedView", () => {
     );
     expect(res.status).toBe(400);
 
-    // The cap is per (project, user): a DIFFERENT user is unaffected.
     const created = await createView(createApp(TEST_USER_2), pid, "One Too Many");
     expect(created.creatorId).toBe(TEST_USER_2.id);
   });
@@ -267,7 +225,6 @@ describe("createSavedView", () => {
       .bind(projectId)
       .first<{ updatedAt: number }>();
 
-    // Personal bookmarks must never invalidate the team's freshness polling.
     expect(after?.updatedAt).toBe(before?.updatedAt);
   });
 });
@@ -283,7 +240,6 @@ describe("listSavedViews", () => {
 
     const views = await listViews(app, pid);
     expect(views.map((v) => v.name)).toEqual(["First", "Second", "Third"]);
-    // The ordering must come from the fractional index, not insert order.
     expect(first.position < second.position).toBe(true);
     expect(second.position < third.position).toBe(true);
   });
@@ -328,9 +284,6 @@ describe("updateSavedView", () => {
 
   it("updates state (last-write-wins), preserves unknown keys, and bumps updatedAt", async () => {
     const pid = await seedProject(d1, workspaceId, { name: "Update State" });
-    // Seed with an OLD timestamp so the updatedAt bump is observable despite
-    // second-granularity storage (a create-then-patch in the same second
-    // would make `updatedAt > createdAt` unprovable).
     const id = crypto.randomUUID();
     const oldSec = Math.floor(new Date("2025-01-01T00:00:00Z").getTime() / 1000);
     await d1
@@ -359,7 +312,6 @@ describe("updateSavedView", () => {
       new Date(body.view.createdAt).getTime()
     );
 
-    // And the new snapshot (unknown key included) survives a storage read.
     const [fetched] = await listViews(app, pid);
     expect(fetched.state.params.futureParam).toBe("kept-verbatim");
   });
@@ -380,14 +332,34 @@ describe("updateSavedView", () => {
     expect(res.status).toBe(409);
   });
 
+  it("changes a view sent with its own name beside one that differs only by capitals", async () => {
+    const pid = await seedProject(d1, workspaceId, { name: "Update Own Name" });
+    await seedSavedViewRow(pid, TEST_USER.id, "Imported", "a0");
+    const id = await seedSavedViewRow(pid, TEST_USER.id, "imported", "a1");
+
+    const path = `/projects/${pid}/views/${id}`;
+    const body = { name: "imported", state: { tab: "timeline", params: {} } };
+    const res = await createApp(TEST_USER).request(path, jsonRequest("PATCH", path, body));
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ view: body });
+  });
+
+  it("refuses another view's exact name when they differ by a capital outside A to Z", async () => {
+    const pid = await seedProject(d1, workspaceId, { name: "Update Umlaut" });
+    const app = createApp(TEST_USER);
+    const upper = await createView(app, pid, "Ärger");
+    await createView(app, pid, "ärger");
+
+    const path = `/projects/${pid}/views/${upper.id}`;
+    const res = await app.request(path, jsonRequest("PATCH", path, { name: "ärger" }));
+    expect(res.status).toBe(409);
+  });
+
   it("allows renaming to the same name with only a case change (pinned: case-correction is legal)", async () => {
     const pid = await seedProject(d1, workspaceId, { name: "Update Case" });
     const app = createApp(TEST_USER);
     const created = await createView(app, pid, "my urgent");
 
-    // The LOWER() duplicate probe matches the row's OWN name here; the
-    // changed-name guard must recognize this as a self-match, not a
-    // collision, so users can fix capitalization in place.
     const res = await app.request(
       `/projects/${pid}/views/${created.id}`,
       jsonRequest("PATCH", `/projects/${pid}/views/${created.id}`, {
@@ -430,8 +402,6 @@ describe("updateSavedView", () => {
       })
     );
 
-    // Uniqueness is per-creator, so colliding with a TEAMMATE'S private
-    // view name must succeed.
     expect(res.status).toBe(200);
   });
 
@@ -446,10 +416,8 @@ describe("updateSavedView", () => {
       })
     );
 
-    // 404, NOT 403: a 403 would confirm to user1 that the guessed id exists.
     expect(res.status).toBe(404);
 
-    // And the victim's view is untouched.
     const [unchanged] = await listViews(createApp(TEST_USER_2), pid);
     expect(unchanged.name).toBe("Private View");
   });

@@ -5,9 +5,10 @@ import { user as userTable } from "../../../../db/schema/auth";
 import { comment, task } from "../../../../db/schema/task";
 import { createCommentSchema, updateCommentSchema } from "../../../../shared/schemas/comment";
 import type { AppEnv } from "../../../env";
-import { resolveProjectAccess } from "../../../lib/access";
+import { currentProjectAccess } from "../../../lib/access";
 import { clientIdConflict } from "../../../lib/client-id";
 import { errorResponse } from "../../../lib/error-response";
+import { logError } from "../../../lib/log-path";
 import { parseMentions } from "../../../lib/mentions";
 import { createNotifications } from "../../../lib/notifications";
 import {
@@ -18,13 +19,8 @@ import {
 } from "../../../lib/pagination";
 import { requireParam } from "../../../lib/params";
 import { validJson } from "../../../lib/validated";
-import { dispatchWebhook } from "../../../lib/webhook-payloads";
-import { enforceTokenProjectBinding } from "../../../middleware/authorize";
+import { currentProjectTarget, dispatchWebhook } from "../../../lib/webhook-payloads";
 import { logActivity } from "../log-activity";
-
-// ---------------------------------------------------------------------------
-// Comment Handlers
-// ---------------------------------------------------------------------------
 
 export async function createComment(c: Context<AppEnv>) {
   const db = c.get("db");
@@ -74,12 +70,12 @@ export async function createComment(c: Context<AppEnv>) {
       }
     }
   } catch (error) {
-    console.error(
-      "Failed to process mentions or notifications for createComment:",
+    logError(
+      "Failed to process mentions or notifications for createComment",
       { taskId, userId: user.id, commentId: id },
-      error
+      error,
+      c
     );
-    // Non-fatal: comment was already created
   }
 
   try {
@@ -91,32 +87,28 @@ export async function createComment(c: Context<AppEnv>) {
       apiTokenId: c.get("apiToken")?.id ?? null,
     });
   } catch (error) {
-    console.error(
-      "Failed to log activity for createComment:",
+    logError(
+      "Failed to log activity for createComment",
       { taskId, userId: user.id, commentId: id },
-      error
+      error,
+      c
     );
-    // Non-fatal: comment was already created
   }
 
-  // Non-blocking webhook dispatch for task.comment_created
-  const currentProject = c.get("currentProject");
-  if (currentProject) {
-    dispatchWebhook(c, currentProject.id, [
-      {
-        event: "task.comment_created",
-        data: {
-          id: newComment.id,
-          taskId: newComment.taskId,
-          authorId: newComment.authorId,
-          author: { id: user.id, name: user.name, email: user.email },
-          body: newComment.body,
-          createdAt: newComment.createdAt.toISOString(),
-          updatedAt: newComment.updatedAt.toISOString(),
-        },
+  dispatchWebhook(c, currentProjectTarget(c), [
+    {
+      event: "task.comment_created",
+      data: {
+        id: newComment.id,
+        taskId: newComment.taskId,
+        authorId: newComment.authorId,
+        author: { id: user.id, name: user.name, email: user.email },
+        body: newComment.body,
+        createdAt: newComment.createdAt.toISOString(),
+        updatedAt: newComment.updatedAt.toISOString(),
       },
-    ]);
-  }
+    },
+  ]);
 
   return c.json({ comment: { ...newComment, authorName: user.name } }, 201);
 }
@@ -127,42 +119,13 @@ export async function updateComment(c: Context<AppEnv>) {
   const commentId = requireParam(c, "commentId");
   const body = validJson(c, updateCommentSchema);
 
-  // Look up the comment
-  const [found] = await db.select().from(comment).where(eq(comment.id, commentId)).limit(1);
-
-  if (!found) {
-    return errorResponse(c, "Comment not found", 404);
-  }
-
-  // Only the author can edit their own comment
-  if (found.authorId !== user.id) {
-    return errorResponse(c, "Forbidden", 403);
-  }
-
-  // Verify the user still has access to the project
-  const [parentTask] = await db
-    .select({ projectId: task.projectId })
-    .from(task)
-    .where(eq(task.id, found.taskId))
+  const [found] = await db
+    .select({ taskId: comment.taskId, authorId: comment.authorId })
+    .from(comment)
+    .where(eq(comment.id, commentId))
     .limit(1);
-
-  if (!parentTask) {
-    return errorResponse(c, "Parent task not found", 404);
-  }
-
-  const accessResult = await resolveProjectAccess(db, parentTask.projectId, user.id);
-
-  if (!accessResult) {
-    return errorResponse(c, "Forbidden", 403);
-  }
-
-  // PAT binding guard. `/comments/:commentId` carries no projectId or taskId,
-  // so no project/task middleware can run here and the token's workspace
-  // binding and selected-project list would otherwise go unchecked — the
-  // author check above is about the human, not the credential. Shared policy,
-  // same generic 403 as the middleware.
-  const denied = enforceTokenProjectBinding(c, accessResult.project);
-  if (denied) return denied;
+  if (!found) return errorResponse(c, "Not found", 404);
+  if (found.authorId !== user.id) return errorResponse(c, "Forbidden", 403);
 
   const now = new Date();
 
@@ -183,14 +146,14 @@ export async function updateComment(c: Context<AppEnv>) {
       apiTokenId: c.get("apiToken")?.id ?? null,
     });
   } catch (error) {
-    console.error("Failed to log activity for updateComment:", error);
-    // Non-fatal: comment was already updated
+    logError(
+      "Failed to log activity for updateComment",
+      { taskId: found.taskId, userId: user.id, commentId },
+      error,
+      c
+    );
   }
 
-  // Enrich with authorName to mirror createComment/listComments responses —
-  // the web `Comment` contract pins authorName as required, and the author-only
-  // guard above (403 for non-authors) guarantees the actor IS the author, so
-  // user.name is the correct value without an extra lookup.
   return c.json({ comment: { ...updated, authorName: user.name } });
 }
 
@@ -199,65 +162,15 @@ export async function deleteComment(c: Context<AppEnv>) {
   const user = c.get("user")!;
   const commentId = requireParam(c, "commentId");
 
-  // Look up the comment
-  const [found] = await db.select().from(comment).where(eq(comment.id, commentId)).limit(1);
-
-  if (!found) {
-    return errorResponse(c, "Comment not found", 404);
-  }
-
-  // Resolve the owning project so access can be checked against it.
-  const [parentTask] = await db
-    .select({ projectId: task.projectId })
-    .from(task)
-    .where(eq(task.id, found.taskId))
+  const [found] = await db
+    .select({ taskId: comment.taskId, authorId: comment.authorId })
+    .from(comment)
+    .where(eq(comment.id, commentId))
     .limit(1);
-
-  if (!parentTask) {
-    return errorResponse(c, "Parent task not found", 404);
-  }
-
-  // Authorization, resolved UNCONDITIONALLY for every caller.
-  //
-  // The rule to preserve is about DIRECTION, not literal shape. `updateComment`
-  // above pre-filters on authorship first, but only in the DENY direction
-  // (`authorId !== user.id` → 403), which fails closed and is safe. What must
-  // never appear is the ALLOW-side mirror — `if (authorId === user.id)` used to
-  // skip ahead — because that grants without ever asking whether the caller
-  // still has access. Do not "match updateComment" by copying its ordering and
-  // flipping the comparison; that reintroduces exactly the bug below.
-  //
-  // Authorship is not authorization. `comment.authorId` records who wrote the
-  // row historically; it says nothing about whether that person may still
-  // touch the project today. Membership is revocable and authorship is not, so
-  // an `if (authorId === user.id)` short-circuit placed BEFORE this call
-  // hands every past author a permanent write key to a project they have been
-  // removed from: deleting the comment is itself a write, and it bumps the
-  // parent task's `updatedAt` for everyone still in the project. That was a
-  // real hole here — the access resolution used to live inside the non-author
-  // branch, so an offboarded user could still delete their own comments while
-  // `updateComment`, which always resolved access, correctly refused them the
-  // same second. Resolve first, decide after; the author check is a
-  // NARROWING of an already-granted access, never a bypass of it.
-  //
-  // Any access level is enough for the author (matching `updateComment`, where
-  // a viewer may edit their own words); non-authors need project admin.
-  const accessResult = await resolveProjectAccess(db, parentTask.projectId, user.id);
-
-  if (!accessResult) {
+  if (!found) return errorResponse(c, "Not found", 404);
+  if (found.authorId !== user.id && currentProjectAccess(c).role !== "admin") {
     return errorResponse(c, "Forbidden", 403);
   }
-
-  if (found.authorId !== user.id && accessResult.role !== "admin") {
-    return errorResponse(c, "Forbidden", 403);
-  }
-
-  // PAT binding guard — see `updateComment`. Placed after the human check so
-  // a caller failing both is denied for the human reason first and no
-  // PAT-specific signal leaks. It is a second, independent gate: the human
-  // check above says the person may act, this one says the credential may.
-  const denied = enforceTokenProjectBinding(c, accessResult.project);
-  if (denied) return denied;
 
   const now = new Date();
   await db.batch([
@@ -273,16 +186,16 @@ export async function deleteComment(c: Context<AppEnv>) {
       apiTokenId: c.get("apiToken")?.id ?? null,
     });
   } catch (error) {
-    console.error("Failed to log activity for deleteComment:", error);
-    // Non-fatal: comment was already deleted
+    logError(
+      "Failed to log activity for deleteComment",
+      { taskId: found.taskId, userId: user.id, commentId },
+      error,
+      c
+    );
   }
 
   return c.json({ ok: true });
 }
-
-// ---------------------------------------------------------------------------
-// List Comments (Paginated)
-// ---------------------------------------------------------------------------
 
 export async function listComments(c: Context<AppEnv>) {
   const db = c.get("db");

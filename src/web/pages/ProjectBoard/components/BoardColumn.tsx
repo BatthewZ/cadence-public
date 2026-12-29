@@ -1,6 +1,5 @@
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useQueryClient } from "@tanstack/react-query";
 import { Check, CircleCheckBig, MoreHorizontal, Palette, Pencil, Trash2, X } from "lucide-react";
 import {
   type CSSProperties,
@@ -12,6 +11,7 @@ import {
 } from "react";
 
 import { generateKeyBetween } from "@/shared/lib/fractional-index";
+import type { Task, TaskGroup } from "@/shared/types/api";
 import { Input } from "@/web/components/form/Input";
 import { Select } from "@/web/components/form/Select";
 import { Row, Stack } from "@/web/components/layout";
@@ -22,27 +22,22 @@ import { DropdownMenu } from "@/web/components/ui/DropdownMenu";
 import { IconButton } from "@/web/components/ui/IconButton";
 import { Popover } from "@/web/components/ui/Popover";
 import { Text } from "@/web/components/ui/Text";
-import { useToast } from "@/web/components/ui/ToastContext";
-import { type Task, type TaskGroup, useProject } from "@/web/contexts/ProjectContext";
-import { freshnessTracker } from "@/web/lib/freshness-tracker";
-import { sendWrite } from "@/web/lib/offline/send-write";
-import { queryKeys } from "@/web/lib/query-keys";
+import { useProject } from "@/web/contexts/ProjectContext";
+import { deleteTaskGroup, editTaskGroup, type TaskGroupEdit } from "@/web/lib/writes/task-groups";
+import { moveTask } from "@/web/lib/writes/tasks";
+import { useWrite } from "@/web/lib/writes/use-write";
 import { TASK_GROUP_COLORS } from "@/web/util/task-display";
 
 import { AddTaskInline } from "./AddTaskForm";
 import { columnTaskLimit, groupIdStr, sortByPosition, taskIdStr } from "./dnd-helpers";
 import { SortableTaskCard } from "./TaskCard";
 
-// ---------------------------------------------------------------------------
-// SortableColumn
-// ---------------------------------------------------------------------------
-
 export function SortableColumn({
   group,
   tasks,
   overlay,
   canEditTasks = true,
-  isProjectAdmin = true,
+  canEditColumns = true,
   hasActiveFilters = false,
   onClearFilters,
   selectedIds,
@@ -52,29 +47,22 @@ export function SortableColumn({
   tasks: Task[];
   overlay?: boolean;
   canEditTasks?: boolean;
-  isProjectAdmin?: boolean;
+  canEditColumns?: boolean;
   hasActiveFilters?: boolean;
   onClearFilters?: () => void;
   selectedIds?: Set<string>;
   onToggleSelect?: (taskId: string, e: MouseEvent) => void;
 }) {
-  const {
-    project,
-    taskGroups,
-    tasks: allTasks,
-    updateTaskGroup,
-    removeTaskGroup,
-    addTaskGroup,
-    updateTask: updateTaskInCtx,
-  } = useProject();
-  const { toast } = useToast();
-  const qc = useQueryClient();
+  const { project, taskGroups } = useProject();
+  const { workspaceId } = project;
+  const move = useWrite(moveTask);
+  const edit = useWrite(editTaskGroup);
+  const remove = useWrite(deleteTaskGroup);
   const [isRenaming, setIsRenaming] = useState(false);
   const [renameValue, setRenameValue] = useState(group.name);
   const renameInputRef = useRef<HTMLInputElement>(null);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
   const [targetGroupId, setTargetGroupId] = useState("");
-  const [deleting, setDeleting] = useState(false);
   const [showColorPicker, setShowColorPicker] = useState(false);
 
   const otherGroups = useMemo(
@@ -104,27 +92,12 @@ export function SortableColumn({
     opacity: isDragging ? 0.4 : 1,
   };
 
-  const handleRename = async () => {
+  const change = (fields: TaskGroupEdit) => void edit({ group, fields, workspaceId });
+
+  const handleRename = () => {
     const name = renameValue.trim();
-    if (!name || name === group.name || !project) {
-      setIsRenaming(false);
-      setRenameValue(group.name);
-      return;
-    }
-    updateTaskGroup(group.id, { name });
-    try {
-      await sendWrite({
-        method: "PATCH",
-        path: `/api/task-groups/${group.id}`,
-        body: { name },
-        label: `Rename section “${group.name}”`,
-      });
-    } catch {
-      updateTaskGroup(group.id, { name: group.name });
-      toast("Failed to rename section", { variant: "error" });
-      setRenameValue(group.name);
-    }
     setIsRenaming(false);
+    if (name && name !== group.name) change({ name });
   };
 
   const openDeleteDialog = () => {
@@ -132,35 +105,9 @@ export function SortableColumn({
     setShowDeleteDialog(true);
   };
 
-  const handleDeleteConfirm = async () => {
-    if (!project || !targetGroupId) return;
-    setDeleting(true);
-    const movedTasks = allTasks.filter((t) => t.taskGroupId === group.id);
-    for (const t of movedTasks) {
-      updateTaskInCtx(t.id, { taskGroupId: targetGroupId });
-    }
-    removeTaskGroup(group.id);
-    freshnessTracker.recordMutation("tasks");
+  const handleDeleteConfirm = () => {
     setShowDeleteDialog(false);
-    try {
-      const result = await sendWrite({
-        method: "DELETE",
-        path: `/api/task-groups/${group.id}?targetGroupId=${targetGroupId}`,
-        label: `Delete section “${group.name}”`,
-      });
-      if (result.status === "sent") {
-        void qc.invalidateQueries({ queryKey: queryKeys.projects.taskGroups(project.id) });
-        void qc.invalidateQueries({ queryKey: queryKeys.projects.tasks(project.id) });
-      }
-    } catch {
-      addTaskGroup(group);
-      for (const t of movedTasks) {
-        updateTaskInCtx(t.id, { taskGroupId: group.id });
-      }
-      toast("Failed to delete section", { variant: "error" });
-    } finally {
-      setDeleting(false);
-    }
+    void remove({ group, targetGroupId, workspaceId });
   };
 
   const startRename = () => {
@@ -170,103 +117,37 @@ export function SortableColumn({
   };
 
   const handleRenameKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    // Stop all keydown events from bubbling to the dnd-kit drag handle,
-    // which would otherwise interpret space/enter as drag activation.
+    // Without this, typing a space or Enter here starts a keyboard drag.
     e.stopPropagation();
     if (e.key === "Enter") {
       e.preventDefault();
-      void handleRename();
+      handleRename();
     } else if (e.key === "Escape") {
       setIsRenaming(false);
       setRenameValue(group.name);
     }
   };
 
-  const handleColorChange = async (color: string | null) => {
+  const handleColorChange = (color: string | null) => {
     setShowColorPicker(false);
-    if (color === (group.color ?? null) || !project) return;
-    updateTaskGroup(group.id, { color: color ?? undefined });
-    try {
-      await sendWrite({
-        method: "PATCH",
-        path: `/api/task-groups/${group.id}`,
-        body: { color },
-        label: `Recolor section “${group.name}”`,
-      });
-    } catch {
-      updateTaskGroup(group.id, { color: group.color ?? undefined });
-      toast("Failed to update color", { variant: "error" });
-    }
+    if (color !== group.color) change({ color });
   };
 
-  const handleToggleCompletionGroup = async () => {
-    const newValue = !group.isCompletionGroup;
-    updateTaskGroup(group.id, { isCompletionGroup: newValue });
-    try {
-      await sendWrite({
-        method: "PATCH",
-        path: `/api/task-groups/${group.id}`,
-        body: { isCompletionGroup: newValue },
-        label: `${newValue ? "Mark" : "Unmark"} “${group.name}” as the done section`,
-      });
-    } catch {
-      updateTaskGroup(group.id, { isCompletionGroup: !newValue });
-      toast("Failed to update section", { variant: "error" });
-    }
-  };
-
-  /**
-   * Non-drag reorder of a card within this column — the menu-driven fallback
-   * that makes "move up / move down" reachable on touch devices (where the
-   * press-and-hold drag can be fiddly) and via keyboard.
-   *
-   * The new fractional position is computed against the FULL group order
-   * (`sortByPosition(tasks)`), not the capped `visibleTasks`, so a card sitting
-   * at the visible/hidden boundary still moves correctly into the hidden region.
-   * Moving "up" reinserts the card between its two preceding neighbours; moving
-   * "down", between its two following neighbours — mirroring exactly what a
-   * single-slot drag would produce, so drag and menu stay consistent. Optimistic
-   * update first, reverting to the captured position if the move endpoint fails.
-   */
   const handleReorderTask = async (taskId: string, direction: "up" | "down") => {
-    if (!project) return;
-    const ordered = sortedTasks;
-    const i = ordered.findIndex((t) => t.id === taskId);
-    if (i === -1) return;
-    const target = ordered[i];
-
-    let newPosition: string;
-    if (direction === "up") {
-      if (i === 0) return;
-      const above = i - 2 >= 0 ? ordered[i - 2].position : null;
-      newPosition = generateKeyBetween(above, ordered[i - 1].position);
-    } else {
-      if (i === ordered.length - 1) return;
-      const below = i + 2 < ordered.length ? ordered[i + 2].position : null;
-      newPosition = generateKeyBetween(ordered[i + 1].position, below);
-    }
-
-    const oldPosition = target.position;
-    updateTaskInCtx(taskId, { position: newPosition });
-    try {
-      const result = await sendWrite<{ task: Task }>({
-        method: "PATCH",
-        path: `/api/tasks/${taskId}/move`,
-        body: {
-          taskGroupId: group.id,
-          position: newPosition,
-        },
-        label: `Move “${target.title}”`,
-      });
-      if (result.status === "sent") {
-        updateTaskInCtx(taskId, result.data.task);
-        void qc.invalidateQueries({ queryKey: queryKeys.tasks.detail(taskId) });
-        void qc.invalidateQueries({ queryKey: queryKeys.projects.dashboard(project.id) });
-      }
-    } catch {
-      updateTaskInCtx(taskId, { position: oldPosition });
-      toast("Failed to move task", { variant: "error" });
-    }
+    const i = sortedTasks.findIndex((t) => t.id === taskId);
+    const neighbour = direction === "up" ? i - 1 : i + 1;
+    if (i === -1 || !sortedTasks[neighbour]) return;
+    const near = sortedTasks[neighbour].position;
+    const position =
+      direction === "up"
+        ? generateKeyBetween(sortedTasks[i - 2]?.position ?? null, near)
+        : generateKeyBetween(near, sortedTasks[i + 2]?.position ?? null);
+    await move({
+      task: sortedTasks[i],
+      workspaceId,
+      taskGroupId: group.id,
+      position,
+    });
   };
 
   return (
@@ -278,13 +159,12 @@ export function SortableColumn({
           overlay ? "shadow-xl rotate-3" : ""
         }`}
       >
-        {/* Column header */}
         <div
           className="flex items-center gap-2 px-3 py-3 rounded-t-lg"
           {...(overlay ? {} : attributes)}
           {...(overlay ? {} : listeners)}
         >
-          {isProjectAdmin ? (
+          {canEditColumns ? (
             <Popover
               open={showColorPicker}
               onOpenChange={setShowColorPicker}
@@ -305,9 +185,6 @@ export function SortableColumn({
                       ? { backgroundColor: group.color }
                       : undefined
                   }
-                  // Stop all three drag-arming events: the column header is the
-                  // group's drag handle, and the sensors arm from mousedown/
-                  // touchstart (MouseSensor/TouchSensor), not just pointerdown.
                   onPointerDown={(e) => e.stopPropagation()}
                   onMouseDown={(e) => e.stopPropagation()}
                   onTouchStart={(e) => e.stopPropagation()}
@@ -325,9 +202,9 @@ export function SortableColumn({
                       className="size-6 rounded-full cursor-pointer border-2 transition-all hover:scale-110"
                       style={{
                         backgroundColor: c,
-                        borderColor: group.color === c ? "var(--color-fg-primary)" : "transparent",
+                        borderColor: group.color === c ? "var(--C-TEXT-PRIMARY)" : "transparent",
                       }}
-                      onClick={() => void handleColorChange(c)}
+                      onClick={() => handleColorChange(c)}
                       aria-label={`Select color ${c}`}
                     />
                   ))}
@@ -335,7 +212,7 @@ export function SortableColumn({
                     <button
                       type="button"
                       className="size-6 rounded-full cursor-pointer border-2 border-border-default flex items-center justify-center hover:bg-surface-3 transition-all"
-                      onClick={() => void handleColorChange(null)}
+                      onClick={() => handleColorChange(null)}
                       aria-label="Remove color"
                     >
                       <X size={12} className="text-fg-muted" />
@@ -361,16 +238,10 @@ export function SortableColumn({
                 value={renameValue}
                 onChange={(e) => setRenameValue(e.target.value)}
                 onKeyDown={handleRenameKeyDown}
-                onBlur={() => void handleRename()}
+                onBlur={handleRename}
                 className="text-body-3 py-0 px-1 h-6"
               />
             ) : (
-              // Column reorder rides the same disabled-sensor path as card
-              // reorder (`useDndSensors({ enabled: canEditTasks })`), so a
-              // viewer's grab cursor advertises a drag that can never start.
-              // Unlike a task card there is nothing else to click here — the
-              // header is a drag handle and nothing more — so drop to the
-              // default cursor rather than swapping in `cursor-pointer`.
               <Text
                 variant="body-2"
                 weight="semibold"
@@ -383,7 +254,7 @@ export function SortableColumn({
           <Badge variant="default" className="shrink-0">
             {tasks.length}
           </Badge>
-          {isProjectAdmin && (
+          {canEditColumns && (
             <DropdownMenu placement="bottom-end">
               <DropdownMenu.Trigger asChild>
                 <IconButton
@@ -408,9 +279,7 @@ export function SortableColumn({
                 <DropdownMenu.Item
                   index={2}
                   icon={<CircleCheckBig size={14} />}
-                  onSelect={() => {
-                    void handleToggleCompletionGroup();
-                  }}
+                  onSelect={() => change({ isCompletionGroup: !group.isCompletionGroup })}
                 >
                   {group.isCompletionGroup ? "Unmark as done column" : "Set as done column"}
                 </DropdownMenu.Item>
@@ -428,7 +297,6 @@ export function SortableColumn({
           )}
         </div>
 
-        {/* Scrollable task list */}
         <div className="flex-1 overflow-y-auto px-2 py-2 flex flex-col gap-1.5">
           <SortableContext items={visibleTaskIds} strategy={verticalListSortingStrategy}>
             {sortedTasks.length === 0 ? (
@@ -457,9 +325,6 @@ export function SortableColumn({
                   task={task}
                   selected={selectedIds?.has(task.id)}
                   onToggleSelect={onToggleSelect}
-                  // visibleTasks is a prefix of sortedTasks, so the map index is
-                  // the card's index in the full column order. Reorder is gated
-                  // on edit permission; passing undefined hides the menu items.
                   onMoveUp={canEditTasks ? () => void handleReorderTask(task.id, "up") : undefined}
                   onMoveDown={
                     canEditTasks ? () => void handleReorderTask(task.id, "down") : undefined
@@ -486,7 +351,6 @@ export function SortableColumn({
         </div>
       </div>
 
-      {/* Delete confirmation dialog */}
       <Dialog open={showDeleteDialog} onClose={() => setShowDeleteDialog(false)}>
         <Stack gap="r4">
           <Text variant="h5" weight="semibold">
@@ -532,10 +396,10 @@ export function SortableColumn({
             <Button
               variant="danger"
               size="md"
-              disabled={!targetGroupId || deleting || otherGroups.length === 0}
-              onClick={() => void handleDeleteConfirm()}
+              disabled={!targetGroupId || otherGroups.length === 0}
+              onClick={handleDeleteConfirm}
             >
-              {deleting ? "Deleting..." : "Delete Section"}
+              Delete Section
             </Button>
           </Row>
         </Stack>
@@ -543,10 +407,6 @@ export function SortableColumn({
     </>
   );
 }
-
-// ---------------------------------------------------------------------------
-// ColumnOverlay (non-interactive clone for DragOverlay)
-// ---------------------------------------------------------------------------
 
 export function ColumnOverlay({ group, tasks }: { group: TaskGroup; tasks: Task[] }) {
   return <SortableColumn group={group} tasks={tasks} overlay />;

@@ -7,7 +7,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const MIGRATIONS_DIR = path.resolve(__dirname, "../../../migrations");
 
-/** The data migration under test. */
 const BACKFILL_MIGRATION = "0035_backfill_email_verified.sql";
 
 function splitStatements(sql: string): string[] {
@@ -28,10 +27,6 @@ async function applyMigration(d1: D1Database, file: string): Promise<void> {
   await d1.batch(stmts.map((s) => d1.prepare(s)));
 }
 
-/**
- * Every migration in filename order, stopping *before* the backfill — this is
- * the schema an existing deployment is running today.
- */
 function migrationsBeforeBackfill(): string[] {
   return fs
     .readdirSync(MIGRATIONS_DIR)
@@ -50,22 +45,6 @@ async function seedUnverifiedUser(d1: D1Database, id: string, email: string) {
     .run();
 }
 
-/**
- * Regression test for the lockout hazard that `requireEmailVerification`
- * introduces.
- *
- * Every account in a pre-existing Cadence deployment carries
- * `emailVerified = 0`, because sign-up never asked anyone to verify. Turning
- * the flag on makes Better Auth refuse `POST /sign-in/email` with 403 for
- * exactly those accounts — i.e. all of them, workspace owners included, with
- * no self-service way back in. `0035_backfill_email_verified.sql` is the half
- * of that change that keeps the door open.
- *
- * The test drives the real migration file rather than a copy of its SQL, so it
- * fails if the file is deleted, renamed, or emptied — the three ways this
- * safeguard could silently disappear while `requireEmailVerification: true`
- * stays behind in `auth.ts`.
- */
 describe("0035_backfill_email_verified", () => {
   let mf: Miniflare;
   let d1: D1Database;
@@ -110,9 +89,6 @@ describe("0035_backfill_email_verified", () => {
   });
 
   it("is idempotent and cannot un-verify anyone", async () => {
-    // Re-running a migration is a normal operational event (a partially
-    // applied deploy, a restored backup replayed forward). It must not flip
-    // a verified account back, and it must not error.
     await applyMigration(d1, BACKFILL_MIGRATION);
 
     const stranded = await d1
@@ -122,9 +98,6 @@ describe("0035_backfill_email_verified", () => {
   });
 
   it("does not grandfather accounts created after it has run", async () => {
-    // The backfill is a one-time amnesty, not a disabling of the feature. A
-    // signup that happens after the migration must still be unverified —
-    // otherwise the security fix is cosmetic.
     await seedUnverifiedUser(d1, "post-migration-signup", "newcomer@example.com");
 
     const row = await d1

@@ -4,10 +4,6 @@ import { useEffect, useRef, useState } from "react";
 const HOLD_TO_DELETE_MS = 1200;
 const CIRCUMFERENCE = 2 * Math.PI * 9;
 
-/**
- * A press-and-hold delete button with a circular progress ring.
- * Hold for 2 seconds to confirm deletion — release early to cancel.
- */
 export function HoldToDeleteButton({
   onDelete,
   label,

@@ -4,210 +4,30 @@
 
 The file storage service (`src/api/lib/storage.ts`) provides an abstraction over Cloudflare R2 for storing and retrieving binary objects (images, documents, etc.). Upload endpoints return 503 when the R2 binding is not configured.
 
-## Architecture
+Fields, limits and replies of each endpoint are in [Endpoints](./endpoints.md). Allowed types and sizes are in
+`src/shared/schemas/upload.ts` (avatars and covers) and `src/shared/schemas/attachment.ts`.
 
-```
-src/api/lib/storage.ts                    # R2 storage helpers
-src/api/routes/uploads/
-├── uploads.routes.ts                      # Avatar upload, file serve and delete route definitions
-├── uploads.handlers.ts                    # Avatar upload, file serve and delete handler implementations
-└── uploads.handlers.test.ts              # Integration tests (Miniflare D1 + R2)
-src/api/routes/projects/
-├── projects.routes.ts                     # Includes project cover upload/delete routes
-└── projects.handlers.ts                   # Includes project cover handler implementations
-src/api/routes/tasks/
-├── tasks.routes.ts                        # Includes task cover upload/delete routes
-├── tasks.handlers.ts                      # Re-export barrel for handlers/
-├── handlers/
-│   └── cover-image.ts                     # Task cover image upload/delete handler implementations
-├── attachments.handlers.ts                # Task file attachment handlers (upload, list, delete)
-└── attachments.handlers.test.ts           # Attachment handler tests
-src/shared/schemas/upload.ts               # Validation constants and Zod schemas (images)
-src/shared/schemas/attachment.ts           # Attachment validation constants (allowed types, size, count limits)
-src/db/schema/uploads.ts                   # Upload table schema
-src/db/schema/task-attachment.ts           # Task attachment join table schema
-```
+## Replacing a file
 
-## Storage Helpers
+R2 and the database can't share a transaction, so the order matters: store the new object, then write its rows, then
+delete the old object. If a step fails, the new object is removed and the old file still works. Failing to delete the
+old one is logged and doesn't fail the request.
 
-**Source:** `src/api/lib/storage.ts`
+A cover is either an upload or an Unsplash photo. Every write sets both columns, through `src/api/lib/cover-image.ts`.
 
-### `generateObjectKey(purpose, userId, filename)`
-
-Generates a unique R2 object key in the format `{purpose}/{userId}/{uuid}{ext}`.
-
-### `putObject(storage, key, body, metadata)`
-
-Stores a binary object in R2 with content type and filename metadata.
-
-### `getObject(storage, key)`
-
-Retrieves an object from R2. Returns `null` if not found.
-
-### `deleteObject(storage, key)`
-
-Deletes an object from R2.
-
-## Upload Endpoints
-
-### `PUT /api/users/me/avatar`
-
-Uploads a user avatar image. Requires authentication. Rate-limited to 10 requests per minute.
-
-**Request:** `multipart/form-data` with a `file` field.
-
-**Constraints:**
-- Allowed types: JPEG, PNG, GIF, WebP
-- Maximum size: 2 MB
-
-**Behavior:**
-1. Validates the file type and size.
-2. Looks up the user's previous avatar (if any) but does **not** delete it yet.
-3. Uploads the new file to R2 under `avatar/{userId}/{uuid}{ext}`. If the R2 upload fails, returns 500 and the old avatar remains intact.
-4. Creates a record in the `upload` table and updates the user's `image` field to the new avatar URL. If either DB write fails, the orphaned R2 object and any partial upload record are cleaned up before returning 500.
-5. Deletes the old avatar from R2 and the database only **after** the new one is fully saved. Cleanup errors are swallowed to avoid failing the overall request.
-
-**Response** (200):
-
-```json
-{
-  "upload": {
-    "id": "abc123",
-    "url": "/api/uploads/avatar/userId/uuid.jpg",
-    "filename": "photo.jpg",
-    "mimeType": "image/jpeg",
-    "size": 102400
-  }
-}
-```
-
-**Error responses:**
-
-| Status | Condition |
-| --- | --- |
-| 400 | No file provided, invalid file type, or file too large |
-| 401 | Not authenticated |
-| 403 | API-token request missing the `attachment:write` scope |
-| 429 | Rate limit exceeded |
-| 500 | R2 upload failed or database write failed (with automatic cleanup) |
-| 503 | R2 storage binding not configured |
-
-### `PUT /api/projects/:projectId/cover`
-
-Uploads a project cover image. Requires authentication and project admin role. Rate-limited to 10 requests per minute.
-
-**Request:** `multipart/form-data` with a `file` field.
-
-**Constraints:**
-- Allowed types: JPEG, PNG, GIF, WebP
-- Maximum size: 5 MB
-
-**Behavior:**
-1. Validates the file type and size.
-2. Looks up the project's previous cover image (if any) but does **not** delete it yet.
-3. Uploads the new file to R2 under `project-cover/{userId}/{uuid}{ext}`. If the R2 upload fails, returns 500 and the old cover remains intact.
-4. Creates a record in the `upload` table and atomically writes `coverImageKey = <new key>` AND `coverUnsplash = null` on the project, preserving the XOR invariant between the two cover sources. If either DB write fails, the orphaned R2 object and any partial upload record are cleaned up before returning 500.
-5. Deletes the old R2 cover from R2 and the database only **after** the new one is fully saved (no-op when the prior source was an Unsplash payload). Cleanup errors are swallowed to avoid failing the overall request.
-
-**Response** (200):
-
-```json
-{
-  "upload": {
-    "id": "abc123",
-    "url": "/api/uploads/project-cover/userId/uuid.jpg",
-    "filename": "cover.jpg",
-    "mimeType": "image/jpeg",
-    "size": 204800
-  }
-}
-```
-
-**Error responses:**
-
-| Status | Condition |
-| --- | --- |
-| 400 | No file provided, invalid file type, or file too large |
-| 401 | Not authenticated |
-| 403 | Not a project admin |
-| 404 | Project not found |
-| 429 | Rate limit exceeded |
-| 500 | R2 upload failed or database write failed (with automatic cleanup) |
-| 503 | R2 storage binding not configured |
-
-### `DELETE /api/projects/:projectId/cover`
-
-Removes a project's cover image (R2 or Unsplash). Idempotent -- returns success even if no cover exists. Clears both `coverImageKey` and `coverUnsplash` atomically; when an R2 cover existed, also deletes the R2 object and removes the upload record. The R2 storage binding is only required when an R2 cover actually exists (pure Unsplash covers delete without `STORAGE`). See also [`PUT /api/projects/:projectId/cover/unsplash`](./endpoints.md#put-apiprojectsprojectidcoverunsplash) in the endpoints reference.
-
-**Error responses:**
-
-| Status | Condition |
-| --- | --- |
-| 401 | Not authenticated |
-| 403 | Not a project admin |
-| 404 | Project not found |
-| 503 | R2 storage binding not configured |
-
-### `PUT /api/tasks/:taskId/cover`
-
-Uploads a task cover image. Requires authentication and project membership. Rate-limited to 10 requests per minute. Follows the same upload-then-swap pattern as avatar and project cover uploads.
-
-**Request:** `multipart/form-data` with a `file` field.
-
-**Constraints:**
-- Allowed types: JPEG, PNG, GIF, WebP
-- Maximum size: 5 MB
-
-**Response** (200):
-
-```json
-{
-  "upload": {
-    "id": "abc123",
-    "url": "/api/uploads/task-cover/userId/uuid.jpg",
-    "filename": "cover.jpg",
-    "mimeType": "image/jpeg",
-    "size": 204800
-  }
-}
-```
-
-**Error responses:**
-
-| Status | Condition |
-| --- | --- |
-| 400 | No file provided, invalid file type, or file too large |
-| 401 | Not authenticated |
-| 403 | Not a project member |
-| 404 | Task not found |
-| 429 | Rate limit exceeded |
-| 500 | R2 upload failed or database write failed (with automatic cleanup) |
-| 503 | R2 storage binding not configured |
-
-### `DELETE /api/tasks/:taskId/cover`
-
-Removes a task's cover image (R2 or Unsplash). Idempotent -- returns success even if no cover exists. Clears both `coverImageKey` and `coverUnsplash` atomically; when an R2 cover existed, also deletes the R2 object and removes the upload record. The R2 storage binding is only required when an R2 cover actually exists (pure Unsplash covers delete without `STORAGE`). See also [`PUT /api/tasks/:taskId/cover/unsplash`](./endpoints.md#put-apitaskstaskidcoverunsplash) in the endpoints reference.
-
-**Error responses:**
-
-| Status | Condition |
-| --- | --- |
-| 401 | Not authenticated |
-| 403 | Not a project member |
-| 404 | Task not found |
-| 503 | R2 storage binding not configured |
+## Who may read or delete a file
 
 ### `GET /api/uploads/:purpose/:userId/:filename`
 
 Serves a stored file. Requires authentication, and — for every purpose except `avatar` — authorization against the resource that owns the object, using the same permission rules as the rest of the API. Knowing the URL is never sufficient on its own. Rate-limited to 100 requests per minute.
 
-| Purpose | Who may read it | How it is resolved |
-| --- | --- | --- |
-| `task-attachment` | Anyone with access to the owning task's project (`admin`, `member` or `viewer`, including workspace owners/admins by elevation) | `upload.key` → `task_attachment` → `task` → `resolveTaskAccess` |
-| `task-cover` | Same as above | `task.cover_image_key` → `resolveTaskAccess` |
-| `project-cover` | Anyone with access to the project | `project.cover_image_key` → `resolveProjectAccess` |
-| `avatar` | Any signed-in user | Not object-authorized by design — see below |
-| anything else | Nobody | Unenumerated purposes fail closed |
+| Purpose           | Who may read it                                                                                                                 | How it is resolved                                          |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `task-attachment` | Anyone with access to the owning task's project (`admin`, `member` or `viewer`, including workspace owners/admins by elevation) | `upload.key` → `task_attachment` → `task` → `resolveAccess` |
+| `task-cover`      | Same as above                                                                                                                   | `task.cover_image_key` → `resolveAccess`                    |
+| `project-cover`   | Anyone with access to the project                                                                                               | `project.cover_image_key` → `resolveAccess`                 |
+| `avatar`          | Any signed-in user                                                                                                              | Not object-authorized by design — see below                 |
+| anything else     | Nobody                                                                                                                          | Unenumerated purposes fail closed                           |
 
 Cover ownership is resolved from the row that references the key, which only works as authorization because **no client can choose what its own row claims**. Covers are set exclusively through the dedicated cover endpoints (`PUT /api/projects/:projectId/cover`, `PUT /api/tasks/:taskId/cover`, and their Unsplash counterparts), which write a key the server has just generated for the caller's own upload.
 
@@ -225,56 +45,13 @@ Cache directives follow the same split. Private purposes are served with `Cache-
 
 For `task-attachment` uploads with non-image content types, sets `Content-Disposition: attachment` to force download and prevent browser execution of potentially unsafe files.
 
-**Error responses:**
-
-| Status | Condition |
-| --- | --- |
-| 401 | Not authenticated |
-| 403 | API-token request missing the `attachment:read` scope (`Insufficient scope: requires attachment:read`) |
-| 404 | File not found in R2, **or** the caller is not authorized to read it |
-| 429 | Rate limit exceeded |
-| 503 | R2 storage binding not configured |
-
 The 404-not-403 on the unauthorized case is deliberate. These URLs are unguessable capabilities rather than addressable ids, so a 403 would confirm "this object exists and belongs to someone else" to anyone holding a URL that leaked through a browser history, referrer header or log line. The uniform 404 gives back exactly one bit — "this URL works" or "it does not" — matching the [calendar feed](./endpoints.md) handler's treatment of its token URLs.
 
 ### `DELETE /api/uploads/:id`
 
-Deletes an upload. Requires authentication. Only the file owner can delete. API-token requests need the `attachment:write` scope (there is no `attachment:delete` in the v1 grammar).
-
-**Response** (200):
-
-```json
-{ "ok": true }
-```
-
-**Error responses:**
-
-| Status | Condition |
-| --- | --- |
-| 401 | Not authenticated |
-| 403 | Not the file owner, or an API-token request missing the `attachment:write` scope |
-| 404 | Upload record not found |
-| 503 | R2 storage binding not configured |
-
-## Validation Schemas
-
-**Source:** `src/shared/schemas/upload.ts`
-
-| Export | Description |
-| --- | --- |
-| `ALLOWED_IMAGE_TYPES` | `["image/jpeg", "image/png", "image/gif", "image/webp"]` |
-| `MAX_AVATAR_SIZE` | `2 * 1024 * 1024` (2 MB) |
-| `MAX_UPLOAD_SIZE` | `5 * 1024 * 1024` (5 MB) |
-| `avatarUploadSchema` | Zod schema validating a `File` against `ALLOWED_IMAGE_TYPES` and `MAX_AVATAR_SIZE` |
-| `uploadSchema` | Zod schema validating a `File` against `MAX_UPLOAD_SIZE` |
-
-**Source:** `src/shared/schemas/attachment.ts`
-
-| Export | Description |
-| --- | --- |
-| `ALLOWED_ATTACHMENT_TYPES` | Images (JPEG, PNG, GIF, WebP), documents (PDF, Word, Excel, PowerPoint), text (plain, CSV, Markdown), archives (ZIP) |
-| `MAX_ATTACHMENT_SIZE` | `10 * 1024 * 1024` (10 MB) |
-| `MAX_ATTACHMENTS_PER_TASK` | `20` |
+Only the person who uploaded a file can delete it. A token also needs `attachment:write` and must be able to reach the
+task or project the file belongs to, or it gets `403`. A file whose task or project is gone can't be deleted with a
+token. Avatars belong to no project, so only the uploader check applies.
 
 ## Environment
 

@@ -5,50 +5,6 @@ High-level data table built on [Table](table.md). Accepts a typed data array and
 **Source:** `src/web/components/ui/DataTable.tsx`
 **Dependencies:** `Table`, `Checkbox`, `EmptyState`, `Pagination`, `Skeleton`
 
-## Props
-
-### DataTableProps\<T\>
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `data` | `T[]` | **required** | Array of row objects. |
-| `columns` | `ColumnDef<T>[]` | **required** | Column definitions (see below). |
-| `rowKey` | `(row: T, index: number) => string \| number` | **required** | Unique key extractor for each row. |
-| `sort` | `SortState` | -- | Controlled sort state. When provided, sorting is server-side (data order is not modified). |
-| `onSortChange` | `(sort: SortState \| null) => void` | -- | Callback when sort changes. Works in both controlled and uncontrolled modes. |
-| `sortComparator` | `(a: T, b: T, columnKey: string, direction: "asc" \| "desc") => number` | Default comparator | Custom sort function for client-side sorting. |
-| `selectable` | `boolean` | `false` | Enables row selection with checkboxes. |
-| `selectedKeys` | `Set<string \| number>` | -- | Set of selected row keys (controlled). |
-| `onSelectionChange` | `(keys: Set<string \| number>) => void` | -- | Callback when selection changes. |
-| `page` | `number` | -- | Current page number (1-indexed). |
-| `totalPages` | `number` | -- | Total number of pages. |
-| `onPageChange` | `(page: number) => void` | -- | Callback when page changes. Renders a `Pagination` component below the table. |
-| `density` | `"dense" \| "comfortable" \| "spacious"` | `"comfortable"` | Passed through to `Table`. |
-| `striped` | `boolean` | `false` | Passed through to `Table`. |
-| `stickyHeader` | `boolean` | `false` | Passed through to `Table`. |
-| `loading` | `boolean` | `false` | Shows skeleton rows instead of data. |
-| `loadingRowCount` | `number` | `5` | Number of skeleton rows to display when loading. |
-| `emptyContent` | `ReactNode` | Default `EmptyState` | Custom content shown when `data` is empty. |
-| `rowClassName` | `(row: T, index: number) => string` | -- | Dynamic CSS class for each `Table.Row`, useful for per-row animations or conditional styling. |
-
-### ColumnDef\<T\>
-
-| Property | Type | Default | Description |
-| --- | --- | --- | --- |
-| `key` | `string` | **required** | Column identifier. Used as sort key and data accessor fallback. |
-| `header` | `ReactNode` | **required** | Header cell content. |
-| `render` | `(row: T, index: number) => ReactNode` | -- | Custom cell renderer. Falls back to `String(row[key])`. |
-| `sortable` | `boolean` | -- | Enables sorting on this column. |
-| `width` | `string \| number` | -- | Column width. |
-| `align` | `"left" \| "center" \| "right"` | -- | Text alignment for header and body cells. |
-| `className` | `string` | -- | Additional CSS class applied to both the header and body cells (e.g. responsive visibility). |
-
-### SortState
-
-```ts
-type SortState = { key: string; direction: "asc" | "desc" };
-```
-
 ## Sorting
 
 ### Uncontrolled (client-side)
@@ -56,7 +12,7 @@ type SortState = { key: string; direction: "asc" | "desc" };
 When `sort` prop is omitted, DataTable manages sort state internally and sorts `data` in memory.
 
 - Click a sortable column: ascending → descending → unsorted (cycle).
-- Uses the default comparator (numeric comparison for numbers, `localeCompare` for strings) unless `sortComparator` is provided.
+- Sorts by `row[key]`, or by the column's `sortValue` when the cell shows something else, such as a name for an id. Empty values come last in both directions.
 
 ### Controlled (server-side)
 
@@ -106,11 +62,7 @@ const columns: ColumnDef<User>[] = [
   { key: "email", header: "Email" },
 ];
 
-<DataTable
-  data={users}
-  columns={columns}
-  rowKey={(row) => row.id}
-/>
+<DataTable data={users} columns={columns} rowKey={(row) => row.id} />;
 ```
 
 ### With Selection and Pagination
@@ -129,7 +81,7 @@ const [page, setPage] = useState(1);
   page={page}
   totalPages={10}
   onPageChange={setPage}
-/>
+/>;
 ```
 
 ### Server-Side Sorting
@@ -143,19 +95,13 @@ const [sort, setSort] = useState<SortState | null>(null);
   rowKey={(row) => row.id}
   sort={sort ?? undefined}
   onSortChange={setSort}
-/>
+/>;
 ```
 
 ### Loading State
 
 ```tsx
-<DataTable
-  data={[]}
-  columns={columns}
-  rowKey={(row) => row.id}
-  loading
-  loadingRowCount={8}
-/>
+<DataTable data={[]} columns={columns} rowKey={(row) => row.id} loading loadingRowCount={8} />
 ```
 
 ### Custom Empty State

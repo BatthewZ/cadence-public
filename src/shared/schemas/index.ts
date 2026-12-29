@@ -6,12 +6,7 @@ export type { AcceptInvitationInput, CreateInvitationInput } from "./invitation"
 export { acceptInvitationSchema, createInvitationSchema } from "./invitation";
 export type { CreateProjectInput, UpdateProjectInput } from "./project";
 export { createProjectSchema, updateProjectSchema } from "./project";
-export type {
-  CreateSavedViewInput,
-  SavedView,
-  SavedViewState,
-  UpdateSavedViewInput,
-} from "./saved-view";
+export type { CreateSavedViewInput, SavedViewState, UpdateSavedViewInput } from "./saved-view";
 export {
   createSavedViewSchema,
   MAX_SAVED_VIEWS_PER_PROJECT_USER,

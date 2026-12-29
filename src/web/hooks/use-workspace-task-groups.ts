@@ -13,15 +13,6 @@ export interface WorkspaceTaskGroup {
   projectName: string;
 }
 
-/**
- * Fetches task groups across a set of projects in a workspace, restricted to
- * projects the current user can see. Returns an empty list when `projectIds`
- * is empty — no request is issued.
- *
- * Used by workspace-level views (e.g. the My Tasks filter bar) where the user
- * narrows to columns across one or more projects without having to open each
- * project first.
- */
 export function useWorkspaceTaskGroups(
   workspaceId: string,
   projectIds: string[],
@@ -32,10 +23,11 @@ export function useWorkspaceTaskGroups(
 
   return useQuery({
     queryKey: queryKeys.workspaces.taskGroups(workspaceId, sortedIds),
-    queryFn: () => {
+    queryFn: ({ signal }) => {
       const params = new URLSearchParams({ projectIds: sortedIds.join(",") });
       return api.get<{ taskGroups: WorkspaceTaskGroup[] }>(
-        `/api/workspaces/${workspaceId}/task-groups?${params.toString()}`
+        `/api/workspaces/${workspaceId}/task-groups?${params.toString()}`,
+        { signal }
       );
     },
     enabled: hasProjects && options?.enabled !== false,

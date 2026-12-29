@@ -6,13 +6,6 @@ import { WRITE_ERROR_CODES } from "../../shared/constants/offline-sync";
 import type { AppEnv } from "../env";
 import { errorResponse } from "./error-response";
 
-/**
- * The 409 `id_conflict` response when a create's client-supplied `id` already
- * exists anywhere in `table`, else null.
- *
- * Call before `retryOnPositionConflict`: it reads every UNIQUE violation,
- * the primary key's included, as a position race and retries until it throws.
- */
 export async function clientIdConflict(
   c: Context<AppEnv>,
   table: SQLiteTable & { id: SQLiteColumn },

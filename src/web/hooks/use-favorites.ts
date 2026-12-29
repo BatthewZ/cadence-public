@@ -17,7 +17,6 @@ function loadFavorites(workspaceId: string): string[] {
 export function useFavorites(workspaceId: string) {
   const [favorites, setFavorites] = useState<string[]>(() => loadFavorites(workspaceId));
 
-  // Reload favorites when workspaceId changes
   useEffect(() => {
     setFavorites(loadFavorites(workspaceId));
   }, [workspaceId]);
@@ -33,7 +32,7 @@ export function useFavorites(workspaceId: string) {
         try {
           localStorage.setItem(getStorageKey(workspaceId), JSON.stringify(updated));
         } catch {
-          /* storage full */
+          // localStorage throws in private browsing and when it is full.
         }
         return updated;
       });

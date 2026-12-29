@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   CloudOff,
+  HardDrive,
   type LucideIcon,
   RefreshCw,
   TimerReset,
@@ -13,7 +14,13 @@ import { Button } from "@/web/components/ui/Button";
 import { ConfirmDialog } from "@/web/components/ui/ConfirmDialog";
 import { Popover } from "@/web/components/ui/Popover";
 import { Text } from "@/web/components/ui/Text";
-import { useOnline, useQueuedWrites, useSyncActions, useSyncStatus } from "@/web/lib/offline/hooks";
+import {
+  useOnline,
+  useQueuedWrites,
+  useStorageIsOff,
+  useSyncActions,
+  useSyncStatus,
+} from "@/web/lib/offline/hooks";
 import { queuedCount, type SyncStatus } from "@/web/lib/offline/outbox";
 import type { QueuedWrite } from "@/web/lib/offline/perform-write";
 import { formatRelativeFuture, formatRelativeTime } from "@/web/util/activity";
@@ -37,9 +44,29 @@ const TONE_CLASS: Record<Tone, string> = {
   error: "bg-status-error-bg text-status-error border-status-error/20",
 };
 
-/** What the badge says for a sync state; null when there is nothing to say. Offline outranks every queue state. */
-function describeSync(status: SyncStatus, online: boolean): BadgeView | null {
-  // Writes made online and still being sent aren't "to sync": showing them would flash the badge on every edit.
+const STORAGE_OFF: BadgeView = {
+  label: "Offline saving is off",
+  icon: HardDrive,
+  tone: "warning",
+  heading: "Offline saving is off in this tab.",
+  description: "Anything saved earlier is still on this device.",
+};
+
+const DECIDE: BadgeView = {
+  label: "Decide on saved changes",
+  icon: HardDrive,
+  tone: "warning",
+  heading: "Send the changes you saved earlier?",
+  description:
+    "This browser can read them again. You've made changes since, so sending the earlier ones could undo some of those. Newer changes wait here until you decide.",
+};
+
+function describeSync(
+  status: SyncStatus,
+  online: boolean,
+  storageIsOff: boolean
+): BadgeView | null {
+  if (storageIsOff) return STORAGE_OFF;
   const n = queuedCount(status);
   if (!online) {
     return {
@@ -55,6 +82,7 @@ function describeSync(status: SyncStatus, online: boolean): BadgeView | null {
   }
   switch (status.state) {
     case "blocked":
+      if (status.blockedReason === "held") return DECIDE;
       return status.blockedReason === "auth"
         ? {
             label: "Sign in to sync",
@@ -70,7 +98,7 @@ function describeSync(status: SyncStatus, online: boolean): BadgeView | null {
             tone: "error",
             heading: "Can't sync",
             description:
-              "A change keeps failing on the server, so the ones after it are waiting. Retry it, or discard it.",
+              "A change keeps failing on the server, so the ones after it are waiting. Teammates' changes are paused until you retry or discard it.",
           };
     case "waiting":
       if (n === 0) return null;
@@ -105,21 +133,27 @@ function describeSync(status: SyncStatus, online: boolean): BadgeView | null {
   }
 }
 
-/** Navbar indicator for the offline write queue; opens a list of the unsent changes. */
 export function SyncStatusBadge() {
   const status = useSyncStatus();
   const online = useOnline();
   const writes = useQueuedWrites();
-  const { retry, discard } = useSyncActions();
+  const { retry, discard, sendHeld, discardHeld } = useSyncActions();
+  const storageIsOff = useStorageIsOff();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [discarding, setDiscarding] = useState<QueuedWrite | null>(null);
+  const [discardingHeld, setDiscardingHeld] = useState(false);
 
-  const view = describeSync(status, online);
+  const view = describeSync(status, online, storageIsOff);
   if (!view) return null;
   const Icon = view.icon;
   const signInNeeded = online && status.state === "blocked" && status.blockedReason === "auth";
   const queued = queuedCount(status);
+  const deciding = online && status.state === "blocked" && status.blockedReason === "held";
+  const closeAnd = (act: () => void) => () => {
+    setOpen(false);
+    act();
+  };
 
   return (
     <>
@@ -178,6 +212,9 @@ export function SyncStatusBadge() {
                         </Text>
                         <Text variant="body-3" color="muted" className="leading-snug">
                           {formatRelativeTime(write.createdAt)}
+                          {status.heldUntil !== null &&
+                            write.createdAt > status.heldUntil &&
+                            " · made since, kept"}
                         </Text>
                         {write.stuck && write.lastError && (
                           <Text variant="body-3" className="leading-snug text-status-error">
@@ -201,12 +238,30 @@ export function SyncStatusBadge() {
                   ))}
                 </ul>
               ) : (
-                <Text variant="body-3" color="muted">
-                  No unsynced changes.
-                </Text>
+                !storageIsOff && (
+                  <Text variant="body-3" color="muted">
+                    No unsynced changes.
+                  </Text>
+                )
               )}
 
-              {(signInNeeded || (online && queued > 0 && status.state !== "syncing")) && (
+              {deciding && (
+                <div className="flex flex-wrap justify-end gap-r5">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    onClick={closeAnd(() => setDiscardingHeld(true))}
+                  >
+                    Discard them
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={closeAnd(sendHeld)}>
+                    Send them
+                  </Button>
+                </div>
+              )}
+
+              {(signInNeeded ||
+                (online && queued > 0 && status.state !== "syncing" && !deciding)) && (
                 <div className="flex justify-end gap-r5">
                   {signInNeeded ? (
                     <Button
@@ -249,6 +304,20 @@ export function SyncStatusBadge() {
       >
         &ldquo;{discarding?.label}&rdquo; will be deleted from this device and never sent. Anything
         queued after it will then sync.
+      </ConfirmDialog>
+
+      <ConfirmDialog
+        open={discardingHeld}
+        onClose={() => setDiscardingHeld(false)}
+        onConfirm={() => {
+          discardHeld();
+          setDiscardingHeld(false);
+        }}
+        title="Discard the saved changes?"
+        confirmLabel="Discard"
+      >
+        The changes you saved earlier will be deleted from this device and never sent. Newer ones
+        will then sync.
       </ConfirmDialog>
     </>
   );

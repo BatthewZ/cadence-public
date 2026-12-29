@@ -1,5 +1,6 @@
 import { describe, expect, it, type MockInstance, vi } from "vitest";
 
+import type { LoggablePath } from "../log-path";
 import { ConsoleSink } from "./console";
 import type {
   CronRunEvent,
@@ -11,24 +12,15 @@ import type {
 } from "./types";
 
 describe("ConsoleSink", () => {
-  // -----------------------------------------------------------------------
-  // Helpers
-  // -----------------------------------------------------------------------
-
-  /** Parse the first console.log call as JSON. */
   function parseFirstLog(spy: MockInstance): Record<string, unknown> {
     expect(spy).toHaveBeenCalledOnce();
     return JSON.parse(spy.mock.calls[0][0] as string) as Record<string, unknown>;
   }
 
-  // -----------------------------------------------------------------------
-  // Event fixtures
-  // -----------------------------------------------------------------------
-
   const httpEvent: HttpRequestEvent = {
     type: "http_request",
     method: "GET",
-    path: "/api/projects",
+    path: "/api/projects" as LoggablePath,
     status: 200,
     durationMs: 42,
     requestId: "req-abc-123",
@@ -75,10 +67,6 @@ describe("ConsoleSink", () => {
     success: true,
   };
 
-  // -----------------------------------------------------------------------
-  // _tag field
-  // -----------------------------------------------------------------------
-
   it("includes _tag: 'telemetry' to distinguish from request logger output", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
@@ -90,10 +78,6 @@ describe("ConsoleSink", () => {
 
     logSpy.mockRestore();
   });
-
-  // -----------------------------------------------------------------------
-  // Per-event-type tests
-  // -----------------------------------------------------------------------
 
   it("tracks http_request events with all fields", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
@@ -155,17 +139,13 @@ describe("ConsoleSink", () => {
     logSpy.mockRestore();
   });
 
-  // -----------------------------------------------------------------------
-  // Nullable / optional fields
-  // -----------------------------------------------------------------------
-
   it("preserves null optional fields in http_request events", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
     const event: HttpRequestEvent = {
       type: "http_request",
       method: "GET",
-      path: "/health",
+      path: "/health" as LoggablePath,
       status: 200,
       durationMs: 1,
       requestId: "req-xyz",
@@ -201,10 +181,6 @@ describe("ConsoleSink", () => {
     logSpy.mockRestore();
   });
 
-  // -----------------------------------------------------------------------
-  // Error resilience
-  // -----------------------------------------------------------------------
-
   it("catches errors in track() and logs to console.error", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {
       throw new Error("log exploded");
@@ -213,7 +189,6 @@ describe("ConsoleSink", () => {
 
     const sink = new ConsoleSink();
 
-    // Must not throw
     expect(() => sink.track(httpEvent)).not.toThrow();
 
     expect(errorSpy).toHaveBeenCalledOnce();
@@ -226,10 +201,6 @@ describe("ConsoleSink", () => {
 
   it("handles non-Error thrown values in track()", () => {
     const logSpy = vi.spyOn(console, "log").mockImplementation(() => {
-      // Simulate a non-Error value thrown by external code (e.g. a runtime or
-      // third-party library).  We construct a plain object and throw it via
-      // a wrapper to satisfy the only-throw-error lint rule while still
-      // testing the ConsoleSink's handling of non-Error values.
       const nonError: { message: string } = { message: "string error" };
       throw Object.assign(new Error("string error"), { _raw: nonError });
     });
@@ -247,7 +218,6 @@ describe("ConsoleSink", () => {
 
   it("handles circular-reference events without throwing", () => {
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    // JSON.stringify will throw on circular references
     const circular = { type: "http_request" } as unknown as TelemetryEvent;
     (circular as unknown as Record<string, unknown>).self = circular;
 
@@ -258,10 +228,6 @@ describe("ConsoleSink", () => {
 
     errorSpy.mockRestore();
   });
-
-  // -----------------------------------------------------------------------
-  // flush()
-  // -----------------------------------------------------------------------
 
   it("flush() resolves immediately (console is synchronous)", async () => {
     const sink = new ConsoleSink();

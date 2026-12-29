@@ -1,7 +1,8 @@
 import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor } from "@testing-library/react";
-import { useEffect } from "react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
+
+import { taskFixture } from "@/web/test-fixtures";
 
 vi.mock("@/web/lib/api/client", async () => {
   const actual =
@@ -22,18 +23,11 @@ vi.mock("@/web/hooks/use-project-freshness", () => ({ useProjectFreshness: vi.fn
 
 import { api } from "@/web/lib/api/client";
 
-import { type ProjectContextValue, ProjectProvider, type Task, useProject } from "./ProjectContext";
+import { ProjectProvider, useProject } from "./ProjectContext";
 
 const mockGet = api.get as unknown as Mock<(url: string) => Promise<unknown>>;
 
-const TASK: Task = {
-  id: "t-1",
-  title: "Write report",
-  taskGroupId: "g-1",
-  priority: "none",
-  completed: false,
-  position: "a0",
-};
+const TASK = taskFixture({ id: "t-1", title: "Write report", taskGroupId: "g-1" });
 
 function respond(url: string): Promise<unknown> {
   if (url === "/api/projects/p-1")
@@ -43,15 +37,10 @@ function respond(url: string): Promise<unknown> {
   return Promise.resolve({ members: [] });
 }
 
-const probe: { ctx: ProjectContextValue | null } = { ctx: null };
-function Probe() {
-  const value = useProject();
-  useEffect(() => {
-    probe.ctx = value;
-  });
+function TaskTitles() {
   return (
     <ul>
-      {value.tasks.map((t) => (
+      {useProject().tasks.map((t) => (
         <li key={t.id}>{t.title}</li>
       ))}
     </ul>
@@ -62,7 +51,7 @@ function renderProvider(qc: QueryClient) {
   return render(
     <QueryClientProvider client={qc}>
       <ProjectProvider projectId="p-1">
-        <Probe />
+        <TaskTitles />
       </ProjectProvider>
     </QueryClientProvider>
   );
@@ -73,7 +62,6 @@ let qc: QueryClient;
 beforeEach(() => {
   qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   mockGet.mockImplementation(respond);
-  probe.ctx = null;
 });
 
 afterEach(() => {
@@ -105,31 +93,19 @@ describe("ProjectProvider offline", () => {
   });
 });
 
-describe("ProjectProvider optimistic helpers", () => {
-  it("addTask replaces an optimistic task with the server row of the same id", async () => {
+describe("ProjectProvider members", () => {
+  it("reports a failed members request and still shows the project", async () => {
+    const failure = new Error("No members for you");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    mockGet.mockImplementation((url) =>
+      url === "/api/projects/p-1/members" ? Promise.reject(failure) : respond(url)
+    );
     renderProvider(qc);
-    await screen.findByText("Write report");
 
-    act(() => probe.ctx!.addTask({ ...TASK, id: "t-2", title: "Draft" }));
-    expect(await screen.findByText("Draft")).toBeTruthy();
-
-    act(() => probe.ctx!.addTask({ ...TASK, id: "t-2", title: "Draft (server)" }));
-    expect(await screen.findByText("Draft (server)")).toBeTruthy();
-    expect(screen.queryByText("Draft")).toBeNull();
-    expect(screen.getAllByRole("listitem")).toHaveLength(2);
-  });
-
-  it("removeTask returns an undo that puts the task back", async () => {
-    renderProvider(qc);
-    await screen.findByText("Write report");
-
-    let restore: () => void = () => {};
-    act(() => {
-      restore = probe.ctx!.removeTask("t-1");
-    });
-    await waitFor(() => expect(screen.queryByText("Write report")).toBeNull());
-
-    act(() => restore());
     expect(await screen.findByText("Write report")).toBeTruthy();
+    await waitFor(() =>
+      expect(logged).toHaveBeenCalledWith("Failed to load project members:", failure)
+    );
+    logged.mockRestore();
   });
 });

@@ -3,27 +3,10 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 
+import type { WorkspaceMember } from "@/web/contexts/WorkspaceContext";
+
 import { EditableMarkdown } from "./EditableMarkdown";
 
-/**
- * EditableMarkdown is the click-to-edit wrapper (swarm/plans/markdown.md §4).
- * These tests pin the LOCKED decisions a consumer relies on:
- *
- *   - view mode renders the markdown (and a muted placeholder when empty),
- *   - clicking (or Enter/Space) enters edit mode showing Save/Cancel,
- *   - Save passes the edited string to `onSave` verbatim and returns to view,
- *   - Cancel discards the draft (onSave untouched, original prose shown),
- *   - `readOnly` is inert — no affordance, clicking never edits, no Save button,
- *   - Esc cancels, ⌘/Ctrl+Enter saves,
- *   - clicking away / blurring the textarea KEEPS edit mode open (the critical
- *     anti-data-loss guarantee — there is deliberately no blur-to-save).
- */
-
-/**
- * A controlled host mirroring the app: a successful `onSave` updates `value`,
- * which is what makes the view↔edit round-trip (and "parent owns value")
- * observable. `onSave` is injectable so tests can make it resolve or reject.
- */
 function ControlledEditable(props: {
   initial?: string;
   onSave?: (next: string) => Promise<void>;
@@ -31,18 +14,35 @@ function ControlledEditable(props: {
   placeholder?: string;
 }) {
   const [value, setValue] = useState(props.initial ?? "");
+  const [draft, setDraft] = useState<string | null>(null);
   return (
     <EditableMarkdown
       value={value}
+      draft={draft}
+      onDraftChange={setDraft}
+      onCancel={() => setDraft(null)}
+      members={[MEMBER]}
       readOnly={props.readOnly}
       placeholder={props.placeholder}
-      onSave={async (next) => {
-        await props.onSave?.(next);
-        setValue(next);
+      onSave={async () => {
+        try {
+          await props.onSave?.(draft ?? "");
+        } catch {
+          return;
+        }
+        setValue(draft ?? "");
+        setDraft(null);
       }}
     />
   );
 }
+
+const MEMBER: WorkspaceMember = {
+  id: "member-1",
+  userId: "user-1",
+  role: "member",
+  user: { id: "user-1", name: "Alice", email: "alice@example.com", image: undefined },
+};
 
 describe("EditableMarkdown", () => {
   it("renders the markdown in view mode", () => {
@@ -56,14 +56,11 @@ describe("EditableMarkdown", () => {
   });
 
   it("clicking a link in view mode follows the link instead of entering edit mode", async () => {
-    // A user clicking a rendered link genuinely means to open it, not to start
-    // editing — so the click must NOT swap the field into the editor.
     const user = userEvent.setup();
     render(<ControlledEditable initial="See [google](https://google.com)" />);
 
     await user.click(screen.getByRole("link", { name: "google" }));
 
-    // Still in view mode: no textarea/Save appeared.
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
   });
@@ -140,6 +137,39 @@ describe("EditableMarkdown", () => {
     expect(screen.getByText("keep me")).toBeInTheDocument();
   });
 
+  it("Esc closes an open mention list and keeps the edit", async () => {
+    const user = userEvent.setup();
+    render(<ControlledEditable initial="Ask" />);
+    await user.click(screen.getByRole("button", { name: "Edit description" }));
+    await user.type(screen.getByRole("textbox"), " @Al");
+    expect(screen.getByText("Alice")).toBeInTheDocument();
+
+    await user.keyboard("{Escape}");
+    expect(screen.queryByText("Alice")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveValue("Ask @Al");
+  });
+
+  it.each([
+    ["cancelling", "{Escape}"],
+    ["saving", "{Control>}{Enter}{/Control}"],
+  ])("returns focus to the text after %s with the keyboard", async (_, keys) => {
+    const user = userEvent.setup();
+    render(<ControlledEditable initial="hello" />);
+    await user.click(screen.getByRole("button", { name: "Edit description" }));
+    await user.keyboard(keys);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Edit description" })).toHaveFocus()
+    );
+  });
+
+  it("returns focus to the editor when saving is refused", async () => {
+    const user = userEvent.setup();
+    render(<ControlledEditable initial="hello" onSave={() => Promise.reject(new Error("No"))} />);
+    await user.click(screen.getByRole("button", { name: "Edit description" }));
+    await user.keyboard("!{Control>}{Enter}{/Control}");
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus());
+  });
+
   it("Ctrl/Cmd+Enter saves the draft", async () => {
     const user = userEvent.setup();
     const onSave = vi.fn<(next: string) => Promise<void>>(() => Promise.resolve());
@@ -171,10 +201,8 @@ describe("EditableMarkdown", () => {
     const textarea = screen.getByRole("textbox");
     expect(textarea).toBeInTheDocument();
 
-    // Blur the textarea by clicking an unrelated element outside the editor.
     await user.click(screen.getByRole("button", { name: "Elsewhere" }));
 
-    // Edit mode must remain open and nothing should have been persisted.
     expect(screen.getByRole("textbox")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Save" })).toBeInTheDocument();
     expect(onSave).not.toHaveBeenCalled();
@@ -192,7 +220,6 @@ describe("EditableMarkdown", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(onSave).toHaveBeenCalledExactlyOnceWith("retry me");
-    // Editor remains open with the unsaved draft so the user can retry.
     await waitFor(() => {
       expect(screen.getByRole("textbox")).toHaveValue("retry me");
     });
@@ -207,7 +234,6 @@ describe("EditableMarkdown", () => {
     expect(screen.getByText("read only text")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit description" })).not.toBeInTheDocument();
 
-    // Clicking the prose does nothing.
     await user.click(screen.getByText("read only text"));
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();

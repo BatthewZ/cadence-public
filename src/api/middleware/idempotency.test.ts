@@ -65,7 +65,6 @@ const unauthenticated: MiddlewareHandler<AppEnv> = async (c, next) => {
   await next();
 };
 
-/** A test app whose single route counts how many times it actually ran. */
 function counterApp(
   respond: (c: Context<AppEnv>, runs: number) => Response | Promise<Response> = (c, runs) =>
     c.json({ runs }, 201),
@@ -102,7 +101,6 @@ async function storedRows(): Promise<{ key: string; status: number | null }[]> {
   return results;
 }
 
-/** A promise the test resolves by hand, to hold a handler mid-request. */
 function gate(): { promise: Promise<void>; resolve: () => void } {
   let resolve = () => {};
   const promise = new Promise<void>((r) => {
@@ -217,6 +215,45 @@ describe("idempotency middleware", () => {
     await app.request(post("/api/things", { a: 1 }, "key-5"));
     await app.request(post("/api/things", { a: 1 }, "key-5"));
 
+    expect(state.runs).toBe(2);
+    expect(await storedRows()).toEqual([]);
+  });
+
+  it.each([
+    ["no-store", 201],
+    ["private, No-Store, max-age=0", 200],
+  ] as const)(
+    "a success marked '%s' is remembered without its body, and a retry is refused",
+    async (cacheControl, status) => {
+      const { app, state } = counterApp((c) => {
+        c.header("Cache-Control", cacheControl);
+        return c.json({ secret: "s3cret" }, status);
+      });
+      const first = await app.request(post("/api/things", { a: 1 }, "secret-key"));
+      expect(await first.json()).toEqual({ secret: "s3cret" });
+
+      const { results } = await d1
+        .prepare("SELECT status, responseBody FROM idempotency_key")
+        .all<{ status: number | null; responseBody: string | null }>();
+      expect(results).toEqual([{ status, responseBody: null }]);
+
+      const retry = await app.request(post("/api/things", { a: 1 }, "secret-key"));
+      expect(retry.status).toBe(409);
+      expect(retry.headers.get("Retry-After")).toBeNull();
+      expect(await retry.json()).toMatchObject({
+        code: WRITE_ERROR_CODES.idempotencyNotReplayable,
+      });
+      expect(state.runs).toBe(1);
+    }
+  );
+
+  it("a refusal marked no-store releases the key, so a retry runs", async () => {
+    const { app, state } = counterApp((c) => {
+      c.header("Cache-Control", "no-store");
+      return c.json({ error: "nope" }, 400);
+    });
+    await app.request(post("/api/things", { a: 1 }, "refused-key"));
+    await app.request(post("/api/things", { a: 1 }, "refused-key"));
     expect(state.runs).toBe(2);
     expect(await storedRows()).toEqual([]);
   });

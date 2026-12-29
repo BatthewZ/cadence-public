@@ -4,18 +4,6 @@ import type { SavedViewState } from "../../shared/schemas/saved-view";
 import { user } from "./auth";
 import { project } from "./project";
 
-/**
- * Private, per-user-per-project saved views: named snapshots of the task
- * board's URL state (`{ tab, params }`). The URL stays the runtime source of
- * truth — rows here are bookmarks, never live state.
- *
- * `state` is a JSON column typed as {@link SavedViewState} so unknown param
- * keys written by future clients are stored verbatim (the forward-compat
- * contract pinned in saved-view.test.ts). `position` is a fractional index
- * assigned on create; v1 has no reorder endpoint. The unique index makes
- * names unique per (project, creator) — views are private, so two users may
- * each have a "My urgent" view on the same project.
- */
 export const savedView = sqliteTable(
   "saved_view",
   {

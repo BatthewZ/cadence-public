@@ -28,7 +28,6 @@ function loadRecents(workspaceId: string): RecentItem[] {
 export function useRecents(workspaceId: string) {
   const [recents, setRecents] = useState<RecentItem[]>(() => loadRecents(workspaceId));
 
-  // Reload recents when workspaceId changes
   useEffect(() => {
     setRecents(loadRecents(workspaceId));
   }, [workspaceId]);
@@ -41,7 +40,7 @@ export function useRecents(workspaceId: string) {
         try {
           localStorage.setItem(getStorageKey(workspaceId), JSON.stringify(updated));
         } catch {
-          /* storage full */
+          // localStorage throws in private browsing and when it is full.
         }
         return updated;
       });

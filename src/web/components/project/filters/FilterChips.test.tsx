@@ -2,28 +2,14 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 
-import type { ProjectMember } from "@/web/contexts/ProjectContext";
-import type { Label } from "@/web/hooks/use-labels";
 import {
   FILTER_NONE,
   type TaskFilters,
   type UseTaskFiltersReturn,
 } from "@/web/hooks/use-task-filters";
+import { labelFixture, projectMemberFixture } from "@/web/test-fixtures";
 
 import { FilterChips } from "./FilterChips";
-
-/**
- * These tests pin down the absence-filter chips ("Unassigned", "No label",
- * "No due date") because their bugs are silent: a wrong remover doesn't
- * crash, it just rewrites the URL filter state incorrectly (dropping a
- * teammate's id along with the sentinel, or wiping a date range the user
- * still wants). The chips are the ONLY UI for removing a single value from a
- * multi-value dimension, so their removers must be surgically precise.
- *
- * `filtersReturn` is mocked as a plain object — FilterChips is purely
- * presentational and must not depend on real hook wiring, so asserting on the
- * exact `setFilter`/`clearFilter` calls is the complete contract.
- */
 
 const emptyFilters: TaskFilters = {
   assigneeIds: [],
@@ -35,28 +21,9 @@ const emptyFilters: TaskFilters = {
   labelIds: [],
 };
 
-const members: ProjectMember[] = [
-  {
-    id: "pm-1",
-    userId: "u1",
-    name: "Alice",
-    email: "alice@example.com",
-    image: null,
-    role: "member",
-    joinedAt: "2026-01-01T00:00:00.000Z",
-  },
-];
+const members = [projectMemberFixture({ userId: "u1", user: { name: "Alice" } })];
 
-const labels: Label[] = [
-  {
-    id: "lbl-1",
-    projectId: "p1",
-    name: "Bug",
-    color: "#ff0000",
-    taskCount: 1,
-    createdAt: "2026-01-01T00:00:00.000Z",
-  },
-];
+const labels = [labelFixture({ id: "lbl-1", name: "Bug" })];
 
 function makeFiltersReturn(overrides: Partial<TaskFilters> = {}): UseTaskFiltersReturn {
   return {
@@ -99,8 +66,6 @@ describe("FilterChips absence chips", () => {
     });
 
     it("does not leak the sentinel into the member-name chips", () => {
-      // The sentinel matches no member, so falling through to the id→name
-      // lookup would render a bogus "Unknown" chip next to "Unassigned".
       renderChips(makeFiltersReturn({ assigneeIds: [FILTER_NONE, "u1"] }));
 
       expect(screen.getByText("Unassigned")).toBeInTheDocument();
@@ -170,9 +135,6 @@ describe("FilterChips absence chips", () => {
     });
 
     it("preserves an active date range when the no-due-date chip is removed", async () => {
-      // Range and absence are independent OR sub-filters of the due-date
-      // dimension, each with its own chip. Removing "No due date" must narrow
-      // the view to the range — not wipe dueDateFrom/dueDateTo too.
       const user = userEvent.setup();
       const filtersReturn = makeFiltersReturn({
         noDueDate: true,
@@ -181,26 +143,18 @@ describe("FilterChips absence chips", () => {
       });
       renderChips(filtersReturn);
 
-      // Both chips render side by side for the combined state.
       expect(screen.getByText("2026-06-01 — 2026-06-30")).toBeInTheDocument();
       expect(screen.getByText("No due date")).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "Remove no due date filter" }));
 
       expect(filtersReturn.clearFilter).toHaveBeenCalledExactlyOnceWith("noDueDate");
-      // The range params are never written to — clearFilter("noDueDate")
-      // deletes a single URL param, so dueDateFrom/dueDateTo survive.
       expect(filtersReturn.setFilter).not.toHaveBeenCalled();
     });
   });
 
   describe("date-range chip", () => {
     it("remover clears from AND to in one batched setFilters call (regression: gate-found clobber bug)", async () => {
-      // Two back-to-back setFilter calls would clobber each other:
-      // react-router's functional setSearchParams updater closes over the
-      // render-time params, so the second call starts from the same stale URL
-      // and resurrects the param the first call deleted. The remover must use
-      // the batched setFilters so BOTH keys land in one URL update.
       const user = userEvent.setup();
       const filtersReturn = makeFiltersReturn({
         dueDateFrom: "2026-06-01",
@@ -214,7 +168,6 @@ describe("FilterChips absence chips", () => {
         dueDateFrom: null,
         dueDateTo: null,
       });
-      // Single-key writers must NOT be involved — they are the clobber vector.
       expect(filtersReturn.setFilter).not.toHaveBeenCalled();
     });
   });

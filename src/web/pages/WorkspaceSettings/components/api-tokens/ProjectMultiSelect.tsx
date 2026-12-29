@@ -4,20 +4,12 @@ import { useMemo, useState } from "react";
 import { Checkbox, Input } from "@/web/components/form";
 import { Row, Stack } from "@/web/components/layout";
 import { Alert, Badge, Text } from "@/web/components/ui";
-import type { WorkspaceProjectSummary } from "@/web/hooks/use-workspace-projects";
-
-/* ------------------------------------------------------------------ */
-/*  ProjectMultiSelect                                                 */
-/*                                                                     */
-/*  Searchable, scrollable checkbox list for picking up to 50 projects */
-/*  to scope a token to. Mirrors the backend cap so users can't build  */
-/*  a selection the API will reject.                                   */
-/* ------------------------------------------------------------------ */
+import type { WorkspaceProject } from "@/web/contexts/WorkspaceContext";
 
 const MAX_PROJECTS = 50;
 
 interface ProjectMultiSelectProps {
-  projects: WorkspaceProjectSummary[];
+  projects: WorkspaceProject[];
   selectedIds: string[];
   onChange: (ids: string[]) => void;
   loading?: boolean;

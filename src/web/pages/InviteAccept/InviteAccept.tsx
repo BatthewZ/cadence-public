@@ -141,8 +141,6 @@ export default function InviteAccept() {
                 )}
               </Stack>
             )}
-
-            {/* Non-pending/expired invitations are handled by the API error response above */}
           </Stack>
         </Card>
       </Container>

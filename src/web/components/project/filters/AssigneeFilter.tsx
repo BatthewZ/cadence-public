@@ -1,28 +1,15 @@
 import { User, UserX } from "lucide-react";
 import { useMemo, useState } from "react";
 
+import type { ProjectMember } from "@/shared/types/api";
 import { Checkbox } from "@/web/components/form/Checkbox";
 import { SearchInput } from "@/web/components/form/SearchInput";
 import { Badge } from "@/web/components/ui/Badge";
 import { Popover } from "@/web/components/ui/Popover";
 import { Text } from "@/web/components/ui/Text";
-import type { ProjectMember } from "@/web/contexts/ProjectContext";
 import { FILTER_NONE, type UseTaskFiltersReturn } from "@/web/hooks/use-task-filters";
 import { toggleArrayValue } from "@/web/util/array";
 
-/**
- * Assignee filter popover: a pinned "Unassigned" option above the searchable
- * project-member list.
- *
- * The "Unassigned" row is deliberately rendered OUTSIDE both the member
- * search filter and the scrollable member list: absence-of-assignee is a
- * filter concept, not a member, so it must stay visible when the search text
- * matches no member name and must not scroll away in long member lists.
- * Toggling it XORs the {@link FILTER_NONE} sentinel into
- * `filters.assigneeIds` — the encoding `applyFilters` understands as
- * "assigned to X OR unassigned" within the single assignee dimension — so the
- * trigger badge counts it like any other selection for free.
- */
 export function AssigneeFilter({
   members,
   filtersReturn,
@@ -38,15 +25,10 @@ export function AssigneeFilter({
     if (!search.trim()) return members;
     const q = search.toLowerCase();
     return members.filter(
-      (m) => m.name.toLowerCase().includes(q) || m.email.toLowerCase().includes(q)
+      (m) => m.user.name.toLowerCase().includes(q) || m.user.email.toLowerCase().includes(q)
     );
   }, [members, search]);
 
-  /**
-   * XORs a value into/out of `assigneeIds`. Takes both real member user IDs
-   * and the {@link FILTER_NONE} sentinel — sharing one code path keeps the
-   * "Unassigned" option's toggle semantics identical to a member row's.
-   */
   function toggle(value: string) {
     setFilter("assigneeIds", toggleArrayValue(filters.assigneeIds, value));
   }
@@ -80,7 +62,6 @@ export function AssigneeFilter({
             className="mb-2"
           />
         )}
-        {/* Pinned: stays visible regardless of search text or list scroll. */}
         <div className="mb-1 border-b border-border-default pb-1">
           <label className="task-filter-bar__option">
             <Checkbox
@@ -98,7 +79,7 @@ export function AssigneeFilter({
                 checked={filters.assigneeIds.includes(member.userId)}
                 onChange={() => toggle(member.userId)}
               />
-              <span className="truncate">{member.name}</span>
+              <span className="truncate">{member.user.name}</span>
             </label>
           ))}
           {filtered.length === 0 && (

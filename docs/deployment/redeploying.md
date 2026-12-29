@@ -1,70 +1,40 @@
 # Redeploying
 
-After making code changes:
-
 ```bash
-bun run build              # Rebuild frontend
-bun run db:migrate:remote  # Apply any pending migrations — always run this
-bun run deploy             # Deploy
+bun run db:migrate:remote  # Apply pending migrations. Always run this
+bun run deploy             # Build the frontend and deploy
 ```
 
-Run all three steps, in this order, every time.
+Run both, in this order, every time. If a release has a section below, follow it after the deploy.
 
-## Why the migration step is not optional
+## Always run the migrations
 
-This page used to say you could skip `db:migrate:remote` when no schema
-changed. That advice was unsafe, because **not every migration changes the
-schema**. `migrations/` also holds data-only migrations — backfills that
-populate a column for rows that predate a new rule. To a reader diffing the
-code, such a change looks exactly like "backend code only".
+`bun run deploy` doesn't apply them, and you can't tell from the diff whether there are any: some migrations change only
+data. Migration `0035`, for example, marks existing accounts as verified. Deploying without it locks out every existing
+user, workspace owners included.
 
-The failure mode is severe and silent. A backfill that grandfathers existing
-users into a newly-enforced constraint is worthless if the code ships without
-it: the constraint applies to everyone, the backfill that was supposed to
-exempt them never ran, and every existing account is locked out at once —
-including the owner's, so there is no in-app route back. `bun run deploy` is
-`vite build && wrangler deploy`; it does **not** apply migrations, so nothing
-downstream catches the omission.
+The command costs nothing when there is nothing to do. It compares `migrations/` with what the database has recorded
+and applies only what is missing.
 
-Two such migrations ship in this repository, and they are the concrete case
-the paragraph above describes:
+## After deploying 1.38.0: run 0040 and 0041 again
 
-- **`migrations/0035_backfill_email_verified.sql`** — marks every account
-  created before email verification became mandatory as verified. Sign-in now
-  refuses unverified accounts, so deploying that rule without this backfill
-  signs out every existing user, workspace owners included, with no
-  self-service way back in.
-- **`migrations/0036_normalize_invitation_email.sql`** — folds stored
-  invitation addresses to their canonical (trimmed, lowercased) form, matching
-  how they are now written and compared. Without it, invitations created before
-  the change stay invisible to the person they were sent to.
+```bash
+bunx wrangler d1 execute cadence_au --remote --file migrations/0040_delete_stored_secrets.sql
+bunx wrangler d1 execute cadence_au --remote --file migrations/0041_end_former_member_credentials.sql
+```
 
-Neither touches the schema. Both are idempotent — their `WHERE` clauses
-exclude rows already in the target state — so re-running them does nothing.
+Do this once, as soon as the new version is live. Migrations run before the deploy, so for a few minutes the old version
+keeps working on the migrated database, and it can put back what they removed:
 
-Always running the command costs nothing. `wrangler d1 migrations apply`
-compares `migrations/` against the `d1_migrations` table and applies only what
-is missing, so on a no-op deploy it exits having done nothing. Skipping it is
-the only way to get this wrong.
+- `0040` deletes copies of API tokens, webhook secrets and calendar addresses that were kept for safe retries. The old
+  version still stores them.
+- `0041` ends the tokens and calendar feeds of people who are no longer in a workspace. The old version doesn't end them
+  when it removes someone.
 
-Hand-written data-only migrations carry no `meta/_journal.json` entry (they
-change no schema, so drizzle-kit generates nothing for them) — which is another
-reason not to judge "is there anything to migrate?" from the diff. Ask
-`wrangler`; it is cheap and it is right.
+Both only touch rows that are still wrong, so running them again is safe. Use `execute` rather than
+`db:migrate:remote`, which skips a migration it has already applied.
 
 ## Local development
 
-The same applies locally — `bun run dev` does not apply migrations either:
-
-```bash
-bun run db:migrate:local
-```
-
-Run it after pulling changes that add a migration. If sign-in starts failing
-for accounts that worked yesterday, an unapplied backfill is the first thing
-to check.
-
-## Frontend-only changes
-
-If only frontend code changed, the build step is still required, since the
-Worker serves the built assets.
+`bun run dev` doesn't apply migrations either. Run `bun run db:migrate:local` after pulling. If sign-in fails for an
+account that worked yesterday, check this first.

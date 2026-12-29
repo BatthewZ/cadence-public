@@ -1,30 +1,4 @@
 /// <reference types="@cloudflare/workers-types" />
-/**
- * Integration tests for the scheduled API token revocation sweep.
- *
- * ## Why this matters
- *
- * The rotation flow defers revocation by 7 days so live integrations can swap
- * secrets cleanly. {@link processScheduledTokenRevocations} is the ONLY thing
- * that ever turns that deferred `revokeAt` into an actual `revokedAt` — if
- * this task silently regresses (date arithmetic bug, missed WHERE predicate,
- * batching off-by-one), every rotated token continues authenticating forever.
- * That is a credential-leak primitive, so the tests below pin down the exact
- * boundary conditions instead of trusting the implementation to mean what
- * its name suggests.
- *
- * Coverage:
- * - Past `revokeAt`, null `revokedAt` → revoked, count = 1
- * - Future `revokeAt` → untouched (the grace window must be respected)
- * - Already-revoked rows → untouched (don't move the audit timestamp forward)
- * - Null `revokeAt` (never scheduled) → untouched
- * - Mixed batch → only eligible rows revoked, count is accurate
- * - Telemetry: the cron-handler wrapper emits a `cron_task` event with
- *   the documented `taskName` so analytics dashboards see the task by name
- *
- * Uses real in-memory D1 (Miniflare) so the SQL update + `IS NULL` filter
- * is exercised against actual SQLite, not a mock.
- */
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -34,10 +8,6 @@ import type { TelemetryEvent, TelemetrySink } from "../lib/telemetry/types";
 import { createTestD1, seedUser, seedWorkspace, TEST_USER } from "../test-utils";
 import { processScheduledTokenRevocations } from "./api-token-revocation";
 import { handleScheduled } from "./index";
-
-// ---------------------------------------------------------------------------
-// Shared fixtures
-// ---------------------------------------------------------------------------
 
 let d1: D1Database;
 let dispose: () => Promise<void>;
@@ -55,7 +25,6 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   db = createDb(d1);
-  // Each test owns its own token set; truncate so counts are deterministic.
   await d1.prepare("DELETE FROM api_token").run();
 });
 
@@ -63,25 +32,10 @@ afterAll(async () => {
   await dispose();
 });
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-
-/**
- * Convert a Date (or null) to the Unix-seconds representation Drizzle uses
- * for `integer("col", { mode: "timestamp" })`. Mirrors the seed helpers'
- * convention so we can write raw SQL inserts without worrying about
- * millisecond drift.
- */
 function toSec(d: Date | null): number | null {
   return d === null ? null : Math.floor(d.getTime() / 1000);
 }
 
-/**
- * Insert an api_token row directly. Bypasses the handler so we can construct
- * exact `revokeAt` / `revokedAt` combinations the rotation handler would
- * never write — which is precisely what the sweep needs to handle correctly.
- */
 async function seedApiToken(opts: {
   id?: string;
   revokeAt?: Date | null;
@@ -116,6 +70,25 @@ async function seedApiToken(opts: {
   return id;
 }
 
+async function seedBacklog(count: number): Promise<void> {
+  const insert = d1.prepare(
+    `INSERT INTO api_token (id, userId, workspaceId, name, tokenHash, tokenPrefix, scopes, projectScope, revokeAt, createdAt)
+     VALUES (?1, ?2, ?3, 'Backlog', ?1, 'cdn_pat_xxxx', '[]', 'all', ?4, 0)`
+  );
+  await d1.batch(
+    Array.from({ length: count }, (_, i) =>
+      insert.bind(`backlog-${i}`, TEST_USER.id, workspaceId, toSec(daysAgo(1)))
+    )
+  );
+}
+
+async function countUnrevoked(): Promise<number | undefined> {
+  const row = await d1
+    .prepare("SELECT COUNT(*) AS n FROM api_token WHERE revokedAt IS NULL")
+    .first<{ n: number }>();
+  return row?.n;
+}
+
 async function readRevokedAt(id: string): Promise<number | null> {
   const row = await d1
     .prepare("SELECT revokedAt FROM api_token WHERE id = ?")
@@ -132,10 +105,6 @@ function daysFromNow(days: number): Date {
   return new Date(Date.now() + days * 24 * 60 * 60 * 1000);
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 describe("processScheduledTokenRevocations", () => {
   it("revokes a token whose revokeAt is in the past and revokedAt is null", async () => {
     const id = await seedApiToken({ revokeAt: daysAgo(1) });
@@ -145,7 +114,6 @@ describe("processScheduledTokenRevocations", () => {
     expect(count).toBe(1);
     const revokedAt = await readRevokedAt(id);
     expect(revokedAt).not.toBeNull();
-    // The stamped timestamp should be close to now (within 60s of run start).
     expect(revokedAt).toBeGreaterThan(Math.floor(Date.now() / 1000) - 60);
   });
 
@@ -167,7 +135,6 @@ describe("processScheduledTokenRevocations", () => {
 
     const count = await processScheduledTokenRevocations(db);
 
-    // Sweep must not count or restamp already-revoked rows.
     expect(count).toBe(0);
     const revokedAt = await readRevokedAt(id);
     expect(revokedAt).toBe(toSec(originalRevokedAt));
@@ -186,8 +153,6 @@ describe("processScheduledTokenRevocations", () => {
     const due1 = await seedApiToken({ revokeAt: daysAgo(1) });
     const due2 = await seedApiToken({ revokeAt: daysAgo(5) });
     const future = await seedApiToken({ revokeAt: daysFromNow(1) });
-    // Snapshot the seeded revokedAt so the post-sweep equality check is not
-    // races against wall-clock drift between the two `daysAgo(1)` calls.
     const originalAlreadyRevokedAt = daysAgo(1);
     const alreadyRevoked = await seedApiToken({
       revokeAt: originalAlreadyRevokedAt,
@@ -201,9 +166,30 @@ describe("processScheduledTokenRevocations", () => {
     expect(await readRevokedAt(due1)).not.toBeNull();
     expect(await readRevokedAt(due2)).not.toBeNull();
     expect(await readRevokedAt(future)).toBeNull();
-    // already-revoked must keep its original timestamp
     expect(await readRevokedAt(alreadyRevoked)).toBe(toSec(originalAlreadyRevokedAt));
     expect(await readRevokedAt(never)).toBeNull();
+  });
+
+  it("finalises a backlog of 250 in one sweep and keeps an earlier manual revocation", async () => {
+    const manualRevokedAt = daysAgo(2);
+    const manual = await seedApiToken({ revokeAt: daysAgo(3), revokedAt: manualRevokedAt });
+    await seedBacklog(250);
+
+    expect(await processScheduledTokenRevocations(db)).toBe(250);
+    expect(await countUnrevoked()).toBe(0);
+    expect(await readRevokedAt(manual)).toBe(toSec(manualRevokedAt));
+  });
+
+  it("two sweeps at once count each of 250 tokens once", async () => {
+    await seedBacklog(250);
+
+    const counts = await Promise.all([
+      processScheduledTokenRevocations(db),
+      processScheduledTokenRevocations(db),
+    ]);
+
+    expect(counts[0] + counts[1]).toBe(250);
+    expect(await countUnrevoked()).toBe(0);
   });
 
   it("handles an empty table without throwing", async () => {
@@ -211,12 +197,6 @@ describe("processScheduledTokenRevocations", () => {
     expect(count).toBe(0);
   });
 
-  // -------------------------------------------------------------------------
-  // Telemetry — verify the cron handler emits a cron_task event for this
-  // task with the documented `taskName`. We exercise the full scheduled
-  // handler (not just the task fn) so we cover the contract the analytics
-  // dashboards consume.
-  // -------------------------------------------------------------------------
   it("emits a cron_task telemetry event with taskName='api-token-revocation' when scheduled handler runs", async () => {
     await seedApiToken({ revokeAt: daysAgo(1) });
 
@@ -228,9 +208,6 @@ describe("processScheduledTokenRevocations", () => {
       flush: () => Promise.resolve(),
     };
 
-    // The scheduled handler builds its own sink internally via
-    // `createTelemetrySink(env)`. We intercept that module so the test can
-    // observe events without standing up the Analytics Engine binding.
     const telemetryModule = await import("../lib/telemetry");
     const spy = vi.spyOn(telemetryModule, "createTelemetrySink").mockReturnValue(fakeSink);
 

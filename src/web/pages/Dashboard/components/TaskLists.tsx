@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
+import type { TimeBucket } from "@/shared/lib/time-bucket";
 import { Row, Stack } from "@/web/components/layout";
 import {
   Accordion,
@@ -14,29 +15,23 @@ import {
 import { QueryErrorRetry } from "@/web/components/ui/QueryErrorRetry";
 import { useWorkspace } from "@/web/contexts/WorkspaceContext";
 import { api } from "@/web/lib/api/client";
+import { useSession } from "@/web/lib/auth/auth-client";
 import { queryKeys } from "@/web/lib/query-keys";
+import { shownInMyTasks, shownInUpcoming } from "@/web/lib/writes/task-lists";
 import { formatDueDate, isOverdue } from "@/web/util/date";
 import { getPriorityBadgeVariant, getPriorityLabel } from "@/web/util/task-display";
 
 import type { DashboardTask, MyTasksResponse, UpcomingResponse } from "./types";
 import { normalizeTask } from "./types";
 
-/* ------------------------------------------------------------------ */
-/*  Bucket key mapping for Accordion                                   */
-/* ------------------------------------------------------------------ */
-
-const bucketKey: Record<string, string> = {
-  Overdue: "overdue",
-  Today: "today",
-  "This Week": "this-week",
-  "Next Week": "next-week",
-  "This Month": "this-month",
-  Later: "later",
+const BUCKET_LABELS: Record<TimeBucket, string> = {
+  overdue: "Overdue",
+  today: "Today",
+  this_week: "This Week",
+  next_week: "Next Week",
+  this_month: "This Month",
+  later: "Later",
 };
-
-/* ------------------------------------------------------------------ */
-/*  TaskRow — compact task row inside accordion                        */
-/* ------------------------------------------------------------------ */
 
 function TaskRow({
   task,
@@ -60,19 +55,15 @@ function TaskRow({
       {task.dueDate && (
         <Text
           variant="body-3"
-          color={isOverdue(task.dueDate) ? "primary" : "secondary"}
-          className={`shrink-0 ${isOverdue(task.dueDate) ? "text-status-error" : ""}`}
+          color={isOverdue(task) ? "primary" : "secondary"}
+          className={`shrink-0 ${isOverdue(task) ? "text-status-error" : ""}`}
         >
-          {formatDueDate(task.dueDate)}
+          {formatDueDate(task)}
         </Text>
       )}
     </button>
   );
 }
-
-/* ------------------------------------------------------------------ */
-/*  TimeGroupedTaskList — Accordion with date buckets                  */
-/* ------------------------------------------------------------------ */
 
 function TimeGroupedTaskList({ onTaskClick }: { onTaskClick: (taskId: string) => void }) {
   const { workspace } = useWorkspace();
@@ -86,11 +77,12 @@ function TimeGroupedTaskList({ onTaskClick }: { onTaskClick: (taskId: string) =>
     isFetchingNextPage,
   } = useInfiniteQuery<UpcomingResponse>({
     queryKey: queryKeys.workspaces.dashboardUpcoming(workspace.id),
-    queryFn: ({ pageParam }) => {
+    queryFn: ({ pageParam, signal }) => {
       const params = new URLSearchParams({ limit: "50" });
       if (pageParam) params.set("cursor", pageParam as string);
       return api.get<UpcomingResponse>(
-        `/api/workspaces/${workspace.id}/dashboard/upcoming?${params.toString()}`
+        `/api/workspaces/${workspace.id}/dashboard/upcoming?${params.toString()}`,
+        { signal }
       );
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
@@ -120,31 +112,11 @@ function TimeGroupedTaskList({ onTaskClick }: { onTaskClick: (taskId: string) =>
     return <QueryErrorRetry message="Failed to load upcoming tasks." onRetry={refetch} />;
   }
 
-  // Merge buckets across all pages
-  const bucketLabelMap: Record<string, string> = {
-    overdue: "Overdue",
-    today: "Today",
-    this_week: "This Week",
-    next_week: "Next Week",
-    this_month: "This Month",
-    later: "Later",
-  };
-  const bucketOrder = ["overdue", "today", "this_week", "next_week", "this_month", "later"];
-
-  const mergedBuckets: Record<string, DashboardTask[]> = {};
-  for (const page of data?.pages ?? []) {
-    for (const key of bucketOrder) {
-      if (key in page.buckets) {
-        if (!mergedBuckets[key]) mergedBuckets[key] = [];
-        mergedBuckets[key].push(...(page.buckets[key] ?? []).map(normalizeTask));
-      }
-    }
-  }
-
-  const buckets = bucketOrder
-    .filter((key) => key in mergedBuckets)
-    .map((key) => ({ label: bucketLabelMap[key] ?? key, tasks: mergedBuckets[key] ?? [] }));
-  const nonEmptyBuckets = buckets.filter((b) => b.tasks.length > 0);
+  const listed = data?.pages.flatMap((page) => Object.values(page.buckets).flat()) ?? [];
+  const buckets = shownInUpcoming(listed);
+  const nonEmptyBuckets = (Object.keys(BUCKET_LABELS) as TimeBucket[]).filter(
+    (bucket) => buckets[bucket].length > 0
+  );
 
   if (nonEmptyBuckets.length === 0) {
     return (
@@ -157,38 +129,32 @@ function TimeGroupedTaskList({ onTaskClick }: { onTaskClick: (taskId: string) =>
     );
   }
 
-  // Auto-expand Overdue and Today
-  const defaultOpen = nonEmptyBuckets
-    .filter((b) => b.label === "Overdue" || b.label === "Today")
-    .map((b) => bucketKey[b.label] ?? b.label);
+  const defaultOpen = nonEmptyBuckets.filter(
+    (bucket) => bucket === "overdue" || bucket === "today"
+  );
 
   return (
     <>
       <Accordion mode="multiple" defaultValue={defaultOpen}>
-        {nonEmptyBuckets.map((bucket) => {
-          const key = bucketKey[bucket.label] ?? bucket.label;
-          return (
-            <Accordion.Item key={key} value={key}>
-              <Accordion.Trigger>
-                <Row gap="r5" align="center">
-                  <span>{bucket.label}</span>
-                  {bucket.label === "Overdue" ? (
-                    <Badge variant="error">{bucket.tasks.length}</Badge>
-                  ) : (
-                    <Badge variant="default">{bucket.tasks.length}</Badge>
-                  )}
-                </Row>
-              </Accordion.Trigger>
-              <Accordion.Content>
-                <Stack gap="r6">
-                  {bucket.tasks.map((task) => (
-                    <TaskRow key={task.id} task={task} onTaskClick={onTaskClick} />
-                  ))}
-                </Stack>
-              </Accordion.Content>
-            </Accordion.Item>
-          );
-        })}
+        {nonEmptyBuckets.map((bucket) => (
+          <Accordion.Item key={bucket} value={bucket}>
+            <Accordion.Trigger>
+              <Row gap="r5" align="center">
+                <span>{BUCKET_LABELS[bucket]}</span>
+                <Badge variant={bucket === "overdue" ? "error" : "default"}>
+                  {buckets[bucket].length}
+                </Badge>
+              </Row>
+            </Accordion.Trigger>
+            <Accordion.Content>
+              <Stack gap="r6">
+                {buckets[bucket].map((task) => (
+                  <TaskRow key={task.id} task={normalizeTask(task)} onTaskClick={onTaskClick} />
+                ))}
+              </Stack>
+            </Accordion.Content>
+          </Accordion.Item>
+        ))}
       </Accordion>
       {hasNextPage && (
         <div className="flex justify-center mt-r4">
@@ -205,14 +171,11 @@ function TimeGroupedTaskList({ onTaskClick }: { onTaskClick: (taskId: string) =>
   );
 }
 
-/* ------------------------------------------------------------------ */
-/*  MyTasksPreview — compact preview of assigned tasks (top 5)         */
-/* ------------------------------------------------------------------ */
-
 const MY_TASKS_PREVIEW_LIMIT = 5;
 
 function MyTasksPreview({ onTaskClick }: { onTaskClick: (taskId: string) => void }) {
   const { workspace } = useWorkspace();
+  const { data: session } = useSession();
   const {
     data,
     isLoading: loading,
@@ -220,7 +183,8 @@ function MyTasksPreview({ onTaskClick }: { onTaskClick: (taskId: string) => void
     refetch,
   } = useQuery({
     queryKey: queryKeys.workspaces.dashboardMyTasksPreview(workspace.id),
-    queryFn: () => api.get<MyTasksResponse>(`/api/workspaces/${workspace.id}/dashboard/my-tasks`),
+    queryFn: ({ signal }) =>
+      api.get<MyTasksResponse>(`/api/workspaces/${workspace.id}/dashboard/my-tasks`, { signal }),
   });
 
   if (loading) {
@@ -242,7 +206,7 @@ function MyTasksPreview({ onTaskClick }: { onTaskClick: (taskId: string) => void
     return <QueryErrorRetry message="Failed to load tasks." onRetry={refetch} />;
   }
 
-  const allTasks = (data?.tasks ?? []).map(normalizeTask);
+  const allTasks = shownInMyTasks(data?.tasks ?? [], session?.user.id).map(normalizeTask);
   const previewTasks = allTasks.slice(0, MY_TASKS_PREVIEW_LIMIT);
 
   if (allTasks.length === 0) {
@@ -275,10 +239,10 @@ function MyTasksPreview({ onTaskClick }: { onTaskClick: (taskId: string) => void
           {task.dueDate && (
             <Text
               variant="body-3"
-              color={isOverdue(task.dueDate) ? "primary" : "secondary"}
-              className={`shrink-0 ${isOverdue(task.dueDate) ? "text-status-error" : ""}`}
+              color={isOverdue(task) ? "primary" : "secondary"}
+              className={`shrink-0 ${isOverdue(task) ? "text-status-error" : ""}`}
             >
-              {formatDueDate(task.dueDate)}
+              {formatDueDate(task)}
             </Text>
           )}
         </button>

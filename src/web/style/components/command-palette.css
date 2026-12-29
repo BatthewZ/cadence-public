@@ -1,4 +1,3 @@
-/* Search trigger button in the navbar */
 .command-palette-trigger {
   display: inline-flex;
   align-items: center;
@@ -37,8 +36,6 @@
   font-family: inherit;
   line-height: 1.375rem;
 }
-
-/* Command palette — the Dialog provides the backdrop and centering */
 .command-palette {
   max-width: 36.25rem;
   width: 100%;
@@ -48,7 +45,6 @@
   box-shadow:
     0 16px 70px oklch(0 0 0 / 0.15),
     0 0 0 1px var(--C-BORDER-DEFAULT);
-  /* Position in upper third of screen */
   margin-top: 12vh;
   align-self: flex-start;
 }
@@ -168,8 +164,6 @@
   font-size: var(--BodyText-3);
   color: var(--C-TEXT-MUTED);
 }
-
-/* Chord indicator shown in navbar when a chord prefix is active */
 .chord-indicator {
   display: inline-flex;
   align-items: center;

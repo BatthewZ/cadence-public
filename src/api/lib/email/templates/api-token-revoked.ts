@@ -1,34 +1,5 @@
 import { escapeHtml } from "./utils";
 
-/**
- * Security-notification email sent whenever a Personal Access Token is
- * revoked.
- *
- * ## Why this template exists
- *
- * Revocation kills a live credential. The owner needs to know — even if
- * they did not initiate the revocation themselves — because:
- *
- *  - If their integration suddenly stops working, the email is the
- *    fastest answer to "why?". Without it, an owner watching a CI job
- *    fail at 3 a.m. has no idea their token was killed by an admin
- *    twenty minutes earlier.
- *  - If they did NOT revoke and an admin did, that's a security event
- *    they should be aware of (likely something on their machine
- *    triggered it). The email tells them to investigate.
- *  - If they did NOT revoke and no admin did either, that's a more
- *    serious event — the email gives them a paper trail.
- *
- * The template:
- *  - Tells the owner unambiguously which token died.
- *  - Says "by an administrator" when an admin (not the owner) did it,
- *    without naming the admin — naming creates a needless human-on-human
- *    conflict surface; the actor's identity lives in the audit ledger.
- *  - Links to the settings page so the owner can mint a replacement
- *    without hunting for the UI.
- *  - HTML-escapes every interpolated value because token names and
- *    workspace names are user-controlled.
- */
 export function apiTokenRevokedEmail(options: {
   recipientName: string;
   tokenName: string;
