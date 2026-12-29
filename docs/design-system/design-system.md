@@ -32,7 +32,7 @@ Every component must work at 320px viewport width. Responsive tokens handle the 
 ### Accessibility
 
 - All interactive components include ARIA roles, keyboard navigation, and focus management.
-- All animation primitives respect `@media (prefers-reduced-motion: reduce)`.
+- All animation primitives respect `@media (prefers-reduced-motion: reduce)`. JS motion goes through `usePrefersReducedMotion()`, which is also `true` under a still theme such as E-ink (see [Theming](./theming.md#still-themes-no-motion)).
 - Focus ring: `ring-2 ring-border-focus ring-offset-2` is the consistent focus style across all interactive elements.
 
 ### No runtime CSS-in-JS
@@ -53,11 +53,11 @@ Use [Lucide React](https://lucide.dev/icons/) for all icons.
 
 ### Component organization
 
-| Directory                       | Contents                                                                                           |
-| ------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `src/web/components/ui/`        | UI primitives (Button, Card, Badge, etc.) and display components (MediaCard, Hero, Carousel, etc.) |
-| `src/web/components/layout/`    | Layout primitives (Stack, Row, Container, Spacer, Divider)                                         |
-| `src/web/components/form/`      | Form components (Input, Field, Select, Checkbox, etc.)                                             |
-| `src/web/components/animation/` | Animation primitives (ScrollReveal, Stagger, AnimatePresence, etc.)                                |
+| Directory                       | Contents                                                                                                |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `src/web/components/ui/`        | UI primitives (Button, Card, Badge, etc.) and display components (MediaCard, Hero, Carousel, etc.)      |
+| `src/web/components/layout/`    | Layout primitives (Stack, Row, Container, Spacer, Divider)                                              |
+| `src/web/components/form/`      | Form components (Input, Field, Select, Checkbox, etc.)                                                  |
+| `src/web/components/animation/` | Animation primitives (ScrollReveal, Stagger, AnimatePresence, etc.)                                     |
 | `src/web/components/auth/`      | Auth page wrappers (AuthForm — shared form scaffold for Login, Register, ForgotPassword, ResetPassword) |
-| `src/web/components/guards/`    | Route guards (AuthGuard, GuestGuard)                                                               |
+| `src/web/components/guards/`    | Route guards (AuthGuard, GuestGuard)                                                                    |

@@ -1,0 +1,181 @@
+/* E-ink Theme — Paper white, solid lines, no motion
+   For e-paper readers (mono and colour), where every screen change is a panel refresh,
+   faint greys and hairlines vanish, and colour shows muted.
+   - Still: animations and transitions end at once (see the block below the tokens).
+     JS motion reads STILL_THEMES in src/web/lib/theme-constants.ts.
+   - Edges are drawn with lines, never depth: no blur, shadows or grey scrims.
+   - Colour is an accent at full strength; every coloured token is dark enough to read as
+     ink on a monochrome panel.
+   Fonts: Atkinson Hyperlegible (body), Bitter (headings), Fira Code (mono) */
+
+:root[data-theme="eink"] {
+  color-scheme: light;
+
+  /* Fonts — sturdy strokes and open counters survive a low-resolution panel */
+  --DEFAULT-FONT: "Atkinson Hyperlegible", sans-serif;
+  --DEFAULT-MONO-FONT: "Fira Code", monospace;
+  --HEADING-FONT: "Bitter", serif;
+  --HEADING-LETTER-SPACING: -0.005em;
+  --HEADING-TEXT-TRANSFORM: none;
+
+  /* Canvas */
+  --C-CANVAS: oklch(1 0 0);
+
+  /* Brand — ink primary, one deep blue accent */
+  --C-PRIMARY: oklch(0.16 0 0);
+  --C-PRIMARY-HOVER: oklch(0 0 0);
+  --C-PRIMARY-ACTIVE: oklch(0.3 0 0);
+  --C-SECONDARY: oklch(0.93 0 0);
+  --C-SECONDARY-HOVER: oklch(0.87 0 0);
+  --C-ACCENT: oklch(0.42 0.16 262);
+  --C-ACCENT-HOVER: oklch(0.34 0.15 264);
+
+  /* Surface — a short ladder, each step far enough apart to hold on a 16-level panel */
+  --C-SURFACE-0: oklch(1 0 0);
+  --C-SURFACE-1: oklch(0.965 0 0);
+  --C-SURFACE-2: oklch(0.93 0 0);
+  --C-SURFACE-3: oklch(0.88 0 0);
+
+  /* Text — muted stays dark: a light grey dithers into noise */
+  --C-TEXT-PRIMARY: oklch(0.16 0 0);
+  --C-TEXT-SECONDARY: oklch(0.33 0 0);
+  --C-TEXT-MUTED: oklch(0.45 0 0);
+  --C-TEXT-INVERSE: oklch(1 0 0);
+  --C-TEXT-ON-PRIMARY: oklch(1 0 0);
+  --C-TEXT-ON-ACCENT: oklch(1 0 0);
+
+  /* Accent tints — stronger than default so a selected row still reads as one.
+     Not in oklch: white's hue 0 swings the mix through pink. */
+  --C-ACCENT-SUBTLE: color-mix(in oklab, var(--C-ACCENT) 10%, var(--C-SURFACE-0));
+  --C-ACCENT-MUTED: color-mix(in oklab, var(--C-ACCENT) 18%, var(--C-SURFACE-0));
+
+  /* Border — solid dark lines */
+  --C-BORDER-DEFAULT: oklch(0.36 0 0);
+  --C-BORDER-STRONG: oklch(0.16 0 0);
+  --C-BORDER-FOCUS: oklch(0.16 0 0);
+
+  /* Status — deep enough to pass as text on white, tinted backgrounds kept light */
+  --C-STATUS-ERROR: oklch(0.48 0.18 27);
+  --C-STATUS-ERROR-BG: oklch(0.955 0.02 25);
+  --C-STATUS-SUCCESS: oklch(0.46 0.12 150);
+  --C-STATUS-SUCCESS-BG: oklch(0.955 0.025 150);
+  --C-STATUS-WARNING: oklch(0.5 0.11 65);
+  --C-STATUS-WARNING-BG: oklch(0.96 0.03 85);
+  --C-STATUS-INFO: oklch(0.42 0.16 262);
+  --C-STATUS-INFO-BG: oklch(0.955 0.02 262);
+
+  /* Radius — small and even */
+  --RADIUS-SM: 0.25rem;
+  --RADIUS-MD: 0.375rem;
+  --RADIUS-LG: 0.5rem;
+  --RADIUS-XL: 0.625rem;
+
+  /* Shadows — none; floating layers (LG) get a solid ink ring that doubles their border */
+  --SHADOW-XS: none;
+  --SHADOW-SM: none;
+  --SHADOW-MD: none;
+  --SHADOW-LG: 0 0 0 1px oklch(0.16 0 0);
+
+  /* Typography */
+  --Bold-Weight: 700;
+  --Semibold-Weight: 600;
+
+  --BodyText-1-line-height: 1.75rem;
+  --BodyText-2-line-height: 1.5rem;
+
+  /* Motion — none */
+  --MOTION-PAGE-TRANSITION-IN: none;
+  --MOTION-PAGE-TRANSITION-OUT: none;
+  --MOTION-DURATION-ENTER: 0ms;
+  --MOTION-DURATION-EXIT: 0ms;
+  --MOTION-DURATION-SHIFT: 0ms;
+  --MOTION-DURATION-PAGE: 0ms;
+  --MOTION-EASE-PAGE: linear;
+  --MOTION-EASE-ENTER: linear;
+  --MOTION-EASE-EXIT: linear;
+  --MOTION-EASE-SHIFT: linear;
+  --MOTION-EASE-BOUNCE: linear;
+  --MOTION-DISTANCE-SM: 0rem;
+  --MOTION-DISTANCE-MD: 0rem;
+  --MOTION-DISTANCE-LG: 0rem;
+  --MOTION-STAGGER-DELAY: 0ms;
+  --MOTION-PARALLAX-RATE: 0;
+  --MOTION-SCALE-HOVER: 1;
+  --MOTION-SCALE-PRESS: 1;
+
+  /* Overlay — a grey veil is a full-panel refresh; modals keep their frame instead */
+  --OVERLAY-SCRIM-COLOR: transparent;
+  --OVERLAY-BLUR: 0rem;
+  --OVERLAY-BLUR-HEAVY: 0rem;
+
+  /* Media */
+  --MEDIA-CARD-HOVER-SCALE: 1;
+  --MEDIA-CARD-HOVER-LIFT: 0rem;
+
+  /* Transitions */
+  --DURATION-FAST: 0ms;
+  --DURATION-NORMAL: 0ms;
+  --DURATION-SLOW: 0ms;
+
+  scroll-behavior: auto !important;
+}
+
+/* Still: also catches hardcoded durations and infinite loops (spinners, skeleton pulses).
+   0.01ms rather than none so animationend/transitionend still fire for exit handlers. */
+:root[data-theme="eink"] *,
+:root[data-theme="eink"] *::before,
+:root[data-theme="eink"] *::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+  backdrop-filter: none !important;
+}
+
+:root[data-theme="eink"]::view-transition-group(*),
+:root[data-theme="eink"]::view-transition-old(*),
+:root[data-theme="eink"]::view-transition-new(*) {
+  animation-duration: 0s !important;
+}
+
+:root[data-theme="eink"] dialog {
+  border: 1px solid var(--C-BORDER-STRONG);
+}
+
+:root[data-theme="eink"] dialog::backdrop {
+  background: transparent;
+}
+
+:root[data-theme="eink"] ::selection {
+  background: var(--C-PRIMARY);
+  color: var(--C-TEXT-ON-PRIMARY);
+}
+
+/* Flat paper: a gradient bands on e-paper */
+:root[data-theme="eink"] .app-shell {
+  background: var(--C-CANVAS);
+}
+
+:root[data-theme="eink"] .app-shell-sidebar {
+  background: var(--C-SURFACE-0);
+}
+
+:root[data-theme="eink"] .app-shell-sidebar-link:hover {
+  transform: none;
+}
+
+/* Label colours are user data and often pale: ink text, the colour as a solid edge */
+:root[data-theme="eink"] .label-chip {
+  background: var(--C-SURFACE-0) !important;
+  color: var(--C-TEXT-PRIMARY) !important;
+  box-shadow: inset 0 0 0 1.5px var(--label-color);
+}
+
+/* Touch panels have no hover: half-opacity controls would sit there as grey smudges */
+@media (hover: none) {
+  :root[data-theme="eink"] .hover-reveal {
+    opacity: 1;
+  }
+}

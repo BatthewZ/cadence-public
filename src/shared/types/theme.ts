@@ -25,5 +25,6 @@ export const THEMES = [
   "slate",
   "paper",
   "carbon",
+  "eink",
 ] as const;
 export type Theme = (typeof THEMES)[number];

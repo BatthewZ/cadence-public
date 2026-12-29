@@ -4,7 +4,7 @@ The entire design system is re-themeable by overriding `:root` variables. No com
 
 ### How it works
 
-1. Theme files live in `src/web/style/themes/` (e.g. `events.css`, `grimdark.css`, `tech.css`).
+1. Theme files live in `src/web/style/themes/` (e.g. `paper.css`, `noir.css`, `eink.css`).
 2. Each theme scopes overrides to a data attribute selector: `:root[data-theme="theme-name"]`.
 3. To activate a theme, set `data-theme` on the root `<html>` element and import the theme CSS file after the token imports.
 4. Themes can override any combination of `--C-*`, `--MOTION-*`, `--OVERLAY-*`, `--MEDIA-*`, `--RADIUS-*`, `--SHADOW-*`, `--DURATION-*`, and font variables.
@@ -14,7 +14,7 @@ The entire design system is re-themeable by overriding `:root` variables. No com
 
 The saved theme is restored before the first paint via a blocking inline `<script>` in the `<head>` of `src/web/index.html`. This script reads `localStorage('theme')` and sets `data-theme` on `<html>` synchronously — before any CSS or module scripts load. This prevents a Flash of Unstyled Content (FOUC) when a non-default theme is active.
 
-> **Keep in sync:** The inline script hardcodes the list of valid theme names. When adding or removing a theme, update the array in the inline script to match the `THEMES` constant in `src/web/hooks/use-theme.ts`.
+> **Keep in sync:** The inline script hardcodes the list of valid theme names. When adding or removing a theme, update the array in the inline script to match the `THEMES` constant in `src/shared/types/theme.ts`. `use-theme.test.tsx` fails if the two differ.
 
 ### Self-hosted fonts
 
@@ -22,11 +22,11 @@ All theme fonts are self-hosted as woff2 files in `src/web/fonts/`, with `@font-
 
 ### Token categories by "feel"
 
-| Category      | Variables                                  | What it controls            |
-| ------------- | ------------------------------------------ | --------------------------- |
-| **Look**      | `--C-*` (colors), `--SHADOW-*`, `--RADIUS-*` | Brand identity              |
-| **Feel**      | `--MOTION-*` (durations, easing, distances, scale) | Personality and weight |
-| **Atmosphere**| `--OVERLAY-*` (scrims, blurs, gradients)   | Mood and depth              |
+| Category       | Variables                                          | What it controls       |
+| -------------- | -------------------------------------------------- | ---------------------- |
+| **Look**       | `--C-*` (colors), `--SHADOW-*`, `--RADIUS-*`       | Brand identity         |
+| **Feel**       | `--MOTION-*` (durations, easing, distances, scale) | Personality and weight |
+| **Atmosphere** | `--OVERLAY-*` (scrims, blurs, gradients)           | Mood and depth         |
 
 ### Creating a new theme
 
@@ -96,60 +96,39 @@ All theme fonts are self-hosted as woff2 files in `src/web/fonts/`, with `@font-
 }
 ```
 
-3. Import the theme file in your app CSS (after token imports).
-4. Add the theme name to the `THEMES` array in `src/web/hooks/use-theme.ts` **and** to the inline script in `src/web/index.html`.
-5. Set `data-theme="my-theme"` on the `<html>` element.
+3. Import the theme file in `src/web/style/themes/index.css`.
+4. Add the theme name to the `THEMES` array in `src/shared/types/theme.ts` **and** to the inline script in `src/web/index.html`.
+5. Add its label, swatch and palette to `src/web/lib/theme-constants.ts` (the records are typed, so `bun run typecheck` names any you miss).
+6. Set `data-theme="my-theme"` on the `<html>` element.
+
+### Still themes (no motion)
+
+A theme listed in `STILL_THEMES` (`src/web/lib/theme-constants.ts`) turns off JS-driven motion: `usePrefersReducedMotion()` returns `true` under it, exactly as it does for the OS reduced-motion setting, so count-ups, tab indicators, stagger, parallax and presence animations all take their reduced-motion path. The theme's CSS must also end CSS motion itself; `eink.css` does this with a block that caps every animation and transition at `0.01ms` with one iteration (not `none`, so `animationend`/`transitionend` handlers still fire) and zeroes view-transition durations.
+
+Don't make a theme still by zeroing `--MOTION-DURATION-*` alone: `StatCard` reads `--MOTION-DURATION-SHIFT` with `parseFloat(...) || 400`, so `0ms` falls back to 400ms.
 
 ---
 
 ## Built-in Themes
 
+The full list is `THEMES` in `src/shared/types/theme.ts`; menu labels are in `src/web/lib/theme-constants.ts`, and each theme file opens with a comment describing its look.
+
 ### Default (no theme attribute)
 
 The base light theme (`color-scheme: light`). Clean, neutral slate/gray palette. Standard border radii and shadows. Moderate animation timing. Suitable for general-purpose applications.
 
-### Events (`data-theme="events"`)
+### E-ink (`data-theme="eink"`)
 
-**File:** `src/web/style/themes/events.css`
+**File:** `src/web/style/themes/eink.css`
 
-Warm, editorial, celebratory. Think event ticketing, lifestyle magazines, cultural platforms.
+For e-paper readers (mono and colour), where every screen change is a panel refresh, faint greys and hairlines vanish, and colour shows muted (`color-scheme: light`). A still theme (see above).
 
-| Aspect | Details |
-| ------ | ------- |
-| **Fonts** | Playfair Display (headings), Nunito (body), Fira Code (mono) |
-| **Colors** | Purple primary (`#7c3aed`), orange accent (`#f97316`), golden secondary (`#fde68a`), warm cream surfaces |
-| **Radius** | Large and rounded (SM: 8px, MD: 14px, LG: 20px, XL: 28px) |
-| **Shadows** | Warm-toned with purple/orange tint |
-| **Motion** | Bouncy, energetic (350ms enter with overshoot easing, 60ms stagger) |
-| **Typography** | Bold weight 800, generous line-heights, editorial feel |
-
-### Grimdark (`data-theme="grimdark"`)
-
-**File:** `src/web/style/themes/grimdark.css`
-
-Gothic, oppressive, heavy (`color-scheme: dark`). Think dark fantasy, tabletop gaming, mature content.
-
-| Aspect | Details |
-| ------ | ------- |
-| **Fonts** | Cinzel (headings), Source Serif 4 (body), IBM Plex Mono (mono) |
-| **Colors** | Near-black primary (`#1a1a1a`), blood-red accent (`#b91c1c`), charcoal surfaces, parchment text (`#d4c5a9`) |
-| **Radius** | Sharp, brutal -- no rounding (SM: 0px, MD: 0px, LG: 2px, XL: 2px) |
-| **Shadows** | Deep voids, inky black with high opacity |
-| **Motion** | Slow, weighty, deliberate (500ms enter, 600ms shift, 80ms stagger) |
-| **Typography** | Bold weight 900, uppercase headings with wide letter-spacing (`0.06em`) |
-| **Headings** | `text-transform: uppercase` via `--HEADING-TEXT-TRANSFORM` |
-
-### Tech (`data-theme="tech"`)
-
-**File:** `src/web/style/themes/tech.css`
-
-Terminal, precise, futuristic (`color-scheme: dark`). Think developer tools, SaaS dashboards, cyberpunk interfaces.
-
-| Aspect | Details |
-| ------ | ------- |
-| **Fonts** | Space Grotesk (headings), Inter (body), JetBrains Mono (mono) |
-| **Colors** | Near-black primary (`#09090b`), neon green accent (`#00ff88`), deep black surfaces with blue undertone, high-contrast text |
-| **Radius** | Tight, geometric (SM: 2px, MD: 4px, LG: 6px, XL: 8px) |
-| **Shadows** | Neon glow effect using accent color with low opacity |
-| **Motion** | Fast, snappy, precise (180ms enter, 250ms shift, 30ms stagger) |
-| **Typography** | Clean, tight (Body-1: 15px, Body-3: 11px), tight letter-spacing on headings (`-0.03em`) |
+| Aspect        | Details                                                                                                                                                                                                                 |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Fonts**     | Bitter (headings), Atkinson Hyperlegible (body), Fira Code (mono)                                                                                                                                                       |
+| **Colors**    | White paper, near-black ink primary, one deep blue accent; status colours deep enough to read as text on white. Every text colour is at least 4.5:1 on surfaces 0–2 (muted text 7.4:1 on white)                         |
+| **Borders**   | Dark solid lines (`--C-BORDER-DEFAULT` 10.9:1 on white)                                                                                                                                                                 |
+| **Shadows**   | None, except `--SHADOW-LG`, a 1px ink ring, so floating layers (dropdowns, popovers, toasts, the mobile drawer) get a doubled frame. Dialogs get an extra 1px border                                                    |
+| **Overlay**   | No scrim, no blur: a grey veil is a full-panel refresh                                                                                                                                                                  |
+| **Motion**    | None, CSS or JS. No hover lift or scale                                                                                                                                                                                 |
+| **Overrides** | Flat white app shell and sidebar (a gradient bands on e-paper); label chips show ink text with the label colour as a solid edge instead of pale tinted text; `.hover-reveal` controls are fully opaque on touch screens |

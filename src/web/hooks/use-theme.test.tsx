@@ -1,7 +1,20 @@
+import fs from "node:fs";
+import path from "node:path";
+
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { STORAGE_KEY, THEMES, useTheme, useThemeApplication, useThemePreview } from "./use-theme";
+
+describe("index.html FOUC script", () => {
+  it("restores exactly the non-default THEMES", () => {
+    const html = fs.readFileSync(path.resolve(__dirname, "../index.html"), "utf-8");
+    const list = /\[([^\]]*)\]\.includes\(t\)/.exec(html)?.[1];
+    expect(list, "theme array before .includes(t) in index.html").toBeDefined();
+    const restored = [...list!.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+    expect(restored).toEqual(THEMES.filter((t) => t !== "default"));
+  });
+});
 
 describe("useTheme", () => {
   beforeEach(() => {
@@ -39,6 +52,7 @@ describe("useTheme", () => {
       "slate",
       "paper",
       "carbon",
+      "eink",
     ]);
   });
 

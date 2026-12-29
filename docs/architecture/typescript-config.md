@@ -39,8 +39,11 @@ The `typecheck` script runs both configs:
 
 ```bash
 bun run typecheck
-# Expands to:
-# tsc --noEmit -p tsconfig.backend.json && tsc --noEmit -p tsconfig.web.json
+# Runs in parallel:
+# bun check --no-script -p tsconfig.backend.json
+# bun check --no-script -p tsconfig.web.json
+# bun check --no-script -p tsconfig.test.json
+# bun run lint:fix
 ```
 
 ---

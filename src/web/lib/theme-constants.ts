@@ -23,6 +23,7 @@ export const THEME_LABELS: Record<Theme, string> = {
   slate: "Slate",
   paper: "Paper",
   carbon: "Carbon",
+  eink: "E-ink",
 };
 
 /** Accent color swatch per theme — used for visual indicators in theme selectors. */
@@ -48,6 +49,7 @@ export const THEME_SWATCHES: Record<Theme, string> = {
   slate: "oklch(0.545 0.1 238)",
   paper: "oklch(0.45 0.035 260)",
   carbon: "oklch(0.50 0.08 250)",
+  eink: "oklch(0.16 0 0)",
 };
 
 /**
@@ -177,4 +179,8 @@ export const THEME_PALETTES: Record<Theme, [string, string, string, string]> = {
     "oklch(0.50 0.08 250)",
     "oklch(0.938 0.005 253)",
   ],
+  eink: ["oklch(1 0 0)", "oklch(0.16 0 0)", "oklch(0.42 0.16 262)", "oklch(0.965 0 0)"],
 };
+
+/** Themes that switch off all motion, CSS and JS: every frame drawn costs an e-paper refresh. */
+export const STILL_THEMES: readonly Theme[] = ["eink"];

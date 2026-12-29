@@ -1,4 +1,9 @@
-import type { MouseEventHandler, PointerEventHandler, TouchEventHandler } from "react";
+import type {
+  CSSProperties,
+  MouseEventHandler,
+  PointerEventHandler,
+  TouchEventHandler,
+} from "react";
 
 import type { TaskLabelInfo } from "@/shared/schemas/label";
 
@@ -46,12 +51,13 @@ export function LabelChip({
 }: LabelChipProps) {
   const sizeClass =
     size === "sm"
-      ? "inline-flex items-center px-1.5 py-0.5 rounded text-[0.625rem] font-medium leading-none"
-      : "task-label-picker__chip";
+      ? "label-chip inline-flex items-center px-1.5 py-0.5 rounded text-[0.625rem] font-medium leading-none"
+      : "label-chip task-label-picker__chip";
   const style = {
+    "--label-color": lbl.color,
     backgroundColor: lbl.color + "20",
     color: lbl.color,
-  };
+  } as CSSProperties;
 
   if (onClick) {
     return (

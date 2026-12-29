@@ -31,6 +31,39 @@ describe("usePrefersReducedMotion", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+    document.documentElement.removeAttribute("data-theme");
+  });
+
+  it("returns true under a still theme even without the OS preference", () => {
+    matches = false;
+    document.documentElement.setAttribute("data-theme", "eink");
+    const { result } = renderHook(() => usePrefersReducedMotion());
+    expect(result.current).toBe(true);
+  });
+
+  it("returns false under a theme that animates", () => {
+    matches = false;
+    document.documentElement.setAttribute("data-theme", "paper");
+    const { result } = renderHook(() => usePrefersReducedMotion());
+    expect(result.current).toBe(false);
+  });
+
+  it("updates when the theme switches to and from a still theme", async () => {
+    matches = false;
+    const { result } = renderHook(() => usePrefersReducedMotion());
+    expect(result.current).toBe(false);
+
+    await act(async () => {
+      document.documentElement.setAttribute("data-theme", "eink");
+      await Promise.resolve();
+    });
+    expect(result.current).toBe(true);
+
+    await act(async () => {
+      document.documentElement.setAttribute("data-theme", "carbon");
+      await Promise.resolve();
+    });
+    expect(result.current).toBe(false);
   });
 
   it("returns false when no reduced-motion preference is set", () => {
